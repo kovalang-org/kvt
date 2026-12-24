@@ -1,0 +1,86 @@
+import std::mem
+
+// The longest address of a hyperlink. A longer one is no link.
+const MAX_LINK: usize = 2_083
+
+// Does what an OSC sequence says. Its text is out of the parser meanwhile, not copied.
+fn (t: mut Terminal)->command() {
+    var bytes: List<u8> = mem::replace(mut t.parser.text, List<u8>.new())
+    t->act_on(String.over(bytes))
+    mem::swap(mut t.parser.text, mut bytes)
+}
+
+// OSC: a number, then text after a `;`.
+fn (t: mut Terminal)->act_on(text: String) {
+    let end: usize = text.index_of(";") ?? text.len()
+    let number: ?u32 = u32.parse(text[..<end])
+    let rest: String = text[min(end + 1, text.len())..]
+    if number == null {
+        return
+    }
+    match number {
+        0, 2 => {
+            if t.title_text != rest {
+                t.title_text = rest.clone()
+                t->note(Event.Title)
+            }
+        }
+        4 => t->change_palette(rest)
+        8 => {
+            // What comes before the address only says which pieces of text are one link.
+            let start: ?usize = rest.index_of(";")
+            if start != null {
+                t->open_link(rest[(start + 1)..])
+            }
+        }
+        10..=12 => {
+            var place: usize = usize(number) - 10
+            for value in rest.split(";") {
+                if place > 2 {
+                    return
+                }
+                t->change_color(FOREGROUND + place, "${10 + place}", value)
+                place += 1
+            }
+        }
+        104 => {
+            if rest.len() == 0 {
+                for i in 0..<FOREGROUND {
+                    t->reset_color(i)
+                }
+            }
+            for value in rest.split(";") {
+                let place: usize = usize.parse(value) ?? PALETTE_SIZE
+                if place < FOREGROUND {
+                    t->reset_color(place)
+                }
+            }
+        }
+        110..=112 => t->reset_color(FOREGROUND + usize(number) - 110)
+        _ => {
+            // After a full line that is behind its last column, so that a shell's mark there has
+            // the whole line before it.
+            var at: Point = t.cursor().at
+            at.column += usize(t.screen.is_wrapping)
+            t->note(Event.Command{ number: number, text: rest.clone(), at: at })
+        }
+    }
+}
+
+fn (t: mut Terminal)->open_link(address: String) {
+    var pen: Style = t.pen
+    pen.attrs &= ~LINK
+    if address.len() != 0 && address.len() <= MAX_LINK {
+        pen.attrs |= t.styles->link(address)
+    }
+    t->change_pen(pen)
+}
+
+// The address of the hyperlink a cell belongs to, or null.
+pub fn (t: Terminal).link(cell: Cell) ?String in t {
+    let number: u32 = t.style(cell).attrs >> LINK_SHIFT
+    if number == 0 {
+        return null
+    }
+    return t.styles.links.get(usize(number - 1))
+}

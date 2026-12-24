@@ -1,0 +1,580 @@
+import std::random
+import std::testing
+
+fn (t: Terminal).kept_text() String {
+    let from = Point{ line: t.oldest_line(), column: 0 }
+    return t.text(Span{ from: from, to: Point{ line: t.top_line() + t.rows(), column: 0 }, .. })
+}
+
+// Feeds, resizes to each size, and compares the screen.
+fn expect_resized(columns: usize, rows: usize, input: String, sizes: [][2]usize, want: String) {
+    var t = Terminal.sized(columns, rows)
+    t->feed(input)
+    for size in sizes {
+        t->resize(size[0], size[1])
+        t.screen.expect_sound()
+    }
+    if t.show() != want {
+        panic("${input:?} is\n${t.show()}\nand should be\n${want}")
+    }
+}
+
+test "a line is cut again at the new width" {
+    // libvterm's 69screen_reflow.
+    expect_resized(10, 5, "AAAAAAAAAAAA", [[15, 5]], "AAAAAAAAAAAA|||||0,12")
+    expect_resized(10, 5, "ABCDEFGHI", [[8, 5]], "ABCDEFGH|I||||1,1")
+    expect_resized(10, 5, "ABCDEFGHI", [[8, 5], [6, 5]], "ABCDEF|GHI||||1,3")
+    let prompts: String = "PROMPT GOES HERE\r\n> \r\n\r\nPROMPT GOES HERE\r\n> "
+    expect_resized(10, 5, prompts, [[11, 5]], ">||PROMPT GOES| HERE|>|4,2")
+    // There the prompt goes up a row: here the text stays at the bottom, as in Ghostty and foot.
+    expect_resized(10, 5, prompts, [[16, 5]], "PROMPT GOES HERE|>||PROMPT GOES HERE|>|4,2")
+    // Only what was cut is joined.
+    expect_resized(4, 4, "abcd\r\nefgh", [[8, 4]], "abcd|efgh|||1,4")
+    expect_resized(4, 4, "abcdefgh\x1B[2;1H\x1B[Kx", [[8, 4]], "abcd|x|||1,1")
+    expect_resized(4, 4, "abcdefgh\x1B[2;1H\x1B[Lx", [[8, 4]], "abcd|x|efgh||1,1")
+    // What was erased inside a line stays blank, and spaces that were printed stay.
+    expect_resized(4, 4, "abcdefgh\x1B[1;2H\x1B[2X", [[8, 4]], "a  defgh||||0,1")
+    expect_resized(4, 3, "ab  cd", [[3, 3], [6, 3]], "ab  cd|||0,5")
+}
+
+// The rows that hold text, and the cursor.
+fn (t: Terminal).show_rows() String {
+    var out = ""
+    for y in 0..<t.rows() {
+        let text: String = t.row_text(y)
+        if text.len() != 0 {
+            out->append("${y} ${text}|")
+        }
+    }
+    out->append("${t.screen.y},${t.screen.x}")
+    return out
+}
+
+// 16state_resize, 63screen_resize and 69screen_reflow. The first two are with reflow off there.
+test "libvterm's cases with a resize" {
+    let gap: String = " ".repeat(76)
+    let ab: String = "AB${gap}CDE"
+    var t = Terminal.sized(85, 27)
+    t->feed("AB\x1B[79GCDE")
+    t->resize(90, 28)
+    testing::expect(t.show_rows() == "0 ${ab}|0,81")
+    t->feed("FGHI")
+    testing::expect(t.show_rows() == "0 ${ab}FGHI|0,85")
+    // There the text is cut, and the cursor is at 0,79.
+    t->resize(80, 25)
+    testing::expect(t.show_rows() == "0 AB${gap}CD|1 EFGHI|1,5")
+    // Columns, rows and input, then the size and what is shown. The rows are counted from 0.
+    let cases: [_]Resized = [
+        Resized{ from: [80, 25], input: "\x1B[79GAB", to: [100, 30], want: "0 ${gap}  AB|0,80" },
+        Resized{ from: [80, 25], input: "AB\r\nCD", to: [100, 25], want: "0 AB|1 CD|1,2" },
+        Resized{ from: [80, 25], input: "AB\x1B[79GCD", to: [100, 25], want: "0 AB${gap}CD|0,80" },
+        Resized{
+            from: [80, 25],
+            input: "Top\x1B[10HLine 10",
+            to: [80, 20],
+            want: "0 Top|9 Line 10|9,7",
+        },
+        Resized{
+            from: [80, 25],
+            input: "Top\x1B[25HLine 25\x1B[15H",
+            to: [80, 20],
+            want: "19 Line 25|9,0",
+        },
+        Resized{
+            from: [80, 25],
+            input: "\x1B[24HLine 24\r\nLine 25\r\n",
+            to: [80, 24],
+            want: "21 Line 24|22 Line 25|23,0",
+        },
+        Resized{
+            from: [80, 25],
+            input: "\x1B[24HLine 24\r\nLine 25\x1B[H",
+            to: [80, 20],
+            want: "18 Line 24|19 Line 25|0,0",
+        },
+        Resized{ from: [80, 25], input: "\r\n".repeat(29), to: [80, 30], want: "29,0" },
+        Resized{ from: [1, 3], input: "\x1B[2;1Habc\r\n\x1B[H", to: [1, 1], want: "0 c|0,0" },
+    ]
+    for case in cases {
+        var one = Terminal.sized(case.from[0], case.from[1])
+        one->feed(case.input)
+        one->resize(case.to[0], case.to[1])
+        testing::expect(one.show_rows() == case.want)
+    }
+}
+
+struct Resized {
+    from: [2]usize,
+    input: String,
+    to: [2]usize,
+    want: String,
+}
+
+test "wide characters at the edge" {
+    expect_resized(8, 3, "ab一二", [[5, 3]], "ab一|二||1,2")
+    expect_resized(8, 3, "ab一二c", [[5, 3], [3, 3]], "ab|一|二c|2,2")
+    expect_resized(8, 3, "ab一二c", [[5, 3], [3, 3], [8, 3]], "ab一二c|||0,7")
+    // As in foot, one column holds a blank in its place.
+    expect_resized(8, 4, "a一b", [[1, 4]], "a||b||2,0")
+    // The empty column gets the character's background, as when it is printed.
+    var t = Terminal.sized(8, 3)
+    t->feed("ab\x1B[4;41m一")
+    t->resize(3, 3)
+    let style: Style = t.style(t.cells(0)[2])
+    testing::expect(style == Style{ bg: PALETTE | 1, .. })
+}
+
+test "a background up to the edge stays there" {
+    let blue: u32 = PALETTE | 4
+    var t = Terminal.sized(8, 4)
+    t->feed("\x1B[44mabcde\x1B[K\r\n\x1B[mx\x1B[44m\x1B[X")
+    for size in [_]usize([4, 20, 8]) {
+        t->resize(size, 4)
+        let last: usize = t.cursor().at.line - 1
+        testing::expect(t.cells(last).len() == size && t.cells(last + 1).len() == 2)
+        for cell in t.cells(last) {
+            testing::expect(t.style(cell).bg == blue)
+        }
+        testing::expect(t.kept_text().starts_with("abcde\nx\n"))
+    }
+}
+
+test "the cursor stays on its character, or after it" {
+    expect_resized(8, 3, "abcdefgh\x1B[1;6H", [[4, 3]], "abcd|efgh||1,1")
+    expect_resized(8, 3, "abcdefgh\x1B[1;5H", [[4, 3]], "abcd|efgh||1,0")
+    // At the edge the wrap is still due, as if it had been printed there.
+    expect_resized(8, 3, "abcd", [[4, 3]], "abcd|||0,3")
+    expect_resized(4, 3, "abcd", [[8, 3]], "abcd|||0,4")
+    var t = Terminal.sized(8, 3)
+    t->feed("abcd")
+    t->resize(4, 3)
+    t->feed("e")
+    testing::expect(t.show() == "abcd|e||1,1")
+    // Blanks before it count, as in Ghostty and foot.
+    expect_resized(8, 3, "a\x1B[1;7H", [[4, 3]], "a|||1,2")
+    expect_resized(8, 3, "a\x1B[1;7H", [[4, 3], [8, 3]], "a|||0,6")
+}
+
+test "a saved cursor moves with its character" {
+    expect_resized(8, 3, "abcdef\x1B7\x1B[H", [[4, 3]], "abcd|ef||0,0")
+    var t = Terminal.sized(8, 3)
+    t->feed("abcdef\x1B7gh\r\nx")
+    t->resize(4, 3)
+    t->feed("\x1B8")
+    testing::expect(t.show() == "abcd|efgh|x|1,2")
+    // Its line has left the screen.
+    t->feed("\x1B[H\x1B7\x1B[3H")
+    t->resize(4, 1)
+    t->feed("\x1B8")
+    testing::expect(t.show() == "x|0,0")
+    // None was saved: the corner.
+    var none = Terminal.sized(8, 2)
+    none->feed("a\r\nb\r\nc")
+    none->resize(8, 4)
+    none->feed("\x1B8")
+    testing::expect(none.show() == "a|b|c||0,0")
+}
+
+test "lines come back from the scrollback" {
+    let four: String = "a\r\nb\r\nc\r\nd"
+    expect_resized(8, 2, four, [[8, 3]], "b|c|d|2,1")
+    expect_resized(8, 2, four, [[8, 9]], "a|b|c|d||||||3,1")
+    // A screen with room below keeps its first line, and blank rows go first.
+    expect_resized(8, 2, "${four}\x1B[H\x1B[J", [[8, 4]], "||||0,0")
+    expect_resized(8, 2, "${four}\x1B[H\x1B[J", [[4, 2]], "||0,0")
+    expect_resized(8, 4, "a\r\nb", [[8, 3]], "a|b||1,1")
+    expect_resized(8, 4, "a\r\nb", [[8, 1]], "b|0,1")
+    expect_resized(8, 4, "a\r\nb", [[8, 1], [8, 4]], "a|b|||1,1")
+    // libvterm's 63screen_resize: the cursor's line may go.
+    expect_resized(8, 3, "a\r\nb\r\nc\x1B[H", [[8, 2]], "b|c|0,0")
+    // With no scrollback, as in xterm, what is below it goes instead.
+    var none = Terminal.new(Options{ columns: 8, rows: 3, scrollback_lines: 0, .. })
+    none->feed("a\r\nb\r\nc\x1B[H")
+    none->resize(8, 2)
+    testing::expect(none.show() == "a|b|0,0")
+}
+
+test "the alternate screen is not wrapped again" {
+    var t = Terminal.sized(8, 3)
+    t->feed("shell line\x1B[?1049h\x1B[HABCDEFGHIJ一\x1B[3;5Hx")
+    t->resize(5, 2)
+    testing::expect(t.show() == "IJ一|    x|1,4")
+    t.screen.expect_sound()
+    t->resize(12, 4)
+    testing::expect(t.show() == "IJ一|    x|||1,4")
+    t->feed("\x1B[?1049l")
+    testing::expect(t.show() == "shell line||||0,10")
+    // Half a wide character is none.
+    var wide = Terminal.sized(6, 1)
+    wide->feed("\x1B[?1049ha一二")
+    wide->resize(4, 1)
+    testing::expect(wide.show() == "a一|0,3")
+    // The main screen is wrapped again also while a program has turned wrapping off (DECAWM).
+    var other = Terminal.sized(8, 2)
+    other->feed("abcdefgh\x1B[?1049h\x1B[?7l")
+    other->resize(4, 2)
+    other->feed("\x1B[?1049l")
+    testing::expect(other.show() == "abcd|efgh|1,3")
+}
+
+test "margins, tab stops and modes" {
+    var t = Terminal.sized(20, 4)
+    t->feed("\x1B[3g\x1B[1;4H\x1BH\x1B[2;3r\x1B[?69h\x1B[2;9s\x1B[?2026h")
+    t->resize(10, 5)
+    testing::expect(t.top == 0 && t.bottom == 5 && t.left == 0 && t.right == 10)
+    testing::expect(t.is_plain && !t.has_mode(2026) && t.has_mode(69))
+    t->resize(30, 5)
+    t->feed("\r\t1\t2")
+    testing::expect(t.line_text(t.cursor().at.line) == "   1                    2")
+}
+
+test "rows of double width" {
+    expect_resized(8, 3, "\x1B#6abcd\x1B[2;1Hx", [[4, 4]], "ab|cd|x||2,1")
+    expect_resized(8, 3, "\x1B#6abcd", [[4, 4], [8, 4]], "abcd||||0,3")
+    expect_resized(8, 2, "\x1B#6abcd", [[1, 2]], "c|d|1,0")
+}
+
+fn (t: mut Terminal)->resize_with(
+    columns: usize,
+    rows: usize,
+    redrawn_from: ?Point,
+    points: mut []Point,
+) {
+    let moves: Moves = t->resize_keeping(columns, rows, redrawn_from)
+    for point in mut points {
+        point.* = moves.point(point)
+    }
+}
+
+test "lines keep their numbers where nothing is wrapped otherwise" {
+    var t = Terminal.sized(8, 2)
+    t->feed("a\r\nb\r\nabcdef\r\nc\r\nd")
+    var points: [_]Point = [
+        Point{ line: 1, column: 1 },
+        Point{ line: 2, column: 4 },
+        Point{ line: 3, column: 0 },
+    ]
+    t->resize_with(8, 4, null, mut points)
+    testing::expect(t.top_line() == 1 && t.oldest_line() == 0 && t.line_text(3) == "c")
+    testing::expect(points[2] == Point{ line: 3, column: 0 })
+    t->resize_with(4, 2, null, mut points)
+    testing::expect(t.line_text(1) == "b" && t.line_text(3) == "ef" && t.line_text(4) == "c")
+    testing::expect(points[0] == Point{ line: 1, column: 1 })
+    testing::expect(points[1] == Point{ line: 3, column: 0 })
+    testing::expect(points[2] == Point{ line: 4, column: 0 })
+    // Blank lines below the text stay as far below it.
+    var short = Terminal.sized(8, 5)
+    short->feed("abcdef")
+    var below: [_]Point = [Point{ line: 2, column: 6 }]
+    short->resize_with(4, 5, null, mut below)
+    testing::expect(below[0] == Point{ line: 3, column: 4 })
+    // Any point may be given, and one of a line that is gone gives none that is there.
+    var few = Terminal.new(Options{ columns: 8, rows: 2, scrollback_lines: 2, .. })
+    few->feed("abcdef\r\nabcdef\r\nabcdef\r\nabcdef\r\nabcdef\r\nabcdef")
+    let all: usize = usize.MAX
+    var odd: [_]Point = [
+        Point{ line: 0, column: 0 },
+        Point{ line: 2, column: 1 },
+        Point{ line: 5, column: all },
+        Point{ line: all, column: all },
+        Point{ line: 6, column: 0 },
+        Point{ line: ALTERNATE, column: 9 },
+    ]
+    few->resize_with(3, 2, null, mut odd)
+    testing::expect(few.oldest_line() == 6 && few.top_line() == 8)
+    testing::expect(odd[0].line == 0 && odd[1].line < 6 && odd[2] == Point{ line: 9, column: 3 })
+    testing::expect(odd[3].line >= 10 && odd[4] == Point{ line: 10, column: 0 })
+    testing::expect(odd[5] == Point{ line: ALTERNATE, column: 9 })
+}
+
+test "places are asked for one by one, also later and after two resizes" {
+    var t = Terminal.new(Options{ columns: 8, rows: 2, .. })
+    t->feed("abcdefghij\r\nk")
+    let place = Point{ line: 1, column: 1 }
+    let first: Moves = t->resize_keeping(4, 2, null)
+    t->feed("\r\nmore\r\nmore")
+    let second: Moves = t->resize_keeping(3, 3, null)
+    t->feed("\r\nmore")
+    testing::expect(t.character_at(second.point(first.point(place))).starts_with("j"))
+    // The size it has: nothing goes anywhere.
+    testing::expect(t->resize_keeping(3, 3, null).point(place) == place)
+    // The screens are apart.
+    t->feed("\x1B[?1049h")
+    let both: Moves = t->resize_keeping(2, 3, null)
+    let other = Point{ line: ALTERNATE + 1, column: 7 }
+    testing::expect(both.point(other) == Point{ line: ALTERNATE + 1, column: 2 })
+    testing::expect(both.point(Point{ line: 0, column: 2 }) == Point{ line: 1, column: 0 })
+}
+
+test "a last column left empty takes no place from the next line" {
+    var t = Terminal.sized(4, 3)
+    // A place behind the full line comes to where the wide character is, not after it.
+    t->feed("abc\u{4E00}d")
+    let moves: Moves = t->resize_keeping(12, 3, null)
+    testing::expect(moves.point(Point{ line: 0, column: 4 }) == Point{ line: 0, column: 3 })
+    testing::expect(moves.point(Point{ line: 1, column: 0 }) == Point{ line: 0, column: 3 })
+}
+
+test "resized to any size" {
+    for size in [_][2]usize([[0, 0], [usize.MAX, 1], [1, usize.MAX], [1, 1]]) {
+        var t = Terminal.sized(8, 3)
+        t->feed("ab一\r\n\x1B[?1049hx")
+        t->resize(size[0], size[1])
+        testing::expect(t.columns() == max(1, min(size[0], 32_767)))
+        testing::expect(t.rows() == max(1, min(size[1], 32_767)))
+        t->feed("y\x1B[?1049lz一")
+        t->resize(8, 3)
+        t.screen.expect_sound()
+    }
+}
+
+test "a look after a resize sees all lines as changed" {
+    var t = Terminal.sized(8, 2)
+    t->feed("a\r\nb")
+    let look: u64 = t->look()
+    t->resize(6, 2)
+    testing::expect(t.has_changed(0, look) && t.has_changed(1, look))
+    let next: u64 = t->look()
+    testing::expect(t.has_changed(0, look) && !t.has_changed(1, next))
+}
+
+// The cells of a line with their styles, without the empty ones at its end: a row that scrolls in gets
+// the background of the moment, which depends on the width.
+fn (t: Terminal).describe_text(line: usize) String {
+    var out = "${t.is_wrapped(line)}"
+    let cells: []Cell = t.cells(line)
+    for cell in cells[..<text_end(cells)] {
+        out->append(" ${(cell.bits & WIDTH) >> 29}")
+        t.append_text(cell, mut out)
+        out->append(t.style_state(t.style(cell)))
+    }
+    return out
+}
+
+// Text with no movement of the cursor: resized, it must be what it is when printed at that size.
+const PLAIN: [_]String = [
+    "a",
+    "hello ",
+    "0123456789abcdefghij",
+    "\r\n",
+    "\r\n\r\n",
+    "\u{4E00}",
+    "\u{4E00}\u{4E8C}\u{4E09}",
+    "e\u{301}",
+    "\u{1F468}\u{200D}\u{1F469}",
+    "\x1B[31m",
+    "\x1B[m",
+    "\x1B[44m",
+    "  ",
+    "\x1B]8;;http://a\x07",
+    "\x1B7",
+]
+
+test "resized text is as if it had been printed at the new size" {
+    var rng = random::PredictableGenerator.new(3)
+    for _ in 0..<usize(6_000) {
+        var input = ""
+        for _ in 0..<rng->below(usize(40)) {
+            input->append(PLAIN[rng->below(PLAIN.len())])
+        }
+        let height: usize = 1 + rng->below(usize(6))
+        var t = Terminal.sized(2 + rng->below(usize(20)), 1 + rng->below(usize(6)))
+        t->feed(input)
+        let columns: usize = 2 + rng->below(usize(20))
+        t->resize(2 + rng->below(usize(20)), height)
+        t->resize(columns, height)
+        t.screen.expect_sound()
+        var want = Terminal.sized(columns, height)
+        want->feed(input)
+        testing::expect(t.kept_text().trim_end() == want.kept_text().trim_end())
+        // Rows that the narrower screen sent to the scrollback may be there still or be back.
+        let at: Point = t.cursor().at
+        if at != want.cursor().at || t.screen.is_wrapping != want.screen.is_wrapping {
+            panic("${input:?} ${columns}x${height}\n${t.state()}\n${want.state()}")
+        }
+        for line in 0..=at.line {
+            let got: String = t.describe_text(line)
+            let printed: String = want.describe_text(line)
+            if got != printed {
+                panic("${input:?} ${columns}x${height}\n${got}${printed}")
+            }
+        }
+    }
+}
+
+// The character at the cursor and those around it.
+fn (t: Terminal).character_at(point: Point) String {
+    let cells: []Cell = t.cells(point.line)
+    var out = ""
+    if point.column < cells.len() && cells[point.column].is_second_half() {
+        out->push('>')
+        t.append_text(cells[point.column - 1], mut out)
+    } else if point.column < cells.len() && !cells[point.column].is_empty() {
+        t.append_text(cells[point.column], mut out)
+        out->append(t.style_state(t.style(cells[point.column])))
+    }
+    return out
+}
+
+test "random resizes between random input" {
+    var rng = random::PredictableGenerator.new(9)
+    for round in 0..<usize(12_000) {
+        var t = Terminal.new(
+            Options{
+                columns: 2 + rng->below(usize(24)),
+                rows: 1 + rng->below(usize(9)),
+                scrollback_lines: rng->below(usize(3)) * 300,
+                ..
+            },
+        )
+        var kinds = List<usize>.new()
+        for _ in 0..<(2 + rng->below(usize(30))) {
+            kinds->push(rng->below(PIECES.len()))
+        }
+        var history = ""
+        for _ in 0..<usize(8) {
+            var input = ""
+            for _ in 0..<rng->below(usize(30)) {
+                append_piece(PIECES[kinds[rng->below(kinds.len())]], mut rng, mut input)
+            }
+            if round % 16 == 0 {
+                input->append("x\r\n".repeat(rng->below(MIN_RING)))
+            }
+            if rng->below(u32(3)) == 0 {
+                t.sweep_at = 0
+            }
+            t->litter(mut rng)
+            t->feed(input)
+            let columns: usize = t.columns()
+            let rows: usize = t.rows()
+            let text: String = t.kept_text()
+            let state: String = t.state()
+            let cursor: Point = t.cursor().at
+            let under: String = t.character_at(cursor)
+            // Then it is after the character.
+            let was_wrapping: bool = t.screen.is_wrapping
+            // The places of characters all over.
+            var points = List<Point>.new()
+            var characters = List<String>.new()
+            for _ in 0..<usize(6) {
+                let kept: usize = t.top_line() + rows - t.oldest_line()
+                let point = Point{
+                    line: t.oldest_line() + rng->below(kept),
+                    column: rng->below(columns),
+                }
+                points->push(point)
+                characters->push(t.character_at(point))
+            }
+            let to: usize = 1 + rng->below(usize(26))
+            let high: usize = 1 + rng->below(usize(10))
+            history->append("${input:?} ${columns}x${rows} to ${to}x${high}\n")
+            let is_main: bool = !t.is_alternate()
+            // That nothing is dropped: each row holds all its columns but one, before a wide character.
+            let most: usize = (t.screen.history + rows) * (columns / max(1, to - 1) + 1)
+            let is_kept: bool = is_main && most < t.screen.scrollback
+            t->resize_with(to, high, null, mut points)
+            t.screen.expect_sound()
+            if t.other != null {
+                t.other.expect_sound()
+                testing::expect(t.other.columns == to && t.other.height == high)
+            }
+            if is_kept && to > 1 {
+                for i, point in points {
+                    if characters[i].len() != 0 && t.character_at(point) != characters[i] {
+                        panic("${history}${point.line},${point.column} ${characters[i]:?}\n${t.state()}")
+                    }
+                }
+                var now: Point = t.cursor().at
+                // At a margin the text may go on after the cursor, and does so in the next row now.
+                let is_apart: bool = was_wrapping && now.column == 0
+                if was_wrapping && !t.screen.is_wrapping && !is_apart {
+                    now.column -= 1
+                } else if !was_wrapping && t.screen.is_wrapping {
+                    now.column += 1
+                }
+                if (
+                    !is_apart
+                    && under.len() != 0
+                    && now.line > t.top_line()
+                    && t.character_at(now) != under
+                ) {
+                    panic("${history}cursor ${under:?}\n${t.state()}")
+                }
+            }
+            if rng->below(u32(2)) == 0 {
+                t->resize(columns, rows)
+                t.screen.expect_sound()
+                let again: String = t.kept_text()
+                if is_kept && to > 1 && again.trim_end() != text.trim_end() {
+                    panic("${history}${text}\n${state}\nis now\n${again}\n${t.state()}")
+                }
+            }
+        }
+    }
+}
+
+test "a new width empties what the program draws again" {
+    let cases: [_][3]String = [
+        // From the left edge: as many rows as there were, and none of them is wrapped.
+        ["ab\r\n$ cdefghij", "1,0", "ab|||||2,2"],
+        // After text: on a line of its own.
+        ["ab$ cdefghi", "0,2", "ab|||||2,3"],
+        // The text before it is wrapped itself.
+        ["abcdefghij$ c", "1,2", "abcd|efgh|ij|||3,3"],
+        // It starts after a full line.
+        ["abcdefgh$ c", "0,8", "abcd|efgh||||2,3"],
+        ["abcdefgh", "0,8", "abcd|efgh||||2,0"],
+        // The first half of a wide character stays with nobody.
+        ["a\u{4E00}$ ", "0,2", "a|||||1,3"],
+        // Below the text, and above all of it.
+        ["ab", "4,0", "ab|||||0,2"],
+        ["ab", "99999999999999,3", "ab|||||0,2"],
+    ]
+    for case in cases {
+        var t = Terminal.sized(8, 5)
+        t->feed(case[0])
+        let comma: usize = case[1].index_of(",") ?? 0
+        let from = Point{
+            line: usize.parse(case[1][..<comma]) ?? 0,
+            column: usize.parse(case[1][(comma + 1)..]) ?? 0,
+        }
+        var points: [1]Point = [from]
+        t->resize_with(4, 5, from, mut points)
+        if t.show() != case[2] {
+            panic("${case[0]:?} ${t.show()}")
+        }
+        // Once more it adds no row.
+        let used: usize = t.screen.y - min(t.screen.y, points[0].line)
+        let again: Point = points[0]
+        t->resize_with(9, 5, again, mut points)
+        testing::expect(points[0].line > t.screen.y || t.screen.y == points[0].line + used)
+    }
+}
+
+test "any place may be told as redrawn" {
+    var rng = random::PredictableGenerator.new(11)
+    for round in 0..<usize(3_000) {
+        var t = Terminal.new(
+            Options{
+                columns: 1 + rng->below(12),
+                rows: 1 + rng->below(6),
+                scrollback_lines: round % 9,
+                ..
+            },
+        )
+        for _ in 0..<usize(6) {
+            for _ in 0..<rng->below(usize(30)) {
+                t->append_random(mut rng)
+            }
+            let from = Point{ line: rng->below(t.top_line() + 9), column: rng->below(14) }
+            var points: [_]Point = [from, t.cursor().at]
+            t->resize_with(1 + rng->below(12), 1 + rng->below(6), from, mut points)
+            t.screen.expect_sound()
+        }
+    }
+}
+
+fn (t: mut Terminal)->append_random(rng: mut random::PredictableGenerator) {
+    let parts: [_]String = ["a", "bcdefg", "\u{4E00}", "\r\n", "\x1B[H", "\x1B[44m\x1B[K", "\x1B[A"]
+    t->feed(parts[rng->below(parts.len())])
+}

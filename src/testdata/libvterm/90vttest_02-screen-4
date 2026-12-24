@@ -1,0 +1,5 @@
+case Output
+input \e[?6l\e[23;24r\e[24;1HBottom\e[1;1HTop
+0|Top
+23|Bottom
+cursor 0 3

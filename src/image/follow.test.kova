@@ -1,0 +1,310 @@
+import kvt
+import std::random
+import std::testing
+
+const COMMANDS: [_]String = [
+    "\n",
+    "\r",
+    "\x1B[#H",
+    "\x1BD",
+    "\x1BM",
+    "\x1B[#L",
+    "\x1B[#M",
+    "\x1B[#S",
+    "\x1B[#T",
+    "\x1B[#;#r",
+    "\x1B[r",
+    "\x1B[2J",
+    "\x1B[3J",
+    "\x1B[?1049h",
+    "\x1B[?1049l",
+    "\x1B[?47h",
+    "\x1B[?47l",
+]
+
+fn filled_in(command: String, rows: usize, rng: mut random::PredictableGenerator) String {
+    var out = ""
+    for byte in command.bytes() {
+        if byte == '#' {
+            out->append("${1 + rng->below(rows + 1)}")
+        } else {
+            out->push(byte)
+        }
+    }
+    return out
+}
+
+// The line of each text on both screens.
+fn find_labels(t: kvt::Terminal) Map<String, usize> {
+    var found = Map<String, usize>.new()
+    for is_alternate in [false, true] {
+        let lines: kvt::Lines = t.kept_lines(is_alternate)
+        for line in lines.oldest..<lines.end {
+            let text: String = t.line_text(line)
+            if text.len() != 0 {
+                found->put(own text, line)
+            }
+        }
+    }
+    return found
+}
+
+// Each image of one line lies on a text of its own. After anything that moves lines it is still there, and
+// gone if the text is.
+test "an image stays on its text" {
+    var rng = random::PredictableGenerator.new(7)
+    var checks: usize = 0
+    for _ in 0..<600 {
+        let rows: usize = 1 + rng->below(usize(12))
+        var h = Host.new(6 + rng->below(usize(10)), rows, rng->below(usize(30)), 100_000)
+        var names = Map<u32, String>.new()
+        var count: u32 = 0
+        for _ in 0..<(1 + rng->below(usize(80))) {
+            let line: usize = h.terminal.cursor().at.line
+            if rng->below(u32(3)) == 0 && h.terminal.line_text(line).len() == 0 {
+                count += 1
+                h->feed("\r<${count}>\r\x1B_Ga=T,C=1,i=${count},s=1,v=1,c=2,r=1;AAAAAA==\x1B\\")
+                names->put(count, "<${count}>")
+            } else if rng->below(u32(12)) == 0 {
+                h->resize(6 + rng->below(usize(10)), 1 + rng->below(usize(12)))
+            } else {
+                let kind: usize = rng->below(COMMANDS.len())
+                var input: String = filled_in(COMMANDS[kind], h.terminal.rows(), mut rng)
+                // It may be told only after more has happened.
+                if rng->below(u32(2)) == 0 {
+                    input->append(
+                        filled_in(COMMANDS[rng->below(usize(10))], h.terminal.rows(), mut rng),
+                    )
+                }
+                h->feed(input)
+            }
+            h.images.expect_sound()
+            let texts: Map<String, usize> = find_labels(h.terminal)
+            for i in 1..=count {
+                let text: ?usize = texts.get("<${i}>")
+                var place: ?usize = null
+                for placement in h.images.placements {
+                    let at: ?Image = h.images.get(placement.image)
+                    if at != null && at.id == i {
+                        place = placement.at.line
+                    }
+                }
+                if place != text {
+                    panic("${i}: ${place} on ${text}")
+                }
+                checks += usize(text != null)
+            }
+        }
+    }
+    testing::expect(checks > 40_000)
+}
+
+fn (m: Images).expect_sound() {
+    var used: usize = 0
+    for i, image in m.list {
+        used += image.cost()
+        testing::expect(i == 0 || m.list[i - 1].number < image.number)
+        testing::expect(image.id != 0 || image.placed != 0)
+        var placed: usize = 0
+        for placement in m.placements {
+            placed += usize(placement.image == image.number)
+        }
+        testing::expect(placed == image.placed)
+    }
+    for placement in m.placements {
+        testing::expect(m.index_of(placement.image) != null && !placement.is_gone)
+        testing::expect(placement.columns <= MAX_COLUMNS || m.cell.width < 10)
+    }
+    testing::expect(used == m.used && used <= m.most_bytes)
+    testing::expect(m.list.len() <= MAX_IMAGES && m.placements.len() <= MAX_PLACEMENTS)
+}
+
+// `#` is a small number, `@` one of any size.
+const KEYS_TO_MIX: [_]String = [
+    "a=t",
+    "a=T",
+    "a=T",
+    "a=T",
+    "a=p",
+    "a=p",
+    "a=q",
+    "a=d",
+    "a=f",
+    "i=#",
+    "i=#",
+    "I=#",
+    "p=#",
+    "q=#",
+    "f=24",
+    "f=32",
+    "f=100",
+    "f=@",
+    "s=#",
+    "s=#",
+    "v=#",
+    "v=#",
+    "s=@",
+    "v=@",
+    "o=z",
+    "m=1",
+    "m=0",
+    "t=f",
+    "t=t",
+    "t=s",
+    "t=d",
+    "x=#",
+    "y=#",
+    "w=#",
+    "h=#",
+    "X=#",
+    "Y=#",
+    "c=#",
+    "r=#",
+    "x=@",
+    "w=@",
+    "X=@",
+    "c=@",
+    "r=@",
+    "z=#",
+    "z=-1",
+    "z=-@",
+    "C=1",
+    "U=1",
+    "S=@",
+    "O=@",
+    "d=a",
+    "d=A",
+    "d=i",
+    "d=I",
+    "d=n",
+    "d=N",
+    "d=c",
+    "d=p",
+    "d=q",
+    "d=r",
+    "d=R",
+    "d=x",
+    "d=Y",
+    "d=z",
+    "P=#",
+    "e=T",
+    "=",
+    "k",
+    "l=#",
+]
+
+fn mixed_command(rng: mut random::PredictableGenerator) String {
+    var out = "\x1B_G"
+    for i in 0..<rng->below(usize(9)) {
+        if i != 0 {
+            out->push(',')
+        }
+        for byte in KEYS_TO_MIX[rng->below(KEYS_TO_MIX.len())].bytes() {
+            match byte {
+                '#' => out->append("${rng->below(u32(5))}")
+                '@' => out->append("${rng->below(u32.MAX) >> rng->below(u32(32))}")
+                _ => out->push(byte)
+            }
+        }
+    }
+    out->push(';')
+    match rng->below(u32(6)) {
+        0 => out->append("eJwDAAAAAAE=")
+        1 => out->append("eJxjYGBgAAAABAAB")
+        2 => out->append("iVBORw0KGgoAAAANSUhEUgAAAAMAAAAEAAAAAAAAAAAA")
+        3 => out->append("*")
+        _ => out->append("AAAA".repeat(rng->below(usize(9))))
+    }
+    out->append("\x1B\\")
+    return out
+}
+
+test "any mix of commands leaves the same however it is cut, and within the limits" {
+    var rng = random::PredictableGenerator.new(11)
+    for round in 0..<3_000 {
+        let columns: usize = 1 + rng->below(usize(20))
+        let rows: usize = 1 + rng->below(usize(12))
+        let scrollback: usize = rng->below(usize(30))
+        let most: usize = usize(1) << rng->below(usize(12))
+        var input = ""
+        for _ in 0..<rng->below(usize(60)) {
+            match rng->below(u32(5)) {
+                0 => input->append(filled_in(COMMANDS[rng->below(COMMANDS.len())], rows, mut rng))
+                1 => input->append("\x1B[38;5;${rng->below(u32(5))}m\u{10EEEE}\u{305}\u{10EEEE}")
+                _ => input->append(mixed_command(mut rng))
+            }
+        }
+        var whole = Host.new(columns, rows, scrollback, most)
+        whole->feed(input)
+        whole.images.expect_sound()
+        var pieces = Host.new(columns, rows, scrollback, most)
+        var from: usize = 0
+        for from < input.len() {
+            let end: usize = min(input.len(), from + 1 + rng->below(usize(40)))
+            pieces->feed(input[from..<end])
+            from = end
+        }
+        pieces.images.expect_sound()
+        let is_same: bool = (
+            whole.shown() == pieces.shown()
+            && whole.cursor() == pieces.cursor()
+            && whole.terminal->take_replies() == pieces.terminal->take_replies()
+        )
+        if !is_same {
+            panic("round ${round}: ${input:?}\n${whole.shown()}\n${pieces.shown()}")
+        }
+        whole->resize(1 + rng->below(usize(20)), 1 + rng->below(usize(12)))
+        whole.images.expect_sound()
+        whole.shown()
+    }
+}
+
+test "more images and placements than allowed" {
+    var h = Host.new(20, 5, 100, 10_000)
+    var input = ""
+    for i in 1..=5_000 {
+        input->append("\x1B_Gi=${i},s=1,v=1,q=2;AAAAAA==\x1B\\")
+    }
+    h->feed(input)
+    // The budget has room for 2,500.
+    testing::expect(h.images.list.len() == 2_500 && h.images.list[0].id == 2_501)
+    h = Host.new(20, 5, 100, 100_000)
+    h->feed(input)
+    testing::expect(
+        h.images.list.len() == 5_000 - 2 * (MAX_IMAGES / 8) && h.images.list[0].id == 1_025,
+    )
+    input->clear()
+    for _ in 0..<20_000 {
+        input->append("\x1B_Ga=p,i=5000,C=1,q=2\x1B\\")
+    }
+    h->feed(input)
+    testing::expect(h.images.placements.len() == 20_000 - 2 * (MAX_PLACEMENTS / 8))
+    // What is shown goes last.
+    h->ask("i=6000,s=100,v=209", pixels(100 * 209 * 4))
+    testing::expect(
+        h.images.find_id(5_000, false) != null && h.images.find_id(6_000, false) != null,
+    )
+    h.images.expect_sound()
+}
+
+// yazi does so in a terminal it doesn't know.
+test "an image in a piece for each cell" {
+    var h = Host.new(150, 70, 0, 100_000)
+    var place = "\x1B_Gi=1,s=1,v=1,q=2;AAAAAA==\x1B\\"
+    var delete = ""
+    for p in 1..=(150 * 70) {
+        place->append(
+            "\x1B[${1 + (p - 1) / 150};${1 + (p - 1) % 150}H\x1B_Ga=p,i=1,p=${p},c=1,r=1,C=1,q=2\x1B\\",
+        )
+        delete->append("\x1B_Ga=d,d=i,i=1,p=${p}\x1B\\")
+    }
+    for _ in 0..<2 {
+        h->feed(place)
+        h->feed(place)
+        let top: usize = h.terminal.top_line()
+        testing::expect(h.images.pictures(top, 70, h.terminal).len() == 150 * 70)
+        h.images.expect_sound()
+        h->feed(delete)
+        testing::expect(h.images.placements.len() == 0 && h.images.list.len() == 1)
+    }
+}

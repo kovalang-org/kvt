@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Tests the C library: C11 and C++, the static and the shared library, dev and release, the README's examples and the
+# exported names, then under Clang's sanitizers. Each also runs some random sessions (fuzz), a tenth of them under
+# the sanitizers; `c/test/run SEED COUNT` runs others. Leaves `fuzz` and `window` beside each library.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+first=${1:-1} count=${2:-2000}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+warnings=(-Wall -Wextra -Werror)
+ext=so
+if [[ $(uname) == Darwin ]]; then ext=dylib; fi
+
+# The library prints nothing of its own.
+run() {
+  if ! "$@" > "$work/printed" 2>&1 || ! echo ok | cmp - "$work/printed"; then
+    cat "$work/printed"
+    exit 1
+  fi
+}
+
+for mode in dev release; do
+  flags=(build); [ $mode = dev ] || flags+=(--release)
+  tools/kova "${flags[@]}" > /dev/null
+  out=kova-out/$mode
+  for compiler in "cc -std=c11 -pedantic" "c++ -std=c++17 -x c++"; do
+    for library in "$out/libkvt.a -lm" "$out/libkvt.$ext -Wl,-rpath,$PWD/$out"; do
+      echo "$mode: $compiler, $library"
+      # shellcheck disable=SC2086 # both are lists of arguments
+      $compiler "${warnings[@]}" -I$out c/test/test.c -x none $library -pthread -o "$work/test"
+      run "$work/test"
+    done
+    for program in window fuzz; do
+      $compiler "${warnings[@]}" -O2 -I$out c/test/$program.c -x none $out/libkvt.a -lm -o $out/$program
+    done
+  done
+  if [[ $ext == dylib ]]; then
+    exported=$(nm -gUj "$out/libkvt.dylib" | sed "s/^_//" | sort)
+  else
+    exported=$(nm -D --defined-only "$out/libkvt.so" | awk '{ print $3 }' | sort)
+  fi
+  declared=$(grep -o 'kvt_[a-z_]*(' $out/kvt.h | tr -d '(' | sort)
+  [ "$exported" = "$declared" ] || { echo "exports:" "$exported"; echo "header:" "$declared"; exit 1; }
+  run $out/fuzz "$first" "$count"
+
+  # What the window draws, line by line as they change, shows what a terminal has at the end.
+  for file in src/shell/testdata/fish src/shell/testdata/bash-kitty README.md; do
+    $out/window $file > "$work/drawn"
+    $out/kvt 80 24 $file > "$work/expected"
+    $out/kvt 80 24 "$work/drawn" | diff "$work/expected" -
+  done
+done
+
+echo "the README's examples"
+# block LANGUAGE NUMBER
+block() { awk -v start="\`\`\`$1" -v number="$2" '/^```/ { on = $0 == start && ++n == number; next } on' c/README.md; }
+printf 'ready\n$ \n' > "$work/expected1"
+echo 'image of 1x1, first byte 255, at 20,0, 30x40' > "$work/expected2"
+for number in 1 2; do
+  block c $number > "$work/example.c"
+  cc -std=c11 "${warnings[@]}" -I"$out" "$work/example.c" -L"$out" -lkvt -Wl,-rpath,"$PWD/$out" -o "$work/example"
+  "$work/example" | diff "$work/expected$number" -
+done
+block python 1 | sed "s/libkvt\\.so/libkvt.$ext/" > "$work/example.py"
+python3 "$work/example.py" | diff <(printf 'hello from sh\n') -
+
+for sanitizer in address,undefined thread; do
+  echo "sanitizer: $sanitizer"
+  case $sanitizer in thread) flag=--sanitize=thread out=kova-out/dev-sanitize-thread ;; *) flag=--sanitize out=kova-out/dev-sanitize ;; esac
+  tools/kova build $flag > /dev/null
+  for program in test fuzz; do
+    clang -std=c11 "${warnings[@]}" -g -fsanitize=$sanitizer -I$out c/test/$program.c $out/libkvt.a -lm -pthread -o $out/$program
+  done
+  run $out/test
+  [ $sanitizer = thread ] || run $out/fuzz "$first" $((count / 10))
+done
+echo "all pass"

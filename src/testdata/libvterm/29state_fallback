@@ -1,0 +1,40 @@
+case Unrecognised control
+input \x03X
+0|X
+cursor 0 1
+
+case Unrecognised CSI
+before \x03
+input \e[?15;2zX
+0|X
+cursor 0 1
+
+case Unrecognised OSC
+before \x03\e[?15;2z
+input \e]27;Something\e\\X
+0|X
+cursor 0 1
+
+case Unrecognised DCS
+before \x03\e[?15;2z\e]27;Something\e\\
+input \ePz123\e\\X
+0|X
+cursor 0 1
+
+case Unrecognised APC
+before \x03\e[?15;2z\e]27;Something\e\\\ePz123\e\\
+input \e_z123\e\\X
+0|X
+cursor 0 1
+
+case Unrecognised PM
+before \x03\e[?15;2z\e]27;Something\e\\\ePz123\e\\\e_z123\e\\
+input \e^z123\e\\X
+0|X
+cursor 0 1
+
+case Unrecognised SOS
+before \x03\e[?15;2z\e]27;Something\e\\\ePz123\e\\\e_z123\e\\\e^z123\e\\
+input \eXz123\e\\X
+0|X
+cursor 0 1

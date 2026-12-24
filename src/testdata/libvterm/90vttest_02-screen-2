@@ -1,0 +1,5 @@
+case Output
+input \e[2J\e[3g\e[1;1H\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[3C\eH\e[1;4H\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[0g\e[6C\e[1;7H\e[1g\e[2g\e[1;1H\x09*\x09*\x09*\x09*\x09*\x09*\x09*\x09*\x09*\x09*\x09*\x09*\x09*\e[2;2H     *     *     *     *     *     *     *     *     *     *     *     *     *
+0|      *     *     *     *     *     *     *     *     *     *     *     *     *
+1|      *     *     *     *     *     *     *     *     *     *     *     *     *
+cursor 1 79

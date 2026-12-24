@@ -1,0 +1,48 @@
+case Get
+input ABC
+0|ABC
+cursor 0 3
+input \e[H
+cursor 0 0
+input E
+0|EBC
+cursor 0 1
+
+case Erase
+input ABCDE\e[H\e[K
+cursor 0 0
+
+case Copycell
+input ABC\e[H\e[@1
+0|1ABC
+cursor 0 1
+
+case Copycell (2)
+input ABC\e[H\e[P
+0|BC
+cursor 0 0
+
+case Space padding
+input Hello\e[CWorld
+0|Hello World
+cursor 0 11
+
+case Linefeed padding
+input Hello\x0d\x0aWorld
+0|Hello
+1|World
+cursor 1 5
+
+case Altscreen
+input P
+0|P
+cursor 0 1
+input \e[?1049h
+0|
+cursor 0 1
+input \e[2K\e[HA
+0|A
+cursor 0 1
+input \e[?1049l
+0|P
+cursor 0 1

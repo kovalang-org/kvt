@@ -1,0 +1,667 @@
+// Images in the terminal, by kitty's graphics protocol
+// (https://sw.kovidgoyal.net/kitty/graphics-protocol/).
+//
+//     var images = image::Images.new(image::DEFAULT_BYTES)
+//     images->feed(mut terminal, bytes)  // in place of `terminal->feed(bytes)`
+//     for picture in images.pictures(first_line, rows, terminal) {
+//         let shown: ?image::Image = images.get(picture.image)
+//         // Draw the part `picture.source` of it at `picture.to`, inside `picture.clip`.
+//     }
+//     images->resize(mut terminal, columns, rows, null)  // in place of `terminal->resize(columns, rows)`
+import kvt
+import std
+import std::base64
+import std::mem
+
+// kitty's limit.
+pub const DEFAULT_BYTES: usize = 320_000_000
+
+// The most pixels of a side, as in kitty.
+const MAX_SIDE: usize = 10_000
+
+// The most images, and the most places they are shown at.
+const MAX_IMAGES: usize = 4_096
+
+const MAX_PLACEMENTS: usize = 16_384
+
+pub enum Format implements std::Equality {
+    // 3 bytes a pixel.
+    Rgb,
+    // 4 bytes a pixel, not multiplied by the last, the opacity.
+    Rgba,
+    // A PNG file, for you to decode. Only its width and height were looked at.
+    Png,
+}
+
+pub struct Image {
+    // For `Images.get`, and for whatever you keep of the image: no other ever has this number.
+    pub number: u64,
+    pub width: usize,
+    pub height: usize,
+    pub format: Format,
+    pub bytes: List<u8>,
+    // What the program calls it, 0 for nothing: its `i` and `I`.
+    id: u32,
+    name: u32,
+    // The program on each screen has images of its own.
+    is_alternate: bool,
+    // How many placements it has.
+    placed: usize = 0,
+    // The highest `p` that one had.
+    highest: u32 = 0,
+    is_gone: bool = false,
+}
+
+// The images of one terminal, and where they are.
+pub struct Images {
+    most_bytes: usize,
+    // By `Image.number`.
+    list: List<Image> = List<Image>.new(),
+    // The oldest first, more or less.
+    placements: List<Placement> = List<Placement>.new(),
+    // What the images take.
+    used: usize = 0,
+    next_number: u64 = 1,
+    // The last `i` that was given to an image that came without one.
+    last_id: u32 = 0x8000_0000,
+    upload: ?Upload = null,
+    changes: u64 = 0,
+    // Of the main screen and the alternate one.
+    rows: [2]Rows,
+    cell: kvt::CellSize = kvt::CellSize{ width: 0, height: 0 },
+}
+
+// An image whose data has not all come.
+struct Upload {
+    command: Command,
+    data: List<u8> = List<u8>.new(),
+    // More than this can't be right.
+    most: usize,
+}
+
+pub enum Medium implements std::Equality {
+    // A regular file.
+    File,
+    // One to be deleted after it was read, if its path is in a directory for temporary files and has
+    // `tty-graphics-protocol` in it.
+    TemporaryFile,
+    // A name for `shm_open`, to be unlinked after it was read.
+    SharedMemory,
+}
+
+// A file a program wants to have shown.
+pub struct File {
+    pub medium: Medium,
+    // Any bytes: what the program sent.
+    pub name: String,
+    pub offset: usize,
+    // Read no more than this.
+    pub most: usize,
+    command: Command,
+}
+
+// `most_bytes` is for all images of the terminal together. If there is no room for a new one the oldest go,
+// first those that are shown nowhere. A PNG counts as what it is when decoded.
+pub fn Images.new(most_bytes: usize) Images {
+    return Images{
+        most_bytes: most_bytes,
+        rows: [Rows{ first: 0, .. }, Rows{ first: kvt::ALTERNATE, .. }],
+        ..
+    }
+}
+
+// Takes what the program wrote, for the terminal and the images. Files a program wants to have shown are
+// refused, and it sends their data if it can.
+pub fn (m: mut Images)->feed(terminal: mut kvt::Terminal, bytes: []u8) {
+    var taken: usize = 0
+    for taken < bytes.len() {
+        let fed: Fed = m->feed_to_file(mut terminal, bytes[taken..])
+        taken += fed.length
+        if fed.file != null {
+            m->answer(fed.file, null, mut terminal)
+        }
+    }
+}
+
+// What `feed_to_file` took.
+pub struct Fed {
+    // How many bytes.
+    pub length: usize,
+    // What they end with, if that is a program's wish to have a file shown.
+    pub file: ?File,
+}
+
+// The same for a host that lets programs name files. It stops behind each, for you to give the answer
+// before the program's next bytes are read:
+//
+//     for taken < bytes.len() {
+//         let fed: image::Fed = images->feed_to_file(mut terminal, bytes[taken..])
+//         taken += fed.length
+//         if fed.file != null {
+//             let data: ?List<u8> = read_if_allowed(fed.file, io)
+//             images->answer(fed.file, own data, mut terminal)
+//         }
+//     }
+//
+// The name may come from another machine, over ssh, or from a text that was only printed. Open no device,
+// socket or pipe, and nothing in `/proc`, `/sys` or `/dev` but shared memory.
+pub fn (m: mut Images)->feed_to_file(terminal: mut kvt::Terminal, bytes: []u8) Fed {
+    var taken: usize = 0
+    var file: ?File = null
+    for taken < bytes.len() && file == null {
+        let fed: kvt::Fed = terminal->feed_to_sequence(bytes[taken..])
+        taken += fed.length
+        if fed.is_at_sequence {
+            file = m->read(mut terminal)
+        }
+    }
+    m->follow(mut terminal)
+    return Fed{ length: taken, file: own file }
+}
+
+// Gives the bytes of a file, or null if it can't be read or isn't allowed. The program is told the same for
+// both, and for a file that isn't the image it should be, or it could find out what files there are.
+pub fn (m: mut Images)->answer(file: File, data: own ?List<u8>, terminal: mut kvt::Terminal) {
+    if data == null {
+        file.command.reply(UNREADABLE, mut terminal)
+        return
+    }
+    m->follow(mut terminal)
+    var bytes: List<u8> = own data
+    bytes->keep_first(min(bytes.len(), file.most))
+    m->finish(file.command, own bytes, mut terminal)
+}
+
+const UNREADABLE: String = "EBADF:the file can't be read"
+
+// The image of a `Picture`, or null if it is gone, and with it the need to keep anything made of it.
+pub fn (m: Images).get(number: u64) ?Image in m {
+    let at: ?usize = m.index_of(number)
+    if at == null {
+        return null
+    }
+    return m.list[at]
+}
+
+// Gives the pixels of a PNG you have decoded, as `Rgba`, to be kept in place of the file: they were counted
+// from the start. Null if it can't be decoded: then the image is removed. False, and nothing changes, if
+// `number` is no PNG that is kept, or the pixels aren't as many as its width and height say.
+pub fn (m: mut Images)->set_pixels(number: u64, pixels: own ?List<u8>) bool {
+    let at: ?usize = m.index_of(number)
+    if at == null || m.list[at].format != Format.Png {
+        return false
+    }
+    if pixels == null {
+        m->remove_image(at)
+        return true
+    }
+    let image: mut Image = mut m.list[at]
+    if pixels.len() != image.width * image.height * 4 {
+        return false
+    }
+    m.used -= image.cost()
+    image.format = Format.Rgba
+    image.bytes = own pixels
+    m.used += image.cost()
+    m.changes += 1
+    return true
+}
+
+// Another number whenever `pictures` may give something else for the same lines of the same text. It
+// doesn't tell of placeholders that were printed or erased: those are text.
+pub fn (m: Images).version() u64 {
+    return m.changes
+}
+
+fn (m: Images).index_of(number: u64) ?usize {
+    let at: usize = m.list.binary_search(fn(image: Image) bool {
+        return image.number >= number
+    })
+    if at == m.list.len() || m.list[at].number != number {
+        return null
+    }
+    return at
+}
+
+// The image a command means, by its `i` or its `I`: the newest.
+fn (m: Images).find(command: Command, is_alternate: bool) ?usize {
+    let id: u32 = command.get('i')
+    let name: u32 = command.get('I')
+    for i in (0..<m.list.len()).reversed() {
+        let image: Image = m.list[i]
+        if image.is_alternate == is_alternate {
+            if (id != 0 && image.id == id) || (id == 0 && name != 0 && image.name == name) {
+                return i
+            }
+        }
+    }
+    return null
+}
+
+// Tells the program how its command went, `OK` or an error, if it gave the image a name.
+fn (c: Command).reply(message: String, terminal: mut kvt::Terminal) {
+    let quiet: u32 = c.get('q')
+    if quiet > 1 || (quiet == 1 && message == "OK") {
+        return
+    }
+    var keys = ""
+    for key in "iIp".bytes() {
+        if c.get(key) != 0 {
+            if keys.len() != 0 {
+                keys->push(',')
+            }
+            keys->push(key)
+            keys->append("=${c.get(key)}")
+        }
+    }
+    if c.get('i') != 0 || c.get('I') != 0 {
+        terminal->reply("\x1B_G${keys};${message}\x1B\\")
+    }
+}
+
+// Does what the sequence says that the terminal has stopped at, or gives the file it needs first.
+fn (m: mut Images)->read(terminal: mut kvt::Terminal) ?File {
+    let text: String = terminal.sequence()
+    if !text.starts_with("G") {
+        return null
+    }
+    let end: usize = text.index_of(";") ?? text.len()
+    let command: ?Command = read_command(text[1..<end])
+    if command == null {
+        return null
+    }
+    let data: List<u8>!std::DecodeError = base64::decode(text[min(end + 1, text.len())..].bytes())
+    if command.get('i') != 0 && command.get('I') != 0 {
+        command.reply("EINVAL:both i and I", mut terminal)
+        return null
+    }
+    if command.get('e') != 0 {
+        command.reply("EINVAL:not supported", mut terminal)
+        return null
+    }
+    // Before anything is added that what was fed so far could take away.
+    m->follow(mut terminal)
+    let action: u8 = command.letter('a', 't')
+    match action {
+        't', 'T', 'q' => {
+            if data.error != null {
+                m.upload = null
+                command.reply("EINVAL:not base64", mut terminal)
+                return null
+            }
+            return m->receive(command, own data, mut terminal)
+        }
+        'p' => {
+            let at: ?usize = m.find(command, terminal.is_alternate())
+            if at == null {
+                command.reply("ENOENT:no such image", mut terminal)
+                return null
+            }
+            var known: Command = command
+            known->set('i', m.list[at].id)
+            known.reply(m->place(at, command, mut terminal), mut terminal)
+        }
+        'd' => {
+            m.upload = null
+            m->delete(command, terminal)
+        }
+        _ => command.reply("EINVAL:not supported", mut terminal)
+    }
+    return null
+}
+
+// Takes the data of an image, or the next part of it.
+fn (m: mut Images)->receive(
+    command: Command,
+    data: own List<u8>,
+    terminal: mut kvt::Terminal,
+) ?File {
+    var upload: ?Upload = mem::replace(mut m.upload, null)
+    let medium: u8 = command.letter('t', 'd')
+    // A program that was stopped in the middle of an image must not make the next one's question fail.
+    if upload == null || medium != 'd' || command.letter('a', 't') == 'q' {
+        let refusal: ?String = command.refusal(m.most_bytes)
+        if refusal != null {
+            command.reply(refusal, mut terminal)
+            return null
+        }
+        let most: usize = command.most_data(m.most_bytes)
+        if medium != 'd' {
+            return command.file(medium, String.from(own data), most)
+        }
+        upload = Upload{ command: command, most: most, .. }
+    } else if command.get('q') != 0 {
+        upload.command->set('q', command.get('q'))
+    }
+    if data.len() > upload.most - upload.data.len() {
+        upload.command.reply("EINVAL:too much data", mut terminal)
+        return null
+    }
+    if !m->make_room(upload.data.len() + data.len()) {
+        upload.command.reply("ENOSPC:too large", mut terminal)
+        return null
+    }
+    if upload.data.len() == 0 {
+        upload.data = own data
+    } else {
+        upload.data->append(own data)
+    }
+    if command.get('m') == 1 {
+        m.upload = own upload
+        return null
+    }
+    let whole: Command = upload.command
+    m->finish(whole, own upload.data, mut terminal)
+    return null
+}
+
+fn (c: Command).file(medium: u8, name: own String, most: usize) File {
+    let kind: Medium
+    match medium {
+        'f' => kind = Medium.File
+        't' => kind = Medium.TemporaryFile
+        _ => kind = Medium.SharedMemory
+    }
+    var length: usize = most
+    if c.size('S') != 0 {
+        length = min(length, c.size('S'))
+    }
+    return File{ medium: kind, name: own name, offset: c.size('O'), most: length, command: c }
+}
+
+// Why the image can't be taken, whatever its data is.
+fn (c: Command).refusal(most_bytes: usize) ?String {
+    match c.letter('t', 'd') {
+        'd', 'f', 't', 's' => {}
+        _ => return "EINVAL:unknown medium"
+    }
+    if c.letter('o', 'z') != 'z' {
+        return "EINVAL:unknown compression"
+    }
+    match c.get('f') {
+        0, 24, 32 => {}
+        100 => return null
+        _ => return "EINVAL:format not supported"
+    }
+    if c.size('s') == 0 || c.size('v') == 0 {
+        return "EINVAL:no width or height"
+    }
+    if c.size('s') > MAX_SIDE || c.size('v') > MAX_SIDE {
+        return "EINVAL:too large"
+    }
+    if c.pixel_bytes() > most_bytes {
+        return "ENOSPC:too large"
+    }
+    return null
+}
+
+// What the pixels take that aren't PNG.
+fn (c: Command).pixel_bytes() usize {
+    let size: usize
+    if c.get('f') == 24 {
+        size = 3
+    } else {
+        size = 4
+    }
+    return c.size('s') * c.size('v') * size
+}
+
+// The most data there can be before it is decoded.
+fn (c: Command).most_data(most_bytes: usize) usize {
+    if c.get('f') == 100 {
+        return most_bytes
+    }
+    let bytes: usize = c.pixel_bytes()
+    if c.get('o') == 0 {
+        return bytes
+    }
+    // What can't be made smaller gets a little larger.
+    return bytes + bytes / 64 + 1024
+}
+
+// Does what the command says with the whole data.
+fn (m: mut Images)->finish(command: Command, data: own List<u8>, terminal: mut kvt::Terminal) {
+    let image: Image!Refusal = m->decode(command, own data, terminal.is_alternate())
+    if image.error != null {
+        if command.letter('t', 'd') == 'd' {
+            command.reply(image.error.message, mut terminal)
+        } else {
+            command.reply(UNREADABLE, mut terminal)
+        }
+        return
+    }
+    if command.letter('a', 't') == 'q' {
+        command.reply("OK", mut terminal)
+        return
+    }
+    let bytes: usize = image.cost()
+    m->remove_image(m.find_id(command.get('i'), terminal.is_alternate()))
+    if m.list.len() == MAX_IMAGES {
+        // Several, as each time all that are left have to move.
+        m->remove_oldest(0, MAX_IMAGES / 8)
+    }
+    var kept: Image = own image
+    if kept.id == 0 && kept.name != 0 {
+        kept.id = m->unused_id(kept.is_alternate)
+    }
+    var known: Command = command
+    known->set('i', kept.id)
+    m.used += bytes
+    m.list->push(own kept)
+    let message: String
+    if command.letter('a', 't') == 'T' {
+        message = m->place(m.list.len() - 1, command, mut terminal)
+    } else {
+        message = "OK"
+    }
+    // Nothing can show it any more.
+    let last: Image = m.list[m.list.len() - 1]
+    if last.id == 0 && last.placed == 0 {
+        m->remove_image(m.list.len() - 1)
+    }
+    known.reply(message, mut terminal)
+}
+
+struct Refusal implements std::Error {
+    message: String,
+}
+
+fn (m: mut Images)->decode(command: Command, data: own List<u8>, is_alternate: bool) Image!Refusal {
+    var bytes: List<u8> = own data
+    let is_png: bool = command.get('f') == 100
+    if command.get('o') != 0 {
+        var most: usize = m.most_bytes - min(m.most_bytes, bytes.len())
+        if !is_png {
+            most = command.pixel_bytes()
+            // The one is needed while the other is made.
+            if !m->make_room(bytes.len() + most) {
+                return Refusal{ message: "ENOSPC:too large" }
+            }
+        }
+        let inflated: ?List<u8> = inflate(bytes, most)
+        if inflated == null {
+            return Refusal{ message: "EINVAL:not zlib, or too much data" }
+        }
+        bytes = own inflated
+    }
+    var image = Image{
+        number: m.next_number,
+        width: command.size('s'),
+        height: command.size('v'),
+        format: Format.Rgba,
+        bytes: own bytes,
+        id: command.get('i'),
+        name: command.get('I'),
+        is_alternate: is_alternate,
+        ..
+    }
+    m.next_number += 1
+    if is_png {
+        image.format = Format.Png
+        if !image->read_png_size() {
+            return Refusal{ message: "EBADPNG:not PNG, or too large" }
+        }
+    } else {
+        if command.get('f') == 24 {
+            image.format = Format.Rgb
+        }
+        if image.bytes.len() != command.pixel_bytes() {
+            return Refusal{ message: "ENODATA:too little data" }
+        }
+    }
+    if !m->make_room(image.cost()) {
+        return Refusal{ message: "ENOSPC:too large" }
+    }
+    return image
+}
+
+const PNG_START: String = "\x89PNG\r\n\x1A\n\0\0\0\rIHDR"
+
+fn (image: mut Image)->read_png_size() bool {
+    let bytes: []u8 = image.bytes
+    if bytes.len() < 33 || bytes[..<16] != PNG_START.bytes() {
+        return false
+    }
+    let width: usize = usize(u32.from_big_endian(bytes[16..<20]))
+    let height: usize = usize(u32.from_big_endian(bytes[20..<24]))
+    image.width = width
+    image.height = height
+    return width != 0 && width <= MAX_SIDE && height != 0 && height <= MAX_SIDE
+}
+
+// What an image counts for. You decode a PNG to four bytes a pixel.
+fn (image: Image).cost() usize {
+    if image.format == Format.Png {
+        return max(image.bytes.len(), image.width * image.height * 4)
+    }
+    return image.bytes.len()
+}
+
+// Removes images until there are `bytes` left; false if there never can be.
+fn (m: mut Images)->make_room(bytes: usize) bool {
+    if bytes > m.most_bytes {
+        return false
+    }
+    if m.used + bytes > m.most_bytes {
+        m->remove_oldest(bytes, 0)
+    }
+    return true
+}
+
+// Removes at least `count` images, and as many as it takes for `bytes` to be left: the oldest of those that
+// are shown nowhere, then the oldest of the others.
+fn (m: mut Images)->remove_oldest(bytes: usize, count: usize) {
+    var used: usize = m.used
+    var removed: usize = 0
+    for is_placed in [false, true] {
+        for image in mut m.list {
+            if used + bytes <= m.most_bytes && removed >= count {
+                break
+            }
+            if (image.placed != 0) == is_placed {
+                image.is_gone = true
+                used -= image.cost()
+                removed += 1
+            }
+        }
+    }
+    for placement in mut m.placements {
+        let at: ?usize = m.index_of(placement.image)
+        placement.is_gone = at != null && m.list[at].is_gone
+    }
+    m->sweep(false)
+}
+
+fn (m: Images).find_id(id: u32, is_alternate: bool) ?usize {
+    for i, image in m.list {
+        if id != 0 && image.id == id && image.is_alternate == is_alternate {
+            return i
+        }
+    }
+    return null
+}
+
+// From above, as programs that choose their own begin with 1.
+fn (m: mut Images)->unused_id(is_alternate: bool) u32 {
+    for {
+        m.last_id -= 1
+        if m.last_id == 0 {
+            m.last_id = 0x8000_0000
+        } else if m.find_id(m.last_id, is_alternate) == null {
+            return m.last_id
+        }
+    }
+}
+
+// Removes an image and its placements.
+fn (m: mut Images)->remove_image(at: ?usize) {
+    if at == null {
+        return
+    }
+    let number: u64 = m.list[at].number
+    m.list[at].is_gone = true
+    for placement in mut m.placements {
+        if placement.image == number {
+            placement.is_gone = true
+        }
+    }
+    m->sweep(true)
+}
+
+// Forgets the placements and images that are marked as gone, and the images nothing can show any more; with
+// `frees_unplaced` all that lost their last placement.
+fn (m: mut Images)->sweep(frees_unplaced: bool) {
+    var gone: usize = 0
+    var last: usize = 0
+    for i, placement in m.placements {
+        if !placement.is_gone {
+            continue
+        }
+        gone += 1
+        last = i
+        let at: ?usize = m.index_of(placement.image)
+        if at != null {
+            let image: mut Image = mut m.list[at]
+            image.placed -= 1
+            if image.placed == 0 && (frees_unplaced || image.id == 0) {
+                image.is_gone = true
+            }
+        }
+    }
+    m.changes += u64(gone)
+    if gone == 1 {
+        // Programs delete thousands one by one.
+        m.placements->swap(last, m.placements.len() - 1)
+        m.placements->pop()
+    } else if gone != 0 {
+        m.placements->keep_where(fn(placement: Placement) bool {
+            return !placement.is_gone
+        })
+    }
+    var is_any_gone: bool = false
+    for image in m.list {
+        if image.is_gone {
+            is_any_gone = true
+            m.used -= image.cost()
+        }
+    }
+    if is_any_gone {
+        m.list->keep_where(fn(image: Image) bool {
+            return !image.is_gone
+        })
+    }
+}
+
+fn min(a: usize, b: usize) usize {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+fn max(a: usize, b: usize) usize {
+    if a > b {
+        return a
+    }
+    return b
+}

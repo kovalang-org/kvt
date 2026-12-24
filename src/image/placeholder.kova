@@ -1,0 +1,210 @@
+// Unicode placeholders: the character U+10EEEE stands for one cell of an image. Its foreground is the
+// image's `i`, its underline colour the placement's `p`, and marks after it say which row and column of
+// the image it is. So they are text to all that is between the program and the terminal, as to tmux.
+import kvt
+import std::utf8
+
+// Not to be drawn: a picture is there.
+pub const PLACEHOLDER: u32 = 0x10_EEEE
+
+// What a colour says that is a number.
+const COLOR_NUMBER: u32 = 0xFF_FFFF
+
+// Placeholders next to each other that show columns next to each other.
+struct Run {
+    id: u32,
+    placement: u32,
+    row: u32,
+    // The image's column and the line's.
+    column: u32,
+    x: usize,
+    count: usize = 1,
+}
+
+// The marks of a placeholder, null for one that isn't there.
+struct Marks {
+    row: ?u32 = null,
+    column: ?u32 = null,
+    // The upper 8 bits of the image's `i`.
+    high: ?u32 = null,
+}
+
+// Null if the cell is no placeholder.
+fn read_marks(cell: kvt::Cell, terminal: kvt::Terminal, text: mut String) ?Marks {
+    var marks = Marks{ .. }
+    if cell.character() == PLACEHOLDER {
+        return marks
+    }
+    if cell.character() != 0 || cell.is_empty() {
+        return null
+    }
+    text->clear()
+    terminal.append_text(cell, mut text)
+    for i, code_point in utf8::code_points(text) {
+        match i {
+            0 => {
+                if code_point != PLACEHOLDER {
+                    return null
+                }
+            }
+            1 => marks.row = mark_number(code_point)
+            2 => marks.column = mark_number(code_point)
+            3 => marks.high = mark_number(code_point)
+            _ => {}
+        }
+    }
+    return marks
+}
+
+// `first` is the line at the top of the view.
+fn (m: Images).append_placeholders(
+    line: usize,
+    first: usize,
+    terminal: kvt::Terminal,
+    out: mut List<Picture>,
+) {
+    var text = ""
+    var run: ?Run = null
+    for x, cell in terminal.cells(line) {
+        let marks: ?Marks = read_marks(cell, terminal, mut text)
+        if marks == null {
+            if run != null {
+                m.append_run(run, line, first, terminal, mut out)
+            }
+            run = null
+            continue
+        }
+        let style: kvt::Style = terminal.style(cell)
+        let id: u32 = style.fg & COLOR_NUMBER
+        let placement: u32 = style.line & COLOR_NUMBER
+        if run != null {
+            // What isn't said is as in the cell before, one column on, if what is said fits that.
+            let column: u32 = run.column + u32(run.count)
+            let high: u32 = run.id >> 24
+            if (
+                id == (run.id & COLOR_NUMBER)
+                && placement == run.placement
+                && (marks.row ?? run.row) == run.row
+                && (marks.column ?? column) == column
+                && (marks.high ?? high) == high
+                && (marks.row != null || marks.column == null)
+            ) {
+                run.count += 1
+                continue
+            }
+            m.append_run(run, line, first, terminal, mut out)
+        }
+        run = Run{
+            id: ((marks.high ?? 0) << 24) | id,
+            placement: placement,
+            row: marks.row ?? 0,
+            column: marks.column ?? 0,
+            x: x,
+            ..
+        }
+    }
+    if run != null {
+        m.append_run(run, line, first, terminal, mut out)
+    }
+}
+
+// The image is as large as fits into the cells of its virtual placement, in their middle. The picture is
+// all of it, and the run what it is clipped to.
+fn (m: Images).append_run(
+    run: Run,
+    line: usize,
+    first: usize,
+    terminal: kvt::Terminal,
+    out: mut List<Picture>,
+) {
+    let at: ?usize = m.find_id(run.id, line >= kvt::ALTERNATE)
+    if at == null {
+        return
+    }
+    let image: Image = m.list[at]
+    let place: ?usize = m.find_virtual(image.number, run.placement)
+    if place == null {
+        return
+    }
+    let cell: kvt::CellSize = known_cell(terminal)
+    let placement: Placement = m.placements[place]
+    var columns: usize = placement.asked_columns
+    if columns == 0 {
+        columns = divide_up(image.width, cell.width)
+    }
+    var rows: usize = placement.asked_rows
+    if rows == 0 {
+        rows = divide_up(image.height, cell.height)
+    }
+    if usize(run.row) >= rows || usize(run.column) >= columns {
+        return
+    }
+    let wide: usize = columns * cell.width
+    let high: usize = rows * cell.height
+    var width: usize = wide
+    var height: usize = high
+    if image.width * high > image.height * wide {
+        height = max(1, image.height * wide / image.width)
+    } else {
+        width = max(1, image.width * high / image.height)
+    }
+    let left: isize = isize(run.x * cell.width)
+    let top: isize = isize((line - first) * cell.height)
+    let to = Rectangle{
+        x: left - isize(usize(run.column) * cell.width) + isize((wide - width) / 2),
+        y: top - isize(usize(run.row) * cell.height) + isize((high - height) / 2),
+        width: isize(width),
+        height: isize(height),
+    }
+    let cells = Rectangle{
+        x: left,
+        y: top,
+        width: isize(run.count * cell.width),
+        height: isize(cell.height),
+    }
+    let clip: Rectangle = cells.within(to)
+    if clip.width <= 0 || clip.height <= 0 {
+        return
+    }
+    out->push(
+        Picture{
+            image: image.number,
+            // Under the text, so that the cursor can be seen on it. As in kitty.
+            z: -1,
+            source: Rectangle{ x: 0, y: 0, width: isize(image.width), height: isize(image.height) },
+            to: to,
+            clip: clip,
+        },
+    )
+}
+
+// The one of that `p`, or for 0 the newest of any.
+fn (m: Images).find_virtual(image: u64, id: u32) ?usize {
+    for i in (0..<m.placements.len()).reversed() {
+        let placement: Placement = m.placements[i]
+        if placement.is_virtual && placement.image == image && (id == 0 || placement.id == id) {
+            return i
+        }
+    }
+    return null
+}
+
+// The part both cover; its width or height isn't above 0 if there is none.
+fn (a: Rectangle).within(b: Rectangle) Rectangle {
+    var both: Rectangle = a
+    if b.x > a.x {
+        both.x = b.x
+    }
+    if b.y > a.y {
+        both.y = b.y
+    }
+    both.width = a.x + a.width - both.x
+    if b.x + b.width < a.x + a.width {
+        both.width = b.x + b.width - both.x
+    }
+    both.height = a.y + a.height - both.y
+    if b.y + b.height < a.y + a.height {
+        both.height = b.y + b.height - both.y
+    }
+    return both
+}

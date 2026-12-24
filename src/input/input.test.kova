@@ -1,0 +1,314 @@
+import kvt
+import std
+import std::fs
+import std::testing
+
+// The cases in testdata, one a line, `#` before a remark. BYTES has `\e`, `\\` and `\xNN`; `-` is
+// nothing.
+//
+//     new BYTES                        a new terminal, fed BYTES
+//     feed BYTES
+//     ask BYTES -> ANSWER
+//     ACTION KEY MODIFIERS TEXT -> SENT      press, repeat, release. KEY is a character, `U+NNNN` or
+//                                      the name of a constant, with `/` and what a US keyboard has
+//     down BUTTON MODIFIERS ROW COLUMN -> SENT      also up, move, and before it `same`: no new cell
+//     focus in -> SENT                 also out
+//     paste BYTES -> SENT              also paste-start and paste-end: one half of it
+//
+// SENT may be followed by ` -- ` and what the other terminal sends.
+fn unescaped(text: String) String {
+    var out = ""
+    if text == "-" {
+        return out
+    }
+    var i: usize = 0
+    for i < text.len() {
+        if text[i] != '\\' {
+            out->push(text[i])
+            i += 1
+            continue
+        }
+        match text[i + 1] {
+            'e' => out->push(0x1B)
+            'x' => {
+                out->push(u8.parse_hex(text[(i + 2)..<(i + 4)]) ?? 0)
+                i += 2
+            }
+            _ => out->push(text[i + 1])
+        }
+        i += 2
+    }
+    return out
+}
+
+fn key_named(name: String) u32 {
+    if name.len() == 1 {
+        return u32(name[0])
+    }
+    if name.starts_with("U+") {
+        return u32.parse_hex(name[2..]) ?? 0
+    }
+    if name.starts_with("keypad_") && name.len() == 8 {
+        return KEYPAD_0 + u32(name[7] - '0')
+    }
+    if name[0] == 'f' {
+        return FUNCTION_1 + (u32.parse(name[1..]) ?? 0) - 1
+    }
+    match name {
+        "none" => return 0
+        "enter" => return ENTER
+        "tab" => return TAB
+        "backspace" => return BACKSPACE
+        "escape" => return ESCAPE
+        "up" => return UP
+        "home" => return HOME
+        "delete" => return DELETE
+        "menu" => return MENU
+        "keypad_enter" => return KEYPAD_ENTER
+        "keypad_left" => return KEYPAD_LEFT
+        "keypad_end" => return KEYPAD_END
+        "keypad_delete" => return KEYPAD_DELETE
+        "keypad_begin" => return KEYPAD_BEGIN
+        "left_ctrl" => return LEFT_CTRL
+        "left_shift" => return LEFT_SHIFT
+        "caps_lock" => return CAPS_LOCK_KEY
+        _ => panic("no key ${name}")
+    }
+}
+
+fn modifiers_named(names: String) u8 {
+    var modifiers: u8 = 0
+    for name in names.split("+") {
+        match name {
+            "-" => {}
+            "shift" => modifiers |= SHIFT
+            "alt" => modifiers |= ALT
+            "ctrl" => modifiers |= CTRL
+            "super" => modifiers |= SUPER
+            "caps_lock" => modifiers |= CAPS_LOCK
+            "num_lock" => modifiers |= NUM_LOCK
+            _ => panic("no modifier ${name}")
+        }
+    }
+    return modifiers
+}
+
+fn number(text: String) usize {
+    let value: ?usize = usize.parse(text)
+    if value == null {
+        panic("no number ${text}")
+    }
+    return value
+}
+
+// What a line of a case has the terminal send.
+fn sent(words: []String, terminal: mut kvt::Terminal) String {
+    var out = ""
+    match words[0] {
+        "ask" => {
+            terminal->take_replies()
+            terminal->feed(unescaped(words[1]))
+            out->append(terminal->take_replies())
+        }
+        "press", "repeat", "release" => {
+            let slash: ?std::Cut = words[1][1..].cut("/")
+            var event = KeyEvent{ key: 0, modifiers: modifiers_named(words[2]), .. }
+            if slash == null {
+                event.key = key_named(words[1])
+            } else {
+                event.key = key_named(words[1][..<(slash.before.len() + 1)])
+                event.us_key = key_named(slash.after)
+            }
+            if words[0] == "repeat" {
+                event.action = KeyAction.Repeat
+            } else if words[0] == "release" {
+                event.action = KeyAction.Release
+            }
+            event.append(unescaped(words[3]), terminal, mut out)
+        }
+        "focus" => append_focus(words[1] == "in", terminal, mut out)
+        "paste" => append_paste(unescaped(words[1]), terminal, mut out)
+        "paste-start", "paste-end" => {
+            append_paste("", terminal, mut out)
+            if words[0] == "paste-start" {
+                return out[..<(out.len() / 2)].clone()
+            }
+            return out[(out.len() / 2)..].clone()
+        }
+        _ => {
+            let is_same: bool = words[0] == "same"
+            let at: usize = usize(is_same)
+            var event = MouseEvent{
+                action: MouseAction.Move,
+                button: u8(number(words[at + 1])),
+                modifiers: modifiers_named(words[at + 2]),
+                row: number(words[at + 3]),
+                column: number(words[at + 4]),
+                x: number(words[at + 4]) * 10 + 2,
+                y: number(words[at + 3]) * 20 + 3,
+                is_new_cell: !is_same,
+            }
+            match words[at] {
+                "down" => event.action = MouseAction.Press
+                "up" => event.action = MouseAction.Release
+                "move" => {}
+                _ => panic("no line of a case: ${words[at]}")
+            }
+            event.append(terminal, mut out)
+        }
+    }
+    return out
+}
+
+test "the cases of ghostty, libvterm and our own" (io: std::Io) {
+    var report = ""
+    for name in ["ghostty", "libvterm", "kvt"] {
+        var file: fs::FileReader = try fs::FileReader.open("testdata/${name}", io)
+        let text: String = try file->read_all(1 << 20, io)
+        var terminal = kvt::Terminal.new(kvt::Options{ columns: 80, rows: 25, .. })
+        var remark = ""
+        for line in text.lines() {
+            if line.len() == 0 {
+                continue
+            }
+            if line[0] == '#' {
+                remark = line.clone()
+                continue
+            }
+            var words = List<String>.new()
+            for word in line.words() {
+                words->push(word.clone())
+            }
+            if words[0] == "new" || words[0] == "feed" {
+                if words[0] == "new" {
+                    terminal = kvt::Terminal.new(kvt::Options{ columns: 80, rows: 25, .. })
+                }
+                if words.len() > 1 {
+                    terminal->feed(unescaped(words[1]))
+                }
+                continue
+            }
+            let half: ?std::Cut = line.cut(" ->")
+            if half == null {
+                panic("no line of a case: ${line}")
+            }
+            var wanted: String = half.after.clone()
+            let other: ?std::Cut = half.after.cut(" -- ")
+            if other != null {
+                wanted = other.before.clone()
+            }
+            let got: String = sent(words, mut terminal)
+            if got != unescaped(wanted.trim()) {
+                report->append("${name} ${remark}\n${line}\n    sent ${got:?}\n")
+            }
+        }
+    }
+    if report.len() > 0 {
+        panic("${report}")
+    }
+}
+
+test "a host can have mode 1007 off until a program turns it on" {
+    let options = kvt::Options{ wheel_sends_arrows: false, .. }
+    var terminal = kvt::Terminal.new(options)
+    let turn = MouseEvent{ action: MouseAction.Press, button: WHEEL_UP, row: 0, column: 0, .. }
+    for step in ["\x1B[?1049h", "\x1B[?1007h", "\x1Bc\x1B[?1049h"] {
+        terminal->feed(step)
+        var out = ""
+        turn.append(terminal, mut out)
+        testing::expect((out == "\x1B[A") == (step == "\x1B[?1007h"))
+    }
+}
+
+// Bytes that are one character or one sequence, with an ESC before for Alt.
+fn is_whole(bytes: String) bool {
+    let rest: String = bytes.trim_prefix("\x1B")
+    if rest.len() < 2 || rest[0] != '[' {
+        return rest.len() <= 4
+    }
+    for i in 1..<(rest.len() - 1) {
+        if rest[i] < '0' || rest[i] > ';' {
+            return rest == "[\x1B[Z"
+        }
+    }
+    return true
+}
+
+test "every key with every set of modifiers sends one whole thing" {
+    let settings: [_]String = [
+        "",
+        "\x1B=\x1B[?1;67h",
+        "\x1B=\x1B[?1035l\x1B[20h",
+        "\x1B[>4;1m",
+        "\x1B[>4;2m\x1B[?1h",
+        "\x1B[>1u",
+        "\x1B[>2u",
+        "\x1B[>7u",
+        "\x1B[>8u",
+        "\x1B[>16u",
+        "\x1B[>31u",
+    ]
+    var keys = List<u32>.new()
+    for key in u32(0)..<200 {
+        keys->push(key)
+    }
+    for key in u32(57340)..<57460 {
+        keys->push(key)
+    }
+    for key in [_]u32([0xD800, 0x10FFFF, 0x110000, u32.MAX]) {
+        keys->push(key)
+    }
+    var out = ""
+    for setting in settings {
+        var terminal = kvt::Terminal.new(kvt::Options{ columns: 2, rows: 2, .. })
+        terminal->feed(setting)
+        for key in keys {
+            for modifiers in u32(0)..<256 {
+                for action in [KeyAction.Press, KeyAction.Repeat, KeyAction.Release] {
+                    let event = KeyEvent{
+                        key: key,
+                        us_key: key ^ 1,
+                        modifiers: u8(modifiers),
+                        action: action,
+                    }
+                    for text in ["", "\xFF", "x"] {
+                        out->clear()
+                        event.append(text, terminal, mut out)
+                        if !is_whole(out) {
+                            panic("${setting:?} ${key} ${modifiers} ${text:?}: ${out:?}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "every button at every edge sends something whole or nothing" {
+    var out = ""
+    for tracking in [_]u32([9, 1000, 1001, 1002, 1003]) {
+        for format in [_]u32([0, 1005, 1006, 1015, 1016]) {
+            var terminal = kvt::Terminal.new(kvt::Options{ columns: 2, rows: 2, .. })
+            terminal->feed("\x1B[?${tracking};${format}h")
+            for button in u32(0)..<256 {
+                for place in [_]usize([0, 94, 95, 222, 223, 2014, 2015, 65_535, usize.MAX]) {
+                    for action in [MouseAction.Press, MouseAction.Release, MouseAction.Move] {
+                        let event = MouseEvent{
+                            action: action,
+                            button: u8(button),
+                            modifiers: 255,
+                            row: place,
+                            column: place,
+                            x: place,
+                            y: place,
+                            ..
+                        }
+                        out->clear()
+                        event.append(terminal, mut out)
+                        testing::expect(out.len() == 0 || (button < 12 && tracking != 1001))
+                    }
+                }
+            }
+        }
+    }
+}

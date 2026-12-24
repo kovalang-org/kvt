@@ -1,0 +1,76 @@
+import kvt::input
+
+// Keys that type no character, for the `key` of a KvtKey. The others are the code point they type.
+export const KVT_KEY_TAB: u32 = input::TAB
+export const KVT_KEY_ENTER: u32 = input::ENTER
+export const KVT_KEY_ESCAPE: u32 = input::ESCAPE
+export const KVT_KEY_BACKSPACE: u32 = input::BACKSPACE
+export const KVT_KEY_INSERT: u32 = input::INSERT
+export const KVT_KEY_DELETE: u32 = input::DELETE
+export const KVT_KEY_LEFT: u32 = input::LEFT
+export const KVT_KEY_RIGHT: u32 = input::RIGHT
+export const KVT_KEY_UP: u32 = input::UP
+export const KVT_KEY_DOWN: u32 = input::DOWN
+export const KVT_KEY_PAGE_UP: u32 = input::PAGE_UP
+export const KVT_KEY_PAGE_DOWN: u32 = input::PAGE_DOWN
+export const KVT_KEY_HOME: u32 = input::HOME
+export const KVT_KEY_END: u32 = input::END
+export const KVT_KEY_CAPS_LOCK: u32 = input::CAPS_LOCK_KEY
+export const KVT_KEY_SCROLL_LOCK: u32 = input::SCROLL_LOCK_KEY
+export const KVT_KEY_NUM_LOCK: u32 = input::NUM_LOCK_KEY
+export const KVT_KEY_PRINT_SCREEN: u32 = input::PRINT_SCREEN
+export const KVT_KEY_PAUSE: u32 = input::PAUSE
+export const KVT_KEY_MENU: u32 = input::MENU
+// The function keys up to F35 follow: F5 is `KVT_KEY_FUNCTION_1 + 4`.
+export const KVT_KEY_FUNCTION_1: u32 = input::FUNCTION_1
+// 1 to 9 follow.
+export const KVT_KEY_KEYPAD_0: u32 = input::KEYPAD_0
+export const KVT_KEY_KEYPAD_DECIMAL: u32 = input::KEYPAD_DECIMAL
+export const KVT_KEY_KEYPAD_DIVIDE: u32 = input::KEYPAD_DIVIDE
+export const KVT_KEY_KEYPAD_MULTIPLY: u32 = input::KEYPAD_MULTIPLY
+export const KVT_KEY_KEYPAD_SUBTRACT: u32 = input::KEYPAD_SUBTRACT
+export const KVT_KEY_KEYPAD_ADD: u32 = input::KEYPAD_ADD
+export const KVT_KEY_KEYPAD_ENTER: u32 = input::KEYPAD_ENTER
+export const KVT_KEY_KEYPAD_EQUAL: u32 = input::KEYPAD_EQUAL
+export const KVT_KEY_KEYPAD_SEPARATOR: u32 = input::KEYPAD_SEPARATOR
+// Those of the keypad while NumLock is off.
+export const KVT_KEY_KEYPAD_LEFT: u32 = input::KEYPAD_LEFT
+export const KVT_KEY_KEYPAD_RIGHT: u32 = input::KEYPAD_RIGHT
+export const KVT_KEY_KEYPAD_UP: u32 = input::KEYPAD_UP
+export const KVT_KEY_KEYPAD_DOWN: u32 = input::KEYPAD_DOWN
+export const KVT_KEY_KEYPAD_PAGE_UP: u32 = input::KEYPAD_PAGE_UP
+export const KVT_KEY_KEYPAD_PAGE_DOWN: u32 = input::KEYPAD_PAGE_DOWN
+export const KVT_KEY_KEYPAD_HOME: u32 = input::KEYPAD_HOME
+export const KVT_KEY_KEYPAD_END: u32 = input::KEYPAD_END
+export const KVT_KEY_KEYPAD_INSERT: u32 = input::KEYPAD_INSERT
+export const KVT_KEY_KEYPAD_DELETE: u32 = input::KEYPAD_DELETE
+// The 5.
+export const KVT_KEY_KEYPAD_BEGIN: u32 = input::KEYPAD_BEGIN
+export const KVT_KEY_MEDIA_PLAY: u32 = input::MEDIA_PLAY
+export const KVT_KEY_MEDIA_PAUSE: u32 = input::MEDIA_PAUSE
+export const KVT_KEY_MEDIA_PLAY_PAUSE: u32 = input::MEDIA_PLAY_PAUSE
+export const KVT_KEY_MEDIA_REVERSE: u32 = input::MEDIA_REVERSE
+export const KVT_KEY_MEDIA_STOP: u32 = input::MEDIA_STOP
+export const KVT_KEY_MEDIA_FAST_FORWARD: u32 = input::MEDIA_FAST_FORWARD
+export const KVT_KEY_MEDIA_REWIND: u32 = input::MEDIA_REWIND
+export const KVT_KEY_MEDIA_NEXT: u32 = input::MEDIA_NEXT
+export const KVT_KEY_MEDIA_PREVIOUS: u32 = input::MEDIA_PREVIOUS
+export const KVT_KEY_MEDIA_RECORD: u32 = input::MEDIA_RECORD
+export const KVT_KEY_VOLUME_DOWN: u32 = input::VOLUME_DOWN
+export const KVT_KEY_VOLUME_UP: u32 = input::VOLUME_UP
+export const KVT_KEY_VOLUME_MUTE: u32 = input::VOLUME_MUTE
+export const KVT_KEY_LEFT_SHIFT: u32 = input::LEFT_SHIFT
+export const KVT_KEY_LEFT_CTRL: u32 = input::LEFT_CTRL
+export const KVT_KEY_LEFT_ALT: u32 = input::LEFT_ALT
+export const KVT_KEY_LEFT_SUPER: u32 = input::LEFT_SUPER
+export const KVT_KEY_LEFT_HYPER: u32 = input::LEFT_HYPER
+export const KVT_KEY_LEFT_META: u32 = input::LEFT_META
+export const KVT_KEY_RIGHT_SHIFT: u32 = input::RIGHT_SHIFT
+export const KVT_KEY_RIGHT_CTRL: u32 = input::RIGHT_CTRL
+export const KVT_KEY_RIGHT_ALT: u32 = input::RIGHT_ALT
+export const KVT_KEY_RIGHT_SUPER: u32 = input::RIGHT_SUPER
+export const KVT_KEY_RIGHT_HYPER: u32 = input::RIGHT_HYPER
+export const KVT_KEY_RIGHT_META: u32 = input::RIGHT_META
+// AltGr.
+export const KVT_KEY_LEVEL_3_SHIFT: u32 = input::LEVEL_3_SHIFT
+export const KVT_KEY_LEVEL_5_SHIFT: u32 = input::LEVEL_5_SHIFT

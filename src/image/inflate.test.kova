@@ -1,0 +1,71 @@
+import std
+import std::base64
+import std::checksum
+import std::fs
+import std::random
+import std::testing
+
+struct Case {
+    length: usize,
+    checksum: u32,
+    data: List<u8>,
+}
+
+// Each line of `testdata/zlib.txt` is written by zlib: how long the text is, its CRC-32, and what it was made
+// into, in base64.
+fn read_cases(io: std::Io) List<Case>!std::IoError {
+    var file = try fs::FileReader.open("testdata/zlib.txt", io)
+    let text: String = try file->read_all(1 << 24, io)
+    var out = List<Case>.new()
+    for line in text.trim().split("\n") {
+        var fields = List<String>.new()
+        for field in line.split(" ") {
+            fields->push(field.clone())
+        }
+        let data: List<u8>!std::DecodeError = base64::decode(fields[2])
+        if data.error != null {
+            panic("not base64")
+        }
+        out->push(
+            Case{
+                length: usize.parse(fields[0]) ?? 0,
+                checksum: u32.parse(fields[1]) ?? 0,
+                data: own data,
+            },
+        )
+    }
+    return out
+}
+
+test "what zlib writes at any level" (io: std::Io) {
+    let list: List<Case> = try read_cases(io)
+    testing::expect(list.len() > 30)
+    for case in list {
+        let out: ?List<u8> = inflate(case.data, case.length)
+        testing::expect(out != null)
+        if out != null {
+            testing::expect(out.len() == case.length && checksum::crc32(out) == case.checksum)
+        }
+        if case.length != 0 {
+            testing::expect(inflate(case.data, case.length - 1) == null)
+        }
+    }
+}
+
+test "broken data ends, within what is allowed" (io: std::Io) {
+    var rng = random::PredictableGenerator.new(3)
+    let list: List<Case> = try read_cases(io)
+    for case in list {
+        for _ in 0..<60 {
+            var broken: List<u8> = case.data.clone()
+            for _ in 0..<(1 + rng->below(usize(4))) {
+                broken[2 + rng->below(broken.len() - 2)] = u8(rng->below(u32(256)))
+            }
+            broken->keep_first(rng->below(broken.len() + 1))
+            let out: ?List<u8> = inflate(broken, 10_000)
+            if out != null {
+                testing::expect(out.len() <= 10_000)
+            }
+        }
+    }
+}

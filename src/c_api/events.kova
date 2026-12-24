@@ -1,0 +1,253 @@
+import kvt
+import kvt::message
+
+// What `kvt_next_event` returns. Beside it, what `kvt_event_number` and `kvt_event_text` tell of it.
+export const KVT_EVENT_NONE: u32 = 0
+export const KVT_EVENT_BELL: u32 = 1
+// `kvt_title` is another.
+export const KVT_EVENT_TITLE: u32 = 2
+// Colours are others: the whole screen is to be drawn again.
+export const KVT_EVENT_COLORS: u32 = 3
+// Where the shell is. ADDRESS, and PATH if that is on this machine. An empty address takes back what
+// was said before.
+export const KVT_EVENT_DIRECTORY: u32 = 4
+// TITLE and BODY, of which one may be empty.
+export const KVT_EVENT_NOTIFICATION: u32 = 5
+// For the clipboard: TEXT, which empties it if it is empty, and TARGETS, a letter for each clipboard
+// that is meant: `c` for the usual one, `p` for X11's primary selection, and `q`, `s` and `0` to `7`,
+// which few hosts have. None if the program didn't say.
+export const KVT_EVENT_COPY: u32 = 6
+// The program wants to read the clipboard: TARGETS. Nothing is answered. A host that lets it writes
+// `\x1B]52;`, TARGETS, `;`, the text in base64 and `\x1B\\` to the program.
+export const KVT_EVENT_PASTE_REQUEST: u32 = 7
+// A shell marked a place: MARK, LINE, COLUMN. The library keeps these for `kvt_prompt_before`,
+// `kvt_prompt_after` and `kvt_last_command`.
+export const KVT_EVENT_SHELL_MARK: u32 = 8
+// Any other OSC sequence, one that is malformed, or a piece of a notification: NUMBER, TEXT (what comes
+// after the first `;`), LINE, COLUMN.
+export const KVT_EVENT_SEQUENCE: u32 = 9
+// Only with KVT_OPTION_IMAGE_FILES: a program wants the image in a file shown: MEDIUM, NAME, OFFSET, LENGTH.
+// What it printed after that waits for `kvt_answer_file`. The next `kvt_next_event` or `kvt_feed` refuses
+// a file that has no answer, so a host may pass over it. One that takes no events shouldn't set the option:
+// a program that waits for the reply could wait for ever.
+// The name may come from another machine, over ssh, or from a text that was only printed. Open no device,
+// socket or pipe, and nothing in `/proc`, `/sys` or `/dev` but shared memory.
+export const KVT_EVENT_IMAGE_FILE: u32 = 10
+
+// Details that are numbers, for `kvt_event_number`.
+export const KVT_DETAIL_NUMBER: u32 = 1
+// Where the cursor was, past the last column after a full line.
+export const KVT_DETAIL_LINE: u32 = 2
+export const KVT_DETAIL_COLUMN: u32 = 3
+// `A` or `P` where a prompt starts, `B` where what the user types starts, `C` where the output starts,
+// `D` where it ends, `S` where a further line of the prompt or of what is typed starts.
+export const KVT_DETAIL_MARK: u32 = 4
+// `f` for a regular file. `t` for one to be deleted after it was read, if it is in a directory for temporary
+// files and its path has `tty-graphics-protocol` in it. `s` for a name for `shm_open`, to be unlinked
+// after it was read.
+export const KVT_DETAIL_MEDIUM: u32 = 5
+// Where in the file to start, and how many bytes to read at most.
+export const KVT_DETAIL_OFFSET: u32 = 6
+export const KVT_DETAIL_LENGTH: u32 = 7
+// Details that are texts, for `kvt_event_text`.
+export const KVT_DETAIL_TEXT: u32 = 50
+export const KVT_DETAIL_ADDRESS: u32 = 51
+export const KVT_DETAIL_PATH: u32 = 52
+export const KVT_DETAIL_TITLE: u32 = 53
+export const KVT_DETAIL_BODY: u32 = 54
+export const KVT_DETAIL_TARGETS: u32 = 55
+// Any bytes, a NUL too.
+export const KVT_DETAIL_NAME: u32 = 56
+
+struct Event {
+    kind: u32,
+    // NUMBER, MARK or MEDIUM.
+    number: u32 = 0,
+    at: kvt::Point = kvt::Point{ line: 0, column: 0 },
+    // TEXT, ADDRESS, BODY or NAME.
+    text: String = "",
+    // TITLE or TARGETS.
+    other: String = "",
+}
+
+// What an event counts for besides its texts.
+const EVENT_BYTES: usize = 64
+
+// Takes the terminal's events, and keeps the shell's marks. After each feed, as a mark is a place that
+// has to be known before a resize.
+fn (t: mut Kvt)->collect() {
+    for event in t.terminal->take_events() {
+        match event {
+            kvt::Event.Bell => t->note(Event{ kind: KVT_EVENT_BELL, .. })
+            kvt::Event.Title => t->note(Event{ kind: KVT_EVENT_TITLE, .. })
+            kvt::Event.Colors => t->note(Event{ kind: KVT_EVENT_COLORS, .. })
+            kvt::Event.Command => {
+                let found: ?message::Message = t.reader->read(event.number, event.text)
+                if found == null {
+                    t->note(
+                        Event{
+                            kind: KVT_EVENT_SEQUENCE,
+                            number: event.number,
+                            at: event.at,
+                            text: event.text.clone(),
+                            ..
+                        },
+                    )
+                } else {
+                    t.marks->add(found, event.at, t.terminal)
+                    t->note(event_of(found, event.at))
+                }
+            }
+        }
+    }
+}
+
+fn event_of(found: message::Message, at: kvt::Point) Event {
+    match found {
+        message::Message.Directory => {
+            return Event{ kind: KVT_EVENT_DIRECTORY, text: found.address.clone(), .. }
+        }
+        message::Message.Notification => {
+            return Event{
+                kind: KVT_EVENT_NOTIFICATION,
+                text: found.body.clone(),
+                other: found.title.clone(),
+                ..
+            }
+        }
+        message::Message.Copy => {
+            return Event{
+                kind: KVT_EVENT_COPY,
+                text: found.text.clone(),
+                other: found.targets.clone(),
+                ..
+            }
+        }
+        message::Message.PasteRequest => {
+            return Event{ kind: KVT_EVENT_PASTE_REQUEST, other: found.targets.clone(), .. }
+        }
+        message::Message.ShellMark => {
+            return Event{ kind: KVT_EVENT_SHELL_MARK, number: u32(found.kind), at: at, .. }
+        }
+    }
+}
+
+fn (event: Event).size() usize {
+    return EVENT_BYTES + event.text.len() + event.other.len()
+}
+
+// What nobody takes is kept up to the limit, and the first three once. Of files there is one at most, and
+// the program waits for it.
+fn (t: mut Kvt)->note(event: own Event) {
+    if event.kind <= KVT_EVENT_COLORS {
+        let bit: u32 = 1 << event.kind
+        if (t.noted & bit) != 0 {
+            return
+        }
+        t.noted |= bit
+    } else {
+        let bytes: usize = event.size()
+        let is_over: bool = t.event_bytes + bytes > t.limit + EVENT_BYTES
+        if is_over && event.kind != KVT_EVENT_IMAGE_FILE {
+            return
+        }
+        t.event_bytes += bytes
+    }
+    t.events->push(own event)
+}
+
+// Moves on to the next thing that happened and returns its kind, or KVT_EVENT_NONE. BELL, TITLE and
+// COLORS wait once at most. To be called after each `kvt_feed` until there is none. What it moved on to
+// can be asked for until the next call.
+export fn kvt_next_event(t: mut Kvt) u32 {
+    if t.current != null && t.current.kind == KVT_EVENT_IMAGE_FILE {
+        t->answer_file(null)
+    }
+    t->collect()
+    t.current = t.events->pop_first()
+    if t.current == null {
+        return KVT_EVENT_NONE
+    }
+    let kind: u32 = t.current.kind
+    if kind <= KVT_EVENT_COLORS {
+        t.noted &= ~(1 << kind)
+    } else {
+        t.event_bytes -= t.current.size()
+    }
+    return kind
+}
+
+// A number of the event that `kvt_next_event` moved on to, or -1 if it has no such detail.
+export fn kvt_event_number(t: Kvt, detail: u32) i64 {
+    let event: ?Event = t.current
+    if event == null {
+        return -1
+    }
+    if event.kind == KVT_EVENT_IMAGE_FILE {
+        return t.file_number(detail)
+    }
+    if event.kind != KVT_EVENT_SEQUENCE && event.kind != KVT_EVENT_SHELL_MARK {
+        return -1
+    }
+    match detail {
+        KVT_DETAIL_LINE => return i64(event.at.line)
+        KVT_DETAIL_COLUMN => return i64(event.at.column)
+        KVT_DETAIL_NUMBER => {
+            if event.kind == KVT_EVENT_SEQUENCE {
+                return i64(event.number)
+            }
+        }
+        KVT_DETAIL_MARK => {
+            if event.kind == KVT_EVENT_SHELL_MARK {
+                return i64(event.number)
+            }
+        }
+        _ => {}
+    }
+    return -1
+}
+
+// Copies a text of that event, as `kvt_output` does. Returns 0 if it has no such detail.
+export fn kvt_event_text(t: Kvt, detail: u32, buf: ?AnyPtr, buf_size: usize) usize {
+    let event: ?Event = t.current
+    if event == null {
+        return 0
+    }
+    if event.kind == KVT_EVENT_DIRECTORY && detail == KVT_DETAIL_PATH {
+        return copy_out(message::local_path(event.text, t.host_name) ?? "", buf, buf_size)
+    }
+    let text: String
+    match event.kind {
+        KVT_EVENT_DIRECTORY => text = pick(detail == KVT_DETAIL_ADDRESS, event.text)
+        KVT_EVENT_NOTIFICATION => {
+            if detail == KVT_DETAIL_TITLE {
+                text = event.other
+            } else {
+                text = pick(detail == KVT_DETAIL_BODY, event.text)
+            }
+        }
+        KVT_EVENT_COPY, KVT_EVENT_PASTE_REQUEST, KVT_EVENT_SEQUENCE => {
+            if detail == KVT_DETAIL_TARGETS {
+                text = event.other
+            } else {
+                text = pick(detail == KVT_DETAIL_TEXT, event.text)
+            }
+        }
+        KVT_EVENT_IMAGE_FILE => text = pick(detail == KVT_DETAIL_NAME, event.text)
+        _ => text = ""
+    }
+    return copy_out(text, buf, buf_size)
+}
+
+fn pick(is_meant: bool, text: String) String in text {
+    if is_meant {
+        return text
+    }
+    return ""
+}
+
+// The name of this machine, so that KVT_DETAIL_PATH can tell its directories from those of others,
+// as when the shell runs over ssh. Without it only addresses that name no machine have a path.
+export fn kvt_set_host_name(t: mut Kvt, name: String) {
+    t.host_name = name.clone()
+}

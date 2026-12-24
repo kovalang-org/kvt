@@ -1,0 +1,171 @@
+// SGR: changes the style of what is printed next.
+fn (t: mut Terminal)->select_rendition() {
+    if t.parser.colons == 0 {
+        if t.parser.count == 0 {
+            t.pen->select(0)
+        } else {
+            t.pen->select_all(t.parser.parameters[..<min(t.parser.count, MAX_PARAMETERS)])
+        }
+        t.is_pen_known = false
+        t.is_fill_known = false
+        return
+    }
+    var pen: Style = t.pen
+    let count: usize = min(t.parser.count, MAX_PARAMETERS)
+    var i: usize = 0
+    for i < count {
+        let code: u32 = u32(t.parser.parameters[i])
+        if code == 38 || code == 48 || code == 58 {
+            let color: Color = t.parser.color(i, count)
+            i = color.next
+            if color.value != 0 {
+                match code {
+                    38 => pen.fg = color.value
+                    48 => pen.bg = color.value
+                    _ => pen.line = color.value
+                }
+            }
+            continue
+        }
+        i += 1
+        if !t.parser.is_after_colon(i) {
+            pen->select(code)
+            continue
+        }
+        // Of the others only the underline takes a further number.
+        if code == 4 && t.parser.parameters[i] <= 5 {
+            pen->underline_with(u32(t.parser.parameters[i]))
+        }
+        for t.parser.is_after_colon(i) {
+            i += 1
+        }
+    }
+    t->change_pen(pen)
+}
+
+// The same where no colon joins numbers, as nearly always.
+fn (s: mut Style)->select_all(numbers: []u16) {
+    var i: usize = 0
+    for i < numbers.len() {
+        let code: u32 = u32(numbers[i])
+        i += 1
+        if code != 38 && code != 48 && code != 58 {
+            s->select(code)
+            continue
+        }
+        if i + 1 >= numbers.len() {
+            return
+        }
+        let kind: u16 = numbers[i]
+        i += 1
+        var color: u32 = 0
+        if kind == 5 {
+            if numbers[i] <= 0xFF {
+                color = PALETTE | u32(numbers[i])
+            }
+            i += 1
+        } else if kind == 2 {
+            if i + 3 > numbers.len() {
+                return
+            }
+            let red: u32 = u32(numbers[i])
+            let green: u32 = u32(numbers[i + 1])
+            let blue: u32 = u32(numbers[i + 2])
+            if (red | green | blue) <= 0xFF {
+                color = RGB | (red << 16) | (green << 8) | blue
+            }
+            i += 3
+        }
+        if color == 0 {
+            continue
+        }
+        match code {
+            38 => s.fg = color
+            48 => s.bg = color
+            _ => s.line = color
+        }
+    }
+}
+
+fn (s: mut Style)->select(code: u32) {
+    match code {
+        0 => s.* = Style{ attrs: s.attrs & NOT_SGR, .. }
+        1 => s.attrs |= BOLD
+        2 => s.attrs |= DIM
+        3 => s.attrs |= ITALIC
+        4 => s->underline_with(1)
+        5, 6 => s.attrs |= BLINK
+        7 => s.attrs |= REVERSE
+        8 => s.attrs |= HIDDEN
+        9 => s.attrs |= STRIKE
+        21 => s->underline_with(2)
+        22 => s.attrs &= ~(BOLD | DIM)
+        23 => s.attrs &= ~ITALIC
+        24 => s->underline_with(0)
+        25 => s.attrs &= ~BLINK
+        27 => s.attrs &= ~REVERSE
+        28 => s.attrs &= ~HIDDEN
+        29 => s.attrs &= ~STRIKE
+        30..=37 => s.fg = PALETTE | (code - 30)
+        39 => s.fg = 0
+        40..=47 => s.bg = PALETTE | (code - 40)
+        49 => s.bg = 0
+        53 => s.attrs |= OVERLINE
+        55 => s.attrs &= ~OVERLINE
+        59 => s.line = 0
+        90..=97 => s.fg = PALETTE | (code - 82)
+        100..=107 => s.bg = PALETTE | (code - 92)
+        _ => {}
+    }
+}
+
+fn (s: mut Style)->underline_with(kind: u32) {
+    s.attrs = (s.attrs & ~UNDERLINE) | (kind << UNDERLINE_SHIFT)
+}
+
+struct Color {
+    // 0 when it isn't valid, and then ignored, as when a number is above 255.
+    value: u32,
+    // The parameter after it.
+    next: usize,
+}
+
+// The colour whose 38, 48 or 58 is parameter `i`: `38;5;n`, `38;2;r;g;b`, or with colons, where
+// `38:2:` may have a colour space before the red.
+fn (p: Parser).color(i: usize, count: usize) Color {
+    let first: usize = i + 2
+    if first > count {
+        return Color{ value: 0, next: count }
+    }
+    var parts: usize = 0
+    for p.is_after_colon(first + parts) {
+        parts += 1
+    }
+    var needed: usize = 0
+    match p.parameters[i + 1] {
+        2 => needed = 3
+        5 => needed = 1
+        _ => {}
+    }
+    var from: usize = first
+    var next: usize = first + parts
+    if parts == 0 && !p.is_after_colon(i + 1) {
+        next = min(first + needed, count)
+    } else if parts > 3 {
+        from += 1
+    }
+    if needed == 0 || from + needed > next {
+        return Color{ value: 0, next: next }
+    }
+    var number: u32 = 0
+    for value in p.parameters[from..<(from + needed)] {
+        if value > 0xFF {
+            return Color{ value: 0, next: next }
+        }
+        number = (number << 8) | u32(value)
+    }
+    if needed == 1 {
+        return Color{ value: PALETTE | number, next: next }
+    }
+    return Color{ value: RGB | number, next: next }
+}

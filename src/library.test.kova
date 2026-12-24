@@ -1,0 +1,231 @@
+// The library as a host uses it.
+import std::testing
+
+fn (t: mut Terminal)->event_words() String {
+    var out = ""
+    for event in t->take_events() {
+        match event {
+            Event.Bell => out->append("bell ")
+            Event.Title => out->append("title ")
+            Event.Colors => out->append("colours ")
+            Event.Command => {
+                out->append("${event.number}(${event.text})@${event.at.line},${event.at.column} ")
+            }
+        }
+    }
+    return out
+}
+
+test "what happened is told once" {
+    var t = Terminal.sized(8, 2)
+    t->feed(
+        "\x07\x07\x1B]2;a\x07\x1B]0;b\x07\x1B]52;c;aGk=\x07xy\r\n\n\x1B]9;hi\x1B\\\x1B]77\x07\x1B]q\x07",
+    )
+    testing::expect(t->event_words() == "bell title 52(c;aGk=)@0,0 9(hi)@2,0 77()@2,0 ")
+    testing::expect(t.title() == "b" && t->event_words() == "")
+    t->feed("\x07\x1B]2;b\x07\x1B]4;1;?\x07")
+    testing::expect(t->event_words() == "bell ")
+    t->feed("\x1B]4;1;#123456\x07\x1B]104\x07")
+    testing::expect(t->event_words() == "colours ")
+    t->feed("\x1B]104\x07\x1B]110\x07")
+    testing::expect(t->event_words() == "")
+    t->feed("\x1Bc")
+    testing::expect(t->event_words() == "title colours " && t.title() == "")
+    // After a full line the next character goes behind it.
+    t->feed("1234567\x1B]9;a\x078\x1B]9;b\x079\x1B]9;c\x07")
+    testing::expect(t->event_words() == "9(a)@1,7 9(b)@1,8 9(c)@2,1 ")
+}
+
+test "what waits to be taken is bounded, and nothing is cut" {
+    var t = Terminal.new(Options{ columns: 8, rows: 2, sequence_bytes: 100, .. })
+    let fits: String = "x".repeat(96)
+    t->feed("\x1B]2;${fits}xx\x07")
+    testing::expect(t.title().len() == 98)
+    t->feed("\x1B]2;${fits}xxx\x07\x1B]2;${"y".repeat(5_000)}\x07")
+    testing::expect(t.title().len() == 98)
+    t->take_events()
+    for _ in 0..<usize(1_000) {
+        t->feed("\x1B]9;abcdefgh\x07\x1B[5n")
+    }
+    // These have a place kept, as the state they tell of may be drawn already.
+    t->feed("\x07\x1B]2;z\x07")
+    testing::expect(t.events.len() == 5)
+    testing::expect(t->event_words().ends_with("bell title "))
+    testing::expect(t->take_replies() == "\x1B[0n".repeat(25) && t->take_replies() == "")
+    t->feed("\x1B]9;again\x07\x1B[5n")
+    testing::expect(t->event_words() == "9(again)@0,0 " && t->take_replies() == "\x1B[0n")
+}
+
+test "the smaller limit of the scrollback counts" {
+    let few = Options{ columns: 9, rows: 2, scrollback_lines: 5, .. }
+    let small = Options{ columns: 9, rows: 2, scrollback_bytes: 500, .. }
+    for options in [few, small, Options{ columns: 9, rows: 2, scrollback_lines: usize.MAX, .. }] {
+        var t = Terminal.new(options)
+        for i in 0..<usize(3_000) {
+            t->feed("${i}\r\n")
+        }
+        testing::expect(t.top_line() == 2_999)
+        let kept: usize
+        if options.scrollback_lines == usize.MAX {
+            kept = 2_999
+        } else if options.scrollback_bytes == 500 {
+            kept = 6
+        } else {
+            kept = 5
+        }
+        testing::expect(t.top_line() - t.oldest_line() == kept)
+        testing::expect(t.line_text(t.oldest_line()) == "${2_999 - kept}")
+    }
+    var none = Terminal.new(Options{ columns: 9, rows: 2, scrollback_lines: 0, .. })
+    none->feed("a\nb\nc\nd")
+    testing::expect(none.oldest_line() == none.top_line() && none.top_line() == 2)
+}
+
+test "a line keeps its number while it is kept" {
+    var t = Terminal.new(Options{ columns: 8, rows: 2, scrollback_lines: 3, .. })
+    t->feed("a\r\nb\r\nc\x1B[?1049h")
+    testing::expect(t.is_alternate() && t.oldest_line() == t.top_line() && t.top_line() > 1_000)
+    t->feed("vim\r\nx\r\ny")
+    let shown: usize = t.top_line()
+    testing::expect(t.line_text(shown) == "x" && t.line_text(shown - 1) == "")
+    // The other screen can be read, and has what it had.
+    testing::expect(t.line_text(0) == "a" && t.line_text(2) == "c")
+    t->feed("\x1B[?1049l")
+    testing::expect(t.top_line() == 1 && t.oldest_line() == 0 && t.line_text(shown) == "x")
+    // Not even a reset gives a number again.
+    t->feed("\x1Bc\x1B[?1049h\n\n")
+    testing::expect(t.top_line() == shown + 1 && t.oldest_line() == shown + 1)
+    t->feed("\x1B[?1049l1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    testing::expect(t.oldest_line() == t.top_line() - 3)
+    testing::expect(t.line_text(0) == "" && t.cells(0).len() == 0)
+}
+
+test "any number can be asked for" {
+    var t = Terminal.sized(8, 2)
+    t->feed("一\x1B]8;;http://a\x07b")
+    let cell: Cell = t.cells(0)[2]
+    for line in [_]usize([2, ALTERNATE - 1, ALTERNATE, ALTERNATE + 1, usize.MAX]) {
+        testing::expect(t.cells(line).len() == 0 && !t.is_wrapped(line) && t.line_text(line) == "")
+        testing::expect(t.has_changed(line, 0) && t.describe_line(line).len() > 0)
+        let span = Span{
+            from: Point{ line: line, column: line },
+            to: Point{ line: line, column: 9 },
+            ..
+        }
+        testing::expect(t.text(span) == "")
+    }
+    testing::expect(t.color(259) == 0 && t.color(usize.MAX) == 0)
+    t->set_color(usize.MAX, 1)
+    // A cell of another terminal means nothing, and does no harm.
+    let other = Terminal.sized(2, 2)
+    var text = ""
+    other.append_text(Cell{ bits: cell.bits | CLUSTER }, mut text)
+    testing::expect(other.style(cell) == Style{ .. } && other.link(cell) == null && text == "")
+}
+
+test "text" {
+    var t = Terminal.sized(8, 4)
+    t->feed("one two three\r\n一二三四\x1B[4;3Hab  ")
+    testing::expect(t.screen_text() == "one two three\n一二三四\n  ab")
+    let at = Point{ line: 0, column: 4 }
+    let all: usize = usize.MAX
+    testing::expect(t.text(Span{ from: at, to: Point{ line: 1, column: 3 }, .. }) == "two thr")
+    testing::expect(t.text(Span{ from: at, to: Point{ line: 1, column: 0 }, .. }) == "two ")
+    testing::expect(t.text(Span{ from: at, to: Point{ line: 0, column: 8 }, .. }) == "two")
+    testing::expect(t.text(Span{ from: at, to: at, .. }) == "")
+    testing::expect(t.text(Span{ from: Point{ line: 1, column: 0 }, to: at, .. }) == "")
+    testing::expect(
+        t.text(Span{ from: Point{ line: 2, column: 3 }, to: Point{ line: all, column: all }, .. })
+        == "二三四\n  ab",
+    )
+    testing::expect(
+        t.text(
+            Span{
+                from: Point{ line: 0, column: 2 },
+                to: Point{ line: 3, column: 4 },
+                is_block: true,
+            },
+        )
+        == "e\nre\n二\nab",
+    )
+    // A wide character that didn't fit leaves no gap.
+    var narrow = Terminal.sized(3, 3)
+    narrow->feed("ab一c")
+    testing::expect(narrow.screen_text() == "ab一c\n")
+    testing::expect(narrow.is_wrapped(0) && !narrow.is_wrapped(1) && narrow.line_text(0) == "ab")
+}
+
+test "cells" {
+    var t = Terminal.sized(8, 2)
+    t->feed("\x1B[31ma一\x1B[m \x1B[Cb")
+    var columns = ""
+    for cell in t.cells(0) {
+        columns->append("${cell.columns()}${u8(cell.is_empty())} ")
+    }
+    testing::expect(columns == "10 20 01 10 11 10 ")
+    testing::expect(t.cells(0)[0].has_style_of(t.cells(0)[2]))
+    testing::expect(!t.cells(0)[0].has_style_of(t.cells(0)[3]))
+    t->feed("\re\u{301}")
+    testing::expect(t.cells(0)[0].character() == 0)
+    testing::expect(t.cells(0)[1].character() == 0x4E00 && t.cells(0)[2].character() == 0)
+}
+
+test "the colours to draw with" {
+    var t = Terminal.sized(8, 2)
+    let red = Style{ fg: PALETTE | 1, line: RGB | 0x123456, .. }
+    let plain = Colors{ text: 0xE5E5E5, background: 0, underline: 0xE5E5E5 }
+    testing::expect(t.colors(Style{ .. }) == plain)
+    testing::expect(t.colors(red) == Colors{ text: 0xCD0000, background: 0, underline: 0x123456 })
+    t->set_color(BACKGROUND, 0xFFFFFF)
+    t->set_color(FOREGROUND, 0x111111)
+    t->set_color(1, 0xAA0000)
+    testing::expect(t->event_words() == "colours " && t.color(CURSOR) == 0x111111)
+    let reversed = Style{ fg: PALETTE | 1, attrs: REVERSE, .. }
+    testing::expect(
+        t.colors(reversed) == Colors{ text: 0xFFFFFF, background: 0xAA0000, underline: 0xFFFFFF },
+    )
+    // The program's lie over the user's, until it takes them back.
+    t->feed("\x1B]4;1;#bb0000\x07\x1B[?5h")
+    testing::expect(t->event_words() == "colours ")
+    testing::expect(
+        t.colors(reversed) == Colors{ text: 0xBB0000, background: 0xFFFFFF, underline: 0xBB0000 },
+    )
+    t->feed("\x1Bc")
+    testing::expect(t.color(1) == 0xAA0000 && t.colors(Style{ .. }).text == 0x111111)
+}
+
+test "a program is told whether the background is light" {
+    var t = Terminal.sized(8, 2)
+    t->feed("\x1B[?996n")
+    testing::expect(t->take_replies() == "\x1B[?997;1n")
+    t->set_color(BACKGROUND, 0xFFFFFF)
+    testing::expect(t->take_replies() == "")
+    t->feed("\x1B[?2031h")
+    t->set_color(BACKGROUND, 0xEEEEEE)
+    testing::expect(t->take_replies() == "")
+    t->set_color(BACKGROUND, 0x101010)
+    testing::expect(t->take_replies() == "\x1B[?997;1n")
+}
+
+test "the cursor" {
+    var t = Terminal.sized(8, 2)
+    let start = Cursor{
+        at: Point{ line: 0, column: 0 },
+        shape: CursorShape.Default,
+        is_visible: true,
+        is_blinking: false,
+    }
+    testing::expect(t.cursor() == start)
+    t->feed("\n\n12345678\x1B[?25l\x1B[4 q")
+    let later = Cursor{
+        at: Point{ line: 2, column: 7 },
+        shape: CursorShape.Underline,
+        is_visible: false,
+        is_blinking: false,
+    }
+    testing::expect(t.cursor() == later)
+    t->feed("\x1B[5 q")
+    testing::expect(t.cursor().shape == CursorShape.Bar && t.cursor().is_blinking)
+    t->feed("\x1B[2 q\x1B[?12h")
+    testing::expect(t.cursor().shape == CursorShape.Block && t.cursor().is_blinking)
+}

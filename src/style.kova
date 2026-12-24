@@ -1,0 +1,154 @@
+import std
+
+pub const BOLD: u32 = 1 << 0
+
+pub const DIM: u32 = 1 << 1
+
+pub const ITALIC: u32 = 1 << 2
+
+pub const BLINK: u32 = 1 << 3
+
+pub const REVERSE: u32 = 1 << 4
+
+pub const HIDDEN: u32 = 1 << 5
+
+pub const STRIKE: u32 = 1 << 6
+
+pub const OVERLINE: u32 = 1 << 7
+
+// Set by DECSCA: a selective erase leaves the character.
+pub const PROTECTED: u32 = 1 << 8
+
+// Where the kind of underline starts: 0 none, 1 single, 2 double, 3 curly, 4 dotted, 5 dashed.
+const UNDERLINE_SHIFT: u32 = 9
+
+const UNDERLINE: u32 = 7 << 9
+
+const LINK_SHIFT: u32 = 12
+
+// The number of the hyperlink, 0 for none.
+const LINK: u32 = MAX_LINKS << 12
+
+// The most addresses at one time. By `LINK_BYTES` as many don't fit in the memory allowed for them,
+// unless a host allows more than the default. (With all 20 bits SGR takes an instruction more.)
+const MAX_LINKS: u32 = 0x7_FFFF
+
+// What SGR 0 leaves.
+const NOT_SGR: u32 = PROTECTED | LINK
+
+const PALETTE: u32 = 1 << 24
+
+const RGB: u32 = 2 << 24
+
+// How a character looks. A colour is 0 for the default, `1 << 24 | n` for number n of the palette,
+// `2 << 24 | rgb` for one of its own. `line` is the underline's. `attrs` has the attributes, such as
+// `BOLD`, in its lower 12 bits; those above change, and are for `Terminal.link`.
+pub struct Style implements std::Equality, std::Hash {
+    pub fg: u32 = 0,
+    pub bg: u32 = 0,
+    pub line: u32 = 0,
+    pub attrs: u32 = 0,
+}
+
+pub fn (s: Style).has(attribute: u32) bool {
+    return (s.attrs & attribute) != 0
+}
+
+pub fn (s: Style).underline() u32 {
+    return (s.attrs & UNDERLINE) >> UNDERLINE_SHIFT
+}
+
+// The places of `Styles.recent`, a power of two.
+const RECENT: usize = 4096
+
+// The styles in use, each once. A cell holds the number of its style, and 0 is the default.
+struct Styles {
+    list: List<Style>,
+    numbers: Map<Style, u32>,
+    // The addresses of hyperlinks: number n is at n - 1.
+    links: List<String>,
+    // By the hash of the address, the last with that hash. None from before a sweep.
+    link_numbers: Map<u64, u32>,
+    // What the addresses take. Those that found no number count too: a sweep may make room.
+    link_bytes: usize = 0,
+    // The number last asked for among the styles that share a `Style.place`: programs go back and
+    // forth between a few styles, and the map takes some 200 instructions.
+    recent: List<u32>,
+}
+
+fn Styles.new() Styles {
+    var styles = Styles{
+        list: List<Style>.new(),
+        numbers: Map<Style, u32>.new(),
+        links: List<String>.new(),
+        link_numbers: Map<u64, u32>.new(),
+        recent: List<u32>.filled(RECENT, 0),
+        ..
+    }
+    styles.list->push(Style{ .. })
+    styles.numbers->put(Style{ .. }, 0)
+    return styles
+}
+
+fn (s: mut Styles)->number(style: Style) u32 {
+    let place: usize = style.place()
+    let recent: u32 = s.recent[place]
+    let known: Style = s.list[usize(recent)]
+    if (
+        (
+            ((known.fg ^ style.fg) | (known.bg ^ style.bg))
+            | ((known.line ^ style.line) | (known.attrs ^ style.attrs))
+        )
+        == 0
+    ) {
+        return recent
+    }
+    let number: u32 = s->find(style)
+    s.recent[place] = number
+    return number
+}
+
+fn (s: mut Styles)->find(style: Style) u32 {
+    let known: ?u32 = s.numbers.get(style)
+    if known != null {
+        return known
+    }
+    let number: u32 = u32(s.list.len())
+    s.list->push(style)
+    s.numbers->put(style, number)
+    return number
+}
+
+// The number of an address, where `Style.attrs` has it. 0 when there are too many.
+fn (s: mut Styles)->link(address: String) u32 {
+    let known: ?u32 = s.link_numbers.get(address.hash())
+    if known != null && s.links[usize(known - 1)] == address {
+        return known << LINK_SHIFT
+    }
+    let added: u32 = s->add_link(address.clone())
+    if added != 0 {
+        s.link_numbers->put(address.hash(), added >> LINK_SHIFT)
+    }
+    return added
+}
+
+fn (s: mut Styles)->add_link(address: own String) u32 {
+    let number: u32 = u32(s.links.len()) + 1
+    s.link_bytes += LINK_BYTES + address.len()
+    if number > MAX_LINKS {
+        return 0
+    }
+    s.links->push(own address)
+    return number << LINK_SHIFT
+}
+
+// Where `Styles.recent` keeps the number of this style.
+fn (s: Style).place() usize {
+    let others: u64 = (u64(s.line) << 32) | u64(s.attrs)
+    let mixed: u64 = (
+        (u64(s.fg) *% 0x9E3779B97F4A7C15)
+        +% (u64(s.bg) *% 0xC2B2AE3D27D4EB4F)
+        +% (others *% 0x165667B19E3779F9)
+    )
+    return usize(mixed >> 52)
+}

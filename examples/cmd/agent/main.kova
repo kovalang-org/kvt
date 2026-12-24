@@ -1,0 +1,66 @@
+// Runs a full-screen program, waits until its screen shows something, types, and reads the screen.
+//
+//     agent PROGRAM SHOWN KEYS SHOWN_THEN
+//     agent 'less README.md' kvt /look look
+import kvt
+import std
+import std::fs
+import std::process
+import std::stdout
+
+// Gives the program a terminal of its own; std has none to give.
+const PTY: String = "import pty, sys; pty.spawn(['sh', '-c', 'stty cols 80 rows 24; ' + sys.argv[1]])"
+
+struct Session {
+    // Ends with the session.
+    program: process::Child,
+    terminal: kvt::Terminal,
+    output: fs::FileReader,
+    input: fs::FileWriter,
+    buffer: List<u8>,
+}
+
+fn main(args: []String, io: std::Io) u8!std::IoError {
+    let output = try process::Pipe.open(io)
+    let input = try process::Pipe.open(io)
+    var program = process::Command.new("python3", ["-c", PTY, args[1]])
+    program.env->put("TERM", "xterm-256color")
+    let child = try process::Child.open(
+        program,
+        process::Stdin.File{ file: own input.reader },
+        process::Stdout.File{ file: own output.writer },
+        process::Stderr.Discard,
+        io,
+    )
+    var session = Session{
+        program: own child,
+        terminal: kvt::Terminal.new(kvt::Options{ scrollback_lines: 0, .. }),
+        output: own output.reader,
+        input: own input.writer,
+        buffer: List<u8>.filled(65_536, 0),
+    }
+    if !try session->wait_for(args[2], io.within(5s)) {
+        return 1
+    }
+    try session.input->write(args[3], io)
+    if !try session->wait_for(args[4], io.within(5s)) {
+        return 1
+    }
+    let column: usize = session.terminal.cursor().at.column
+    try stdout::print("${session.terminal.screen_text()}\ncursor in column ${column}\n", io)
+    return 0
+}
+
+// Feeds the terminal until its screen shows the text; false if the program ends before.
+fn (s: mut Session)->wait_for(text: String, io: std::Io) bool!std::IoError {
+    for !s.terminal.screen_text().contains(text) {
+        let piece: ?[]u8 = try s.output->read(mut s.buffer, io)
+        if piece == null {
+            return false
+        }
+        s.terminal->feed(piece)
+        s.terminal->take_events()
+        try s.input->write(s.terminal->take_replies(), io)
+    }
+    return true
+}

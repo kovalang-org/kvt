@@ -1,0 +1,7 @@
+case Output
+input A B C D E F G H I\x0d\x0aA\e[2\x08CB\e[2\x08CC\e[2\x08CD\e[2\x08CE\e[2\x08CF\e[2\x08CG\e[2\x08CH\e[2\x08CI\x0d\x0aA \e[\x0d2CB\e[\x0d4CC\e[\x0d6CD\e[\x0d8CE\e[\x0d10CF\e[\x0d12CG\e[\x0d14CH\e[\x0d16CI\x0d\x0aA \e[1\x0bAB \e[1\x0bAC \e[1\x0bAD \e[1\x0bAE \e[1\x0bAF \e[1\x0bAG \e[1\x0bAH \e[1\x0bAI \e[1\x0bA
+0|A B C D E F G H I
+1|A B C D E F G H I
+2|A B C D E F G H I
+3|A B C D E F G H I
+cursor 3 18

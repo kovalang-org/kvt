@@ -1,0 +1,245 @@
+// The keys that type no character, by kitty's numbers for them. `KeyEvent.key` holds these or the
+// character a key types.
+
+pub const TAB: u32 = 9
+
+pub const ENTER: u32 = 13
+
+pub const ESCAPE: u32 = 27
+
+pub const BACKSPACE: u32 = 127
+
+// kitty's page gives the next ten no number of their own; these are free there.
+pub const INSERT: u32 = 57348
+
+pub const DELETE: u32 = 57349
+
+pub const LEFT: u32 = 57350
+
+pub const RIGHT: u32 = 57351
+
+pub const UP: u32 = 57352
+
+pub const DOWN: u32 = 57353
+
+pub const PAGE_UP: u32 = 57354
+
+pub const PAGE_DOWN: u32 = 57355
+
+pub const HOME: u32 = 57356
+
+pub const END: u32 = 57357
+
+pub const CAPS_LOCK_KEY: u32 = 57358
+
+pub const SCROLL_LOCK_KEY: u32 = 57359
+
+pub const NUM_LOCK_KEY: u32 = 57360
+
+pub const PRINT_SCREEN: u32 = 57361
+
+pub const PAUSE: u32 = 57362
+
+pub const MENU: u32 = 57363
+
+// The function keys up to F35 follow: F5 is `FUNCTION_1 + 4`.
+pub const FUNCTION_1: u32 = 57364
+
+// 1 to 9 follow.
+pub const KEYPAD_0: u32 = 57399
+
+pub const KEYPAD_DECIMAL: u32 = 57409
+
+pub const KEYPAD_DIVIDE: u32 = 57410
+
+pub const KEYPAD_MULTIPLY: u32 = 57411
+
+pub const KEYPAD_SUBTRACT: u32 = 57412
+
+pub const KEYPAD_ADD: u32 = 57413
+
+pub const KEYPAD_ENTER: u32 = 57414
+
+pub const KEYPAD_EQUAL: u32 = 57415
+
+pub const KEYPAD_SEPARATOR: u32 = 57416
+
+// Those of the keypad while NumLock is off.
+pub const KEYPAD_LEFT: u32 = 57417
+
+pub const KEYPAD_RIGHT: u32 = 57418
+
+pub const KEYPAD_UP: u32 = 57419
+
+pub const KEYPAD_DOWN: u32 = 57420
+
+pub const KEYPAD_PAGE_UP: u32 = 57421
+
+pub const KEYPAD_PAGE_DOWN: u32 = 57422
+
+pub const KEYPAD_HOME: u32 = 57423
+
+pub const KEYPAD_END: u32 = 57424
+
+pub const KEYPAD_INSERT: u32 = 57425
+
+pub const KEYPAD_DELETE: u32 = 57426
+
+// The 5.
+pub const KEYPAD_BEGIN: u32 = 57427
+
+pub const MEDIA_PLAY: u32 = 57428
+
+pub const MEDIA_PAUSE: u32 = 57429
+
+pub const MEDIA_PLAY_PAUSE: u32 = 57430
+
+pub const MEDIA_REVERSE: u32 = 57431
+
+pub const MEDIA_STOP: u32 = 57432
+
+pub const MEDIA_FAST_FORWARD: u32 = 57433
+
+pub const MEDIA_REWIND: u32 = 57434
+
+pub const MEDIA_NEXT: u32 = 57435
+
+pub const MEDIA_PREVIOUS: u32 = 57436
+
+pub const MEDIA_RECORD: u32 = 57437
+
+pub const VOLUME_DOWN: u32 = 57438
+
+pub const VOLUME_UP: u32 = 57439
+
+pub const VOLUME_MUTE: u32 = 57440
+
+pub const LEFT_SHIFT: u32 = 57441
+
+pub const LEFT_CTRL: u32 = 57442
+
+pub const LEFT_ALT: u32 = 57443
+
+pub const LEFT_SUPER: u32 = 57444
+
+pub const LEFT_HYPER: u32 = 57445
+
+pub const LEFT_META: u32 = 57446
+
+pub const RIGHT_SHIFT: u32 = 57447
+
+pub const RIGHT_CTRL: u32 = 57448
+
+pub const RIGHT_ALT: u32 = 57449
+
+pub const RIGHT_SUPER: u32 = 57450
+
+pub const RIGHT_HYPER: u32 = 57451
+
+pub const RIGHT_META: u32 = 57452
+
+// AltGr.
+pub const LEVEL_3_SHIFT: u32 = 57453
+
+pub const LEVEL_5_SHIFT: u32 = 57454
+
+const ESC: u8 = 0x1B
+
+// From `KEYPAD_0` to `KEYPAD_SEPARATOR`: what the key types, and its letter after SS3 in the
+// application keypad.
+const KEYPAD_TEXT: String = "0123456789./*-+\r=,"
+
+const KEYPAD_FINALS: String = "pqrstuvwxynojmkMXl"
+
+// What stands for F1 to F35 before `~`.
+const FUNCTION_NUMBERS: [35]u8 = [
+    11,
+    12,
+    13,
+    14,
+    15,
+    17,
+    18,
+    19,
+    20,
+    21,
+    23,
+    24,
+    25,
+    26,
+    28,
+    29,
+    31,
+    32,
+    33,
+    34,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+]
+
+// The keys in the private use area, where no layout has a character.
+fn is_character(key: u32) bool {
+    return key >= 32 && key != BACKSPACE && (key < 57344 || key > 63743)
+}
+
+// How a key is sent that has a sequence of its own: `CSI number last`. `last` is 0 for the others.
+struct Function {
+    number: u32,
+    last: u8,
+}
+
+fn function_of(key: u32, is_plain: bool) Function {
+    match key {
+        INSERT => return Function{ number: 2, last: '~' }
+        DELETE => return Function{ number: 3, last: '~' }
+        PAGE_UP => return Function{ number: 5, last: '~' }
+        PAGE_DOWN => return Function{ number: 6, last: '~' }
+        LEFT => return Function{ number: 1, last: 'D' }
+        RIGHT => return Function{ number: 1, last: 'C' }
+        UP => return Function{ number: 1, last: 'A' }
+        DOWN => return Function{ number: 1, last: 'B' }
+        HOME => return Function{ number: 1, last: 'H' }
+        END => return Function{ number: 1, last: 'F' }
+        KEYPAD_BEGIN => return Function{ number: 1, last: 'E' }
+        _ => {}
+    }
+    if is_plain && key == MENU {
+        return Function{ number: 29, last: '~' }
+    }
+    if key < FUNCTION_1 || key >= FUNCTION_1 + 35 {
+        return Function{ number: 0, last: 0 }
+    }
+    let index: u32 = key - FUNCTION_1
+    // `CSI R` is also the answer about the cursor's place, so kitty has another F3.
+    if index < 4 && (is_plain || index != 2) {
+        return Function{ number: 1, last: 'P' + u8(index) }
+    }
+    if index >= 12 && !is_plain {
+        return Function{ number: 0, last: 0 }
+    }
+    return Function{ number: u32(FUNCTION_NUMBERS[usize(index)]), last: '~' }
+}
+
+// The key outside the keypad that does the same.
+fn without_keypad(key: u32) u32 {
+    if key >= KEYPAD_LEFT && key <= KEYPAD_END {
+        return key - KEYPAD_LEFT + LEFT
+    }
+    if key == KEYPAD_INSERT || key == KEYPAD_DELETE {
+        return key - KEYPAD_INSERT + INSERT
+    }
+    return key
+}

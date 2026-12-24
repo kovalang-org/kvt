@@ -1,0 +1,27 @@
+case Single Width, Single Height
+input \e#5abcde
+0|abcde
+cursor 0 5
+
+case Double Width, Single Height
+input \e#6abcde
+0|abcde
+cursor 0 5
+
+case Double Height
+input \e#3abcde\x0d\x0a\e#4abcde
+0|abcde
+1|abcde
+cursor 1 5
+
+case Late change
+input abcde
+0|abcde
+cursor 0 5
+input \e#6
+cursor 0 5
+
+case DWL doesn't spill over on scroll
+input \e[25H\e#6Final\x0d\x0a
+23|Final
+cursor 24 0

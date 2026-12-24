@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Compares the screens of kvt with those of other terminals. Optional, Python 3.10+.
+Supply a second executable implementing `COLUMNS ROWS FILE -s`; no external terminal adapters are included. A previous kvt build works.
+The output must use kvt’s screen format.
+
+    tools/differential random CASES SEED KVT OTHER...
+    tools/differential files COLUMNSxROWS KVT OTHER... -- FILE...
+
+`random` makes mixes of sequences. One counts when the others agree with each other and not with kvt; it is cut down to the
+pieces it needs. Not all of them are faults: PORTING.md, and xterm where the others leave it.
+`files` cuts each file at 8 places, before an ESC or after a line feed, and compares with what most of the others show."""
+import ast, collections, random, re, subprocess as sp, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+# A `%` stands for a number.
+PIECES = r'''
+a|hello |0123456789abcdefghij|xyz\r\n|\r\n|\n|\r|\x08|\t|\x0b|\x7f|\x18
+一|一二三한|é|e\u0301|👩|❤|─│|\ud7ff
+\x1b7|\x1b8|\x1bD|\x1bE|\x1bH|\x1bM|\x1b(0|\x1b(B|\x1b)0|\x0e|\x0f|\x1b#8
+\x1b[%@|\x1b[%A|\x1b[%B|\x1b[%C|\x1b[%D|\x1b[%E|\x1b[%F|\x1b[%G|\x1b[%H|\x1b[%;%H|\x1b[%;%H|\x1b[H|\x1b[%d
+\x1b[%J|\x1b[%K|\x1b[K|\x1b[J|\x1b[1K|\x1b[1J|\x1b[2J|\x1b[%L|\x1b[%M|\x1b[%P|\x1b[%S|\x1b[%T|\x1b[%X|\x1b[%Z|\x1b[%I|a\x1b[%b|一\x1b[%b|\x1b[g|\x1b[3g
+\x1b[%;%r|\x1b[%;%r|\x1b[r|\x1b[?6h|\x1b[?6l|\x1b[?7h|\x1b[?7l|\x1b[4h|\x1b[4l|\x1b[s|\x1b[u|\x1b[!p
+\x1b[?1049h|\x1b[?1049l|\x1b[?47h|\x1b[?47l|\x1b[?1047h|\x1b[?1047l|\x1b[?1048h|\x1b[?1048l|\x1b[3J
+\x1b[m|\x1b[1;31m|\x1b[7m|\x1b[44m|\x1b[42m|\x1b[49m|\x1b[38;5;%;48;2;%;%;%m|\x1b[4:3m|\x1b[24;22m|\x1b[%;%m|\x1b[48:2::1:2:3m
+\x1b]0;t\x07|\x1b]8;;http://a\x1b\\|\x1b]8;;\x07|\x1bP$qm\x1b\\|\x1b_x\x1b\\
+\x1b[?69h|\x1b[?69h\x1b[%;%s|\x1b[%;%s|\x1b[?69l|\x1b[%'}|\x1b[%'~|\x1b[1"q|\x1b["q|\x1b[?%K|\x1b[?%J|\x1b#6|\x1b#5|\x1b[?45h|e\u0301|\u0301|👩\u200d👩|❤\ufe0f
+'''.replace('\n', '|').split('|')
+PIECES = [re.sub(r'\\(x..|u....|.)', lambda m: ast.literal_eval(f'"{m[0]}"'), p) for p in PIECES if p]
+
+
+def screen(program, size, data):
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(data); f.flush()
+        r = sp.run([program, *map(str, size), f.name, '-s'], stdout=sp.PIPE, stderr=sp.PIPE)
+    if r.returncode:
+        return [f'exit {r.returncode}: {r.stderr.decode(errors="replace")[-200:]}']
+    return [visible(line, size[0] - 1) for line in r.stdout.decode(errors='replace').splitlines()]
+
+
+def visible(line, last):
+    """An empty cell shows only its background, unless it is underlined, struck or reversed. In the last column, which a
+    wide character may have skipped, not even that is compared."""
+    parts = line.split()
+    if len(parts) == 7 and parts[3] in ('20', 'a0') and not set('urs') & set(parts[6]):
+        parts[4] = parts[6] = '-'
+        if int(parts[1]) == last: parts[5] = '-'
+    return ' '.join(parts)
+
+
+def differs(size, pieces):
+    data = ''.join(pieces).encode('utf-8', 'surrogatepass')
+    want = screen(OTHERS[0], size, data)
+    if any(screen(o, size, data) != want for o in OTHERS[1:]):
+        return None
+    got = screen(KVT, size, data)
+    return None if got == want else [(g, w) for g, w in zip(got, want) if g != w] or [(str(got[-1:]), str(want[-1:]))]
+
+
+def reduced_mix(seed):
+    rng = random.Random(seed)
+    size = rng.randint(2, 20), rng.randint(1, 8)
+    kinds = rng.sample(PIECES, rng.randint(2, 20))
+    def number(): return '' if rng.random() < .15 else str(rng.randint(0, 110) if rng.random() < .1 else rng.randint(0, 9))
+    pieces = [''.join(number() if c == '%' else c for c in rng.choice(kinds)) for _ in range(rng.randint(1, 60))]
+    if not differs(size, pieces):
+        return
+    step = len(pieces) // 2
+    while step:
+        i = 0
+        while i < len(pieces):
+            fewer = pieces[:i] + pieces[i + step:]
+            if differs(size, fewer): pieces = fewer
+            else: i += step
+        step //= 2
+    return seed, size, pieces, differs(size, pieces)
+
+
+def files(size, paths):
+    size = tuple(map(int, size.split('x')))
+    wrong = 0
+    for path in paths:
+        data = open(path, 'rb').read()
+        for part in range(1, 9):
+            end = len(data) * part // 8
+            while 0 < end < len(data) and data[end] != 27 and data[end - 1] != 10: end += 1
+            with ThreadPoolExecutor(3) as pool:
+                got, *others = pool.map(lambda p: '\n'.join(screen(p, size, data[:end])), [KVT, *OTHERS])
+            want, votes = collections.Counter(others).most_common(1)[0]
+            if got != want:
+                wrong += 1
+                lines = [f'\n    kvt {g}\n    not {w}' for g, w in zip(got.split('\n'), want.split('\n')) if g != w]
+                print(f'{path} up to byte {end}: {len(lines)} lines, {votes} of {len(others)} agree', *lines[:3], flush=True)
+    print(f'{8 * len(paths)} screens, {wrong} not as most have it')
+
+
+def mixes(count, first):
+    seen = collections.Counter()
+    with ThreadPoolExecutor(3) as pool:
+        for found in pool.map(reduced_mix, range(first, first + count)):
+            if not found: continue
+            seed, size, pieces, lines = found
+            shape = tuple(''.join('%' if c.isdigit() else c for c in p) for p in pieces)
+            seen[shape] += 1
+            if seen[shape] == 1:
+                print(seed, f'{size[0]}x{size[1]}', repr(''.join(pieces)), *(f'\n    kvt {g}\n    not {w}' for g, w in lines[:3]), flush=True)
+    print(f'{count} mixes, {sum(seen.values())} with another screen')
+
+
+if __name__ == '__main__':
+    match sys.argv[1:]:
+        case ['random', count, seed, KVT, *OTHERS] if OTHERS: mixes(int(count), int(seed))
+        case ['files', size, KVT, *rest] if '--' in rest:
+            OTHERS = rest[:rest.index('--')]
+            files(size, rest[rest.index('--') + 1:])
+        case _: sys.exit(__doc__)

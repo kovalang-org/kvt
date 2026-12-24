@@ -1,0 +1,10 @@
+case Cursor visibility
+input \e[?25h\e[?25lX
+0|X
+cursor 0 1
+
+case Title
+before \e[?25h\e[?25l
+input \e]2;Here is my title\x07X
+0|X
+cursor 0 1

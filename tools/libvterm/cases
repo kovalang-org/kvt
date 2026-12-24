@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Turns libvterm's tests into the cases of src/testdata/libvterm: bytes, and the screen libvterm makes of them.
+
+    tools/libvterm/cases [-v]    -v: also list the tests that are left out
+
+libvterm's source is fetched once, into upstream/, and checked. Its tests look at events inside libvterm; here each becomes
+the screen after each step, and what the test says of cursor, cells, pen and answers is checked against that screen. For more
+to be seen on it than libvterm's tests need, three things are added to their bytes:
+- tests that scroll, insert and erase start with a full screen;
+- tests that look at the pen print an X after each change of it;
+- tests of sequences that show nothing print an X after them.
+A test that goes on from the one before it gets that one's bytes first. The format of the files: src/stored.test.kova."""
+import collections, hashlib, re, subprocess as sp, sys, urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+OUT = ROOT / 'src/testdata/libvterm'
+NAME = 'libvterm-0.3.3'
+SHA256 = '09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0'
+
+FULL = ('12state_scroll', '13state_edit', '27state_reset', '62screen_damage')
+SILENT = ('02parser', '18state_termprops', '29state_fallback', '40state_selection', '68screen_termprops')
+
+# Commands that ask for more than a screen, and why their tests are left out.
+OTHER = dict(INCHAR='keyboard', INKEY='keyboard', PASTE='keyboard', FOCUS='keyboard', MOUSEMOVE='mouse', MOUSEBTN='mouse',
+             SELECTION='selection', SETDEFAULTCOL='default colours set by the program around it', RESIZE='resize')
+# Where kvt gives another screen on purpose (PORTING.md).
+DIFFERENT = {
+    'Spare combining chars get truncated, 10 combining accents should not crash, 40 combining accents in two split writes of 20 should not crash':
+        'libvterm keeps 6 code points of a character',
+    '2 byte, Early restart': 'to libvterm the characters U+0080 to U+009F are controls',
+    'Overlong, UTF-16 Surrogates': 'another number of U+FFFD for bytes that are no UTF-8',
+    'DECSCNM xors reverse for entire screen': 'to libvterm mode 5 is an attribute of each cell',
+    'DCS BEL, APC BEL, PM BEL, SOS BEL, C0 in OSC interrupts and continues (2)': 'in xterm BEL ends an OSC only',
+    'C0 in OSC interrupts and continues': 'in xterm an OSC has no controls in it',
+    'IL': 'in xterm CSI L also moves the cursor to the left margin',
+    'REP till end of line': 'in xterm CSI b goes on in the next row',
+    'Setting invalid DECSLRM with !DECVSSM is still rejected, Invalid boundaries': 'xterm ignores margins that are wrong, and with them the move to the corner',
+    'XTVERSION': 'an answer with the name of the program',
+    'S8C1T on DSR': 'an answer in 8-bit controls',
+}
+# Where only the screen counts: kvt answers in the way of xterm, or for another terminal.
+ANSWERS_OTHERWISE = ('DA', 'CSI greater', 'DECRQSS on SGR')
+EVENTS = ('?cursor', '?pen', '?screen_', 'putglyph', 'scrollrect', 'moverect', 'erase', 'damage', 'output', 'encout')
+
+
+def source():
+    src = ROOT / 'upstream' / NAME
+    if not src.exists():
+        archive = src.with_suffix('.3.tar.gz')
+        src.parent.mkdir(exist_ok=True)
+        with urllib.request.urlopen(f'https://www.leonerd.org.uk/code/libvterm/{NAME}.tar.gz') as r:
+            archive.write_bytes(r.read())
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
+            sys.exit(f'{archive}: not the release')
+        sp.run(['tar', 'xf', archive, '-C', src.parent], check=True)
+    dump = ROOT / 'upstream/libvterm-dump'
+    if not dump.exists() or dump.stat().st_mtime < (HERE / 'dump.c').stat().st_mtime:
+        sp.run(['cc', '-std=c99', '-O2', '-w', f'-I{src}/include', f'-I{src}/src', HERE / 'dump.c', *(src / 'src').glob('*.c'), '-o', dump], check=True)
+    return src, dump
+
+
+def perl(expression):
+    """The bytes of a Perl string expression: strings, `x N`, `.`."""
+    out, last = b'', b''
+    for string, times in re.findall(r'"((?:[^"\\]|\\.)*)"|x\s*(\d+)', expression):
+        if times:
+            out += last * (int(times) - 1)
+            continue
+        one = {'e': 27, 'n': 10, 'r': 13, 't': 9, 'b': 8, 'a': 7}
+        def escape(m):
+            return chr(int(m[1] or m[2], 16) if m[1] or m[2] else one.get(m[3], ord(m[3])))
+        last = re.sub(r'\\(?:x\{(\w+)\}|x(\w\w)|(.))', escape, string).encode('latin-1')
+        out += last
+    return out
+
+
+def lines(path):
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        many = re.match(r'\$(SEQ|REP)\s+(\d+)(?:\s+(\d+))?:\s*(.*)', line)
+        if many:
+            seq = many[1] == 'SEQ'
+            for i in range(int(many[2]), int(many[3]) + 1) if seq else range(int(many[2])):
+                yield many[4].replace('\\#', str(i)) if seq else many[4]
+        elif line and line[0] != '#':
+            yield line
+
+
+class Case:
+    def __init__(self, name, size, before):
+        self.name, self.size, self.why = name, size, None
+        # The bytes before are steps of their own: '' stands for what a test asks.
+        self.steps = [[part, ['']] for part in re.split(f'({re.escape(FILL.decode())})'.encode(), before) if part]
+
+    def push(self, data):
+        if self.steps and not self.steps[-1][1]:  # nothing was asked since: one step
+            self.steps[-1][0] += data
+        else:
+            self.steps.append([data, []])
+
+
+# A screen where every place tells its row and column; the cursor stays where it is. The files have the word `full` for it.
+FULL_ROWS = [''.join(str(c % 10) if c % 10 else chr(65 + (r + c // 10) % 26) for c in range(80)) for r in range(25)]
+FILL = ('\x1b7' + ''.join(f'\x1b[{r + 1}H{row}' for r, row in enumerate(FULL_ROWS)) + '\x1b8').encode()
+
+
+def cases(path):
+    """Every test of a file. One with a RESET in it is several."""
+    stem, done = path.stem, []
+    history, size, name, case, alone = b'', (80, 25), None, None, stem in ('02parser', '03encoding_utf8')
+    spoilt = None  # why nothing after this fits, until a reset
+    def finish():
+        nonlocal case, history, spoilt
+        if case is None: return
+        if len(case.steps) > case.replayed or case.why: done.append(case)
+        history = b'' if alone else case.sent
+        if alone: spoilt = None
+        case = None
+    def begin():
+        nonlocal case, history
+        refill = stem in FULL and b'?69h' not in history
+        if refill: history = history.replace(FILL, b'')
+        case = Case(name, size, history)
+        case.replayed, case.sent, case.why = len(case.steps), history, spoilt
+        if refill:
+            case.push(FILL); case.sent += FILL
+            case.steps[-1][1].append('')
+            case.replayed = len(case.steps)
+    for line in lines(path):
+        word = re.match(r'\S+', line)[0]
+        if line == '!Output': continue  # what is asked of the bytes before it
+        if line[0] == '!':
+            finish(); name = line[1:].strip(); begin()
+        elif word == 'RESET':
+            if case and len(case.steps) == case.replayed: case = None  # it starts here
+            finish(); history, size, spoilt = b'', (80, 25), None
+            if name is not None: begin()
+        elif word == 'RESIZE' and case and not case.sent and not case.steps:
+            rows, cols = map(int, line[7:].split(','))
+            size = case.size = (cols, rows)
+        elif word in OTHER:
+            if case: case.why = OTHER[word]
+            if word == 'RESIZE' or word == 'SETDEFAULTCOL': spoilt = OTHER[word]
+        elif word in ('PUSH', 'ENCIN'):
+            data = perl(line[len(word):])
+            if b'\xf7' in data: case.why = 'code points above U+10FFFF'
+            if case is None:  # before the first test of the file
+                name = 'Output'; begin()
+            case.push(data); case.sent += data
+            if word == 'PUSH':
+                try: case.sent.decode()
+                except UnicodeDecodeError as e:
+                    if e.reason != 'unexpected end of data': case.why = spoilt = 'bytes from 0x80 that are controls or another character set'
+        elif case and case.steps and line.startswith(EVENTS):
+            if line.startswith('?pen') and not (case.steps[-1][1] and case.steps[-1][1][-1].startswith('?pen')):
+                case.steps[-1][0] += b'X'; case.sent += b'X'
+            case.steps[-1][1].append(line)
+    finish()
+    if stem in SILENT:
+        for c in done: c.push(b'X')
+    seen = collections.Counter()
+    for c in done:
+        seen[c.name] += 1
+        if seen[c.name] > 1: c.name += f' ({seen[c.name]})'
+    return done
+
+
+def screens(dump, case):
+    """[({row: [(column, width, code points, fg, bg, attributes)]}, cursor, answer) after each step]"""
+    text = sp.run([dump, *map(str, case.size)], input=''.join(s[0].hex() + '\n' for s in case.steps), stdout=sp.PIPE, text=True, check=True, timeout=5).stdout
+    for part in text.split('end\n')[:-1]:
+        *cells, cursor, answer = part.splitlines()
+        rows = collections.defaultdict(list)
+        for cell in cells:
+            r, c, w, points, fg, bg, attrs = (cell + ' ').split(' ')[:7]
+            if points == '20' and not re.search('u|r|s', attrs): fg, attrs = '-', ''  # nothing of it is seen but the background
+            rows[int(r)].append((int(c), int(w), points, fg, bg, attrs or '-'))
+        yield rows, cursor, bytes.fromhex(answer[7:])
+
+
+def row_lines(cells):
+    text = ''.join(chr(int(p, 16)) for c in cells for p in c[2].split('+')).rstrip(' ')
+    out = [text]
+    out += [f'@{c} {w} {p}' for c, w, p, *_ in cells if w != 1 or '+' in p]
+    start = None
+    for cell in [*cells, (None, 0, '', '-', '-', '-')]:
+        if start and cell[3:] != start[3:]:
+            out.append(f':{start[0]}-{last} ' + ' '.join(start[3:])); start = None
+        if start is None and cell[3:] != ('-', '-', '-'): start = cell
+        if cell[0] is not None: last = cell[0] + cell[1] - 1
+    return out
+
+
+def escaped(data):
+    return ''.join('\\e' if b == 27 else '\\\\' if b == 92 else chr(b) if 32 <= b < 127 else f'\\x{b:02x}' for b in data)
+
+
+def contradictions(case, step, screen):
+    """What the test says that isn't so on this screen."""
+    rows, cursor, answer = screen
+    cells = {(r, c[0]): c for r in rows for c in rows[r]}
+    r, c = map(int, cursor.split()[1:]); probe = cells.get((r, c - 1))
+    said = b''
+    moved = any(e.startswith(('scrollrect', 'moverect')) for e in step[1])
+    last = {}
+    for e in step[1]:
+        if e.startswith('putglyph'):
+            _, points, width, place, *_ = e.split()
+            last[place] = (int(width), points)
+    for place, (width, points) in last.items():
+        got = cells.get(tuple(map(int, place.split(','))))
+        want = '+'.join(f'{int(p, 16):x}' for p in points.split(','))
+        if not moved and got[1:3] != (width, want): yield f'putglyph {place}: {got}'
+    for e in step[1]:
+        what, _, want = e.partition(' = ')
+        if e.startswith('?cursor') and not any(b'X' in s[0] and any(x.startswith('?pen') for x in s[1]) for s in case.steps) and 'cursor ' + want.replace(',', ' ') != cursor: yield f'{e}: {cursor}'
+        if e.startswith('?screen_row'):
+            got = row_lines(rows[int(what.split()[1])])[0]
+            wanted = perl(want).decode('latin-1') if want[0] == '"' else ''.join(chr(int(p, 16)) for p in want.split(','))
+            if got != wanted.rstrip(' '): yield f'{e}: {got}'
+        if e.startswith('?screen_cell'):
+            m = re.match(r'\{(.*?)\} width=(\d) attrs=\{(.*?)\}', want)
+            got = cells[tuple(map(int, what.split()[1].split(',')))]
+            points = '+'.join(p[2:] for p in m[1].split(',')) or '20'
+            attrs = ''.join(sorted(got[5].replace('-', '')))
+            wanted = ''.join(sorted(m[3].replace('S', '').replace('_', '').replace('^', '').replace('F1', '').lower()))
+            if points == '20': attrs = wanted = ''
+            if (got[1], got[2], attrs) != (int(m[2]), points, wanted): yield f'{e}: {got}'
+        if e.startswith('?pen'):
+            name = what.split()[1]
+            letter = dict(bold='b', italic='i', blink='k', reverse='r').get(name)
+            color = lambda t: '-' if 'default' in t else re.sub(r'idx\((\d+)\)', r'p\1', re.sub(r'rgb\((\d+),(\d+),(\d+)\)', lambda m: '#%02x%02x%02x' % tuple(map(int, m.groups())), t))
+            ok = True
+            if letter: ok = (letter in probe[5]) == (want == 'on')
+            if name == 'underline': ok = ('u' + want in probe[5]) if want != '0' else 'u' not in probe[5]
+            if name in ('foreground', 'background'): ok = probe[3 + (name == 'background')] == color(want)
+            if not ok: yield f'{e}: {probe}'
+        if e.startswith('output'): said += perl(e[7:])
+    if said and said != answer: yield f'output {said}: {answer}'
+
+
+def main():
+    src, dump = source()
+    OUT.mkdir(parents=True, exist_ok=True)
+    for old in OUT.glob('*'): old.unlink()
+    total, left = 0, collections.defaultdict(list)
+    for path in sorted((src / 't').glob('*.test')):
+        kept = []
+        for case in cases(path):
+            total += 1
+            for name, why in DIFFERENT.items():
+                if case.name in name.split(', '): case.why = why
+            try: made = list(screens(dump, case)) if not case.why else []
+            except sp.TimeoutExpired: case.why = 'libvterm hangs'
+            if case.why:
+                left[case.why].append(f'{path.stem}: {case.name}'); continue
+            text, old, wanted_answers = [f'case {case.name}'], {}, any(e.startswith('output') for s in case.steps for e in s[1])
+            if case.size != (80, 25): text.append('size %d %d' % case.size)
+            for step, screen in zip(case.steps, made):
+                if 'highbright' not in case.name:  # an option of libvterm, off here
+                    for wrong in contradictions(case, step, screen): sys.exit(f'{path.stem}: {case.name}: {wrong}')
+                if step[0] == FILL:
+                    text.append('full')
+                    old = {r: [row] for r, row in enumerate(FULL_ROWS)}
+                if step[0] == FILL or step[1] == ['']:
+                    if step[0] != FILL: text.append('before ' + escaped(step[0]))
+                    continue
+                text.append('input ' + escaped(step[0]))
+                rows, cursor, answer = screen
+                for r in sorted(rows):
+                    new = row_lines(rows[r])
+                    if new != old.get(r, ['']): text += [f'{r}|{new[0]}'] + new[1:]
+                    old[r] = new
+                text.append(cursor)
+                if answer and not case.name.startswith(ANSWERS_OTHERWISE): text.append('answer ' + escaped(answer))
+            kept.append('\n'.join(text) + '\n')
+        if kept: (OUT / path.stem).write_text('\n'.join(kept))
+        print(f'{path.stem}: {len(kept)}')
+    print(f'{total} tests, {sum(map(len, left.values()))} left out:')
+    for why, names in left.items():
+        print(f'  {len(names)} {why}')
+        if '-v' in sys.argv: print('\n'.join('    ' + n for n in names))
+
+
+if __name__ == '__main__':
+    main()

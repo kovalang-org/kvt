@@ -1,0 +1,162 @@
+import std::testing
+import std::unicode
+import std::utf8
+
+fn text(points: []u32) String {
+    var out = ""
+    for cp in points {
+        utf8::push(mut out, cp)
+    }
+    return out
+}
+
+fn is_scalar(cp: u32) bool {
+    return cp < 0xD800 || cp > 0xDFFF
+}
+
+// The characters `points` makes, one a line, with their columns.
+fn characters(points: []u32) String {
+    var out = ""
+    var last = ""
+    var wide: usize = 0
+    for cp in points {
+        let kind: u8 = properties(cp)
+        if last.len() > 0 && may_join(kind) && joins(last, cp) {
+            if makes_wide(cp, kind) {
+                wide = 2
+            } else if wide == 0 {
+                // A mark at the start, which a terminal doesn't print.
+                wide = columns(kind)
+            }
+        } else {
+            if last.len() > 0 {
+                out->append("${last} ${wide}\n")
+                last->clear()
+            }
+            wide = columns(kind)
+        }
+        utf8::push(mut last, cp)
+    }
+    out->append("${last} ${wide}\n")
+    return out
+}
+
+fn characters_of_std(points: []u32) String {
+    var out = ""
+    for g in unicode::graphemes(text(points)) {
+        out->append("${g} ${unicode::width(g)}\n")
+    }
+    return out
+}
+
+fn is_one_to_std(points: []u32) bool {
+    let all: String = text(points)
+    for g in unicode::graphemes(all) {
+        return g.len() == all.len()
+    }
+    return true
+}
+
+test "every code point has the columns of std" {
+    for cp in 0..<u32(0x110000) {
+        if is_scalar(cp) && columns(properties(cp)) != unicode::width(text([cp])) {
+            panic("U+${cp:04X}: ${columns(properties(cp))} columns")
+        }
+    }
+}
+
+test "every code point joins one of each kind, and is joined by it, as std has it" {
+    let beside: [_]u32 = [
+        0x61,
+        0x301,
+        0x1F468,
+        0x915,
+        0x94D,
+        0x1100,
+        0x1161,
+        0x11A8,
+        0xAC00,
+        0x1F1E6,
+    ]
+    var controls: usize = 0
+    var prepended: usize = 0
+    for cp in 0..<u32(0x110000) {
+        if !is_scalar(cp) {
+            continue
+        }
+        if !is_one_to_std([cp, 0x301]) {
+            controls += 1
+            continue
+        }
+        if is_one_to_std([cp, 0x61]) {
+            prepended += 1
+            continue
+        }
+        let kind: u8 = properties(cp)
+        for other in beside {
+            let is_joined: bool = may_join(kind) && joins(text([other]), cp)
+            let is_syllable: bool = other == 0x1100 && cp >= 0xAC00 && cp <= 0xD7A3
+            if is_joined != (is_one_to_std([other, cp]) && !is_syllable) {
+                panic("U+${other:04X} U+${cp:04X}: ${is_joined}")
+            }
+            let takes: bool = may_join(properties(other)) && joins(text([cp]), other)
+            if takes != is_one_to_std([cp, other]) && other != 0xAC00 {
+                panic("U+${cp:04X} U+${other:04X}: ${takes}")
+            }
+        }
+    }
+    testing::expect(controls == 3895)
+    testing::expect(prepended == 27)
+}
+
+test "longer characters" {
+    let family: [_]u32 = [0x1F468, 0x1F3FD, 0x200D, 0x1F469, 0x200D, 0x1F467]
+    testing::expect(characters(family) == "${text(family)} 2\n")
+    // Three regional indicators are a flag and one over.
+    testing::expect(characters([0x1F1E6, 0x1F1E8, 0x1F1E9]) == "🇦🇨 2\n🇩 2\n")
+    // A keycap; a heart as text, then as an emoji.
+    testing::expect(
+        characters([0x31, 0xFE0F, 0x20E3, 0x2764, 0x2764, 0xFE0F])
+        == "1️⃣ 2\n❤ 1\n❤️ 2\n",
+    )
+    testing::expect(characters([0x915, 0x94D, 0x937, 0x93F]) == "क्षि 1\n")
+}
+
+test "what differs from std" {
+    testing::expect(characters([0x61, 0x200B, 0x4E00]) == "a\u{200B} 1\n一 2\n")
+    testing::expect(characters([0x600, 0x31]) == "\u{600} 0\n1 1\n")
+    testing::expect(characters([0x1100, 0xAC00]) == "ᄀ 2\n가 2\n")
+}
+
+test "any mix of kinds makes the characters of std" {
+    let kinds: [_]u32 = [
+        0x61,
+        0x301,
+        0x903,
+        0x200D,
+        0xFE0F,
+        0x1F468,
+        0x2764,
+        0x915,
+        0x94D,
+        0x1CF5,
+        0x1161,
+        0x11A8,
+        0xAC00,
+        0xAC01,
+        0x1F1E6,
+        0x4E00,
+        0xE0100,
+    ]
+    var seed: u64 = 1
+    for _ in 0..<200000 {
+        var points = List<u32>.new()
+        for _ in 0..<7 {
+            seed = seed *% 6364136223846793005 +% 1442695040888963407
+            points->push(kinds[usize((seed >> 33) % u64(kinds.len()))])
+        }
+        if characters(points) != characters_of_std(points) {
+            panic("${points:x?}: ${characters(points)} not ${characters_of_std(points)}")
+        }
+    }
+}

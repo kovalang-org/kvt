@@ -1,0 +1,243 @@
+const ESC: u8 = 0x1B
+
+const PIECE: usize = 65_536
+
+// Takes what the program wrote, in pieces cut anywhere.
+pub fn (t: mut Terminal)->feed(bytes: []u8) {
+    for piece in bytes.chunks(PIECE) {
+        t->sweep_when_due()
+        t->feed_piece(piece)
+    }
+}
+
+fn (t: mut Terminal)->feed_piece(bytes: []u8) {
+    var i: usize = 0
+    for i < bytes.len() {
+        if t.parser.state == State.Ground && t.parser.needed == 0 {
+            i = t->feed_ground(bytes, i)
+        } else if t.parser.is_in_text() {
+            i = t.parser->feed_text(bytes, i)
+        }
+        if i < bytes.len() {
+            t->step(bytes[i])
+            i += 1
+        }
+    }
+}
+
+// Takes one byte in any state. This alone decides what a sequence does; whatever reads several
+// bytes at once (`feed_ground`) must leave the same screen.
+fn (t: mut Terminal)->step(byte: u8) {
+    if t.parser.is_in_text() {
+        t->step_text(byte)
+        return
+    }
+    if (byte >= 0x80 || t.parser.needed != 0) && t->decode(byte) {
+        return
+    }
+    if byte < 0x20 {
+        t->step_c0(byte)
+        return
+    }
+    if byte == 0x7F {
+        return
+    }
+    match t.parser.state {
+        State.Escape, State.ApplicationEnd => {
+            t->step_escape(byte)
+            t->update_plain()
+        }
+        State.Control, State.ControlEnd, State.ControlIgnored => t->step_control(byte)
+        _ => t->print(u32(byte))
+    }
+}
+
+fn (t: mut Terminal)->step_c0(byte: u8) {
+    match byte {
+        ESC => t.parser->start_escape()
+        // CAN and SUB
+        0x18, 0x1A => t.parser.state = State.Ground
+        '\x07' => t->note(Event.Bell)
+        '\x08' => t->back(1)
+        '\t' => t->tab_forward(1)
+        '\n', 0x0B, 0x0C => t->new_line()
+        '\r' => t->carriage_return()
+        0x0E, 0x0F => {
+            t.charsets.active = 0x0F - byte
+            t->update_plain()
+        }
+        _ => {}
+    }
+}
+
+fn (t: mut Terminal)->step_escape(byte: u8) {
+    if byte < '0' {
+        t.parser->add_intermediate(byte)
+        return
+    }
+    t.parser.state = State.Ground
+    match t.parser.intermediate {
+        0 => {}
+        '#' => {
+            t->change_line_size(byte)
+            return
+        }
+        '('..='+' => {
+            t.charsets->designate(t.parser.intermediate - '(', byte)
+            return
+        }
+        _ => return
+    }
+    match byte {
+        '[' => t.parser->start_control()
+        ']' => t.parser->start_text(State.Command)
+        'P' => t.parser->start_text(State.Device)
+        'X', '^', '_' => t.parser->start_text(State.Skipped)
+        '7' => t->save_cursor()
+        '8' => t->restore_cursor()
+        '=' => t.modes |= KEYPAD
+        '>' => t.modes &= ~KEYPAD
+        'D' => t->line_feed()
+        'E' => {
+            t->line_feed()
+            t->carriage_return()
+        }
+        'H' => t.tabs[t.screen.x] = true
+        'M' => t->reverse_line_feed()
+        'N' => t.charsets.single = 2
+        'O' => t.charsets.single = 3
+        'Z' => t->reply(ATTRIBUTES)
+        'c' => t->reset()
+        'n' => t.charsets.active = 2
+        'o' => t.charsets.active = 3
+        _ => {}
+    }
+}
+
+fn (t: mut Terminal)->step_control(byte: u8) {
+    if byte >= '@' {
+        let is_whole: bool = t.parser.state != State.ControlIgnored
+        t.parser.state = State.Ground
+        if is_whole {
+            t->control(byte)
+        }
+        return
+    }
+    if byte < '0' {
+        if t.parser.state == State.Control {
+            t.parser.state = State.ControlEnd
+        }
+        t.parser->add_intermediate(byte)
+        return
+    }
+    if t.parser.state != State.Control {
+        t.parser.state = State.ControlIgnored
+        return
+    }
+    match byte {
+        '0'..='9' => t.parser->add_digit(byte)
+        ';', ':' => {
+            if t.parser.count == 0 {
+                t.parser->begin_parameter(false)
+            }
+            t.parser->begin_parameter(byte == ':')
+        }
+        _ => {
+            if t.parser.count == 0 && t.parser.prefix == 0 {
+                t.parser.prefix = byte
+            } else {
+                t.parser.state = State.ControlIgnored
+            }
+        }
+    }
+}
+
+// The text of OSC ends at BEL or ESC, that of the others at ESC. The `\` that should follow the
+// ESC then does nothing.
+fn (t: mut Terminal)->step_text(byte: u8) {
+    match byte {
+        ESC => {
+            t->finish_text()
+            t.parser->start_escape()
+        }
+        0x18, 0x1A => t.parser.state = State.Ground
+        '\x07' => {
+            if t.parser.state == State.Command {
+                t->finish_text()
+                t.parser.state = State.Ground
+            }
+        }
+        0x00..='\x06', 0x08..=0x17, 0x19, 0x1C..=0x1F, 0x7F => {}
+        _ => t.parser->add_text([byte])
+    }
+}
+
+fn (t: mut Terminal)->finish_text() {
+    if t.parser.is_too_long {
+        return
+    }
+    match t.parser.state {
+        State.Command => t->command()
+        State.Device => t->report_setting()
+        _ => {}
+    }
+}
+
+// Takes a byte of a character of several, and says false when the byte is none: then the
+// character ended too soon, and the byte still has to be read. Each part of broken UTF-8 that
+// could have begun a character becomes one U+FFFD, as in `std::utf8`.
+fn (t: mut Terminal)->decode(byte: u8) bool {
+    let p: mut Parser = mut t.parser
+    if p.needed == 0 {
+        p.lowest = 0x80
+        p.highest = 0xBF
+        match byte {
+            0xC2..=0xDF => {
+                p.needed = 1
+                p.code_point = u32(byte & 0x1F)
+            }
+            0xE0..=0xEF => {
+                p.needed = 2
+                p.code_point = u32(byte & 0x0F)
+                if byte == 0xE0 {
+                    p.lowest = 0xA0
+                } else if byte == 0xED {
+                    p.highest = 0x9F
+                }
+            }
+            0xF0..=0xF4 => {
+                p.needed = 3
+                p.code_point = u32(byte & 0x07)
+                if byte == 0xF0 {
+                    p.lowest = 0x90
+                } else if byte == 0xF4 {
+                    p.highest = 0x8F
+                }
+            }
+            _ => t->take_character(REPLACEMENT)
+        }
+        return true
+    }
+    if byte < p.lowest || byte > p.highest {
+        p.needed = 0
+        t->take_character(REPLACEMENT)
+        return byte >= 0x80 && t->decode(byte)
+    }
+    p.code_point = (p.code_point << 6) | u32(byte & 0x3F)
+    p.lowest = 0x80
+    p.highest = 0xBF
+    p.needed -= 1
+    if p.needed == 0 {
+        t->take_character(p.code_point)
+    }
+    return true
+}
+
+// A character outside ASCII ends an escape sequence that isn't complete, and is lost with it.
+fn (t: mut Terminal)->take_character(code_point: u32) {
+    if t.parser.state == State.Ground {
+        t->print(code_point)
+    } else {
+        t.parser.state = State.Ground
+    }
+}

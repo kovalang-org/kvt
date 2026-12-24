@@ -1,0 +1,151 @@
+// Does what a CSI sequence says, once its last byte is there.
+fn (t: mut Terminal)->control(last: u8) {
+    if t.parser.colons != 0 && last != 'm' {
+        return
+    }
+    match t.parser.prefix {
+        0 => {
+            if t.parser.intermediate == 0 {
+                t->plain_control(last)
+            } else {
+                t->marked_control(last)
+            }
+        }
+        '?' => t->private_control(last)
+        '>' => {
+            if t.parser.intermediate == 0 {
+                match last {
+                    'c' => t->reply("\x1B[>1;10;0c")
+                    'q' => t->reply("\x1BP>|kvt\x1B\\")
+                    _ => t->keyboard_control(last)
+                }
+            }
+        }
+        _ => t->keyboard_control(last)
+    }
+}
+
+fn (t: mut Terminal)->plain_control(last: u8) {
+    let first: usize = t.parser.number(0, 0)
+    let count: usize = max(first, 1)
+    match last {
+        '@' => t->insert_characters(count)
+        'A', 'k' => t->up(count)
+        'B' => t->down(count)
+        'C' => t->forward(count)
+        'D', 'j' => t->back(count)
+        'E' => {
+            t->down(count)
+            t->carriage_return()
+        }
+        'F' => {
+            t->up(count)
+            t->carriage_return()
+        }
+        'G', '`' => t->go_to_column(count - 1)
+        'H', 'f' => t->go_to(count - 1, t.parser.number(1, 1) - 1)
+        'I' => t->tab_forward(count)
+        'J' => t->erase_display(first, false)
+        'K' => t->erase_line(first, false)
+        'L' => t->insert_lines(count)
+        'M' => t->delete_lines(count)
+        'P' => t->delete_characters(count)
+        'S' => t->scroll_up(t.top, count)
+        'T' => {
+            // With more numbers it is about the mouse.
+            if t.parser.count <= 1 {
+                t->scroll_down(t.top, count)
+            }
+        }
+        'X' => t->erase_characters(count)
+        'Z' => t->tab_back(count)
+        'a' => t->go_by(0, count)
+        'b' => t->repeat(count)
+        'c' => {
+            if first == 0 {
+                t->reply(ATTRIBUTES)
+            }
+        }
+        'd' => t->go_to_row(count - 1)
+        'e' => t->go_by(count, 0)
+        'g' => t->clear_tabs(first)
+        'h' => t->change_modes(true, false)
+        'l' => t->change_modes(false, false)
+        'm' => t->select_rendition()
+        'n' => t->report_status(false)
+        'r' => t->set_region()
+        's' => {
+            if (t.modes & SIDE_MARGINS) != 0 {
+                t->set_side_margins()
+            } else if t.parser.count == 0 {
+                t->save_cursor()
+            }
+        }
+        't' => t->report_size(first)
+        'u' => {
+            if t.parser.count == 0 {
+                t->restore_cursor()
+            }
+        }
+        _ => {}
+    }
+}
+
+// Those with a byte from space to `/` before the last.
+fn (t: mut Terminal)->marked_control(last: u8) {
+    let first: usize = t.parser.number(0, 0)
+    let count: usize = max(first, 1)
+    match t.parser.intermediate {
+        '!' => {
+            if last == 'p' {
+                t->reset_softly()
+            }
+        }
+        ' ' => {
+            if last == 'q' && first <= 6 {
+                t.cursor_shape = u8(first)
+            }
+        }
+        '"' => {
+            if last == 'q' && first <= 2 {
+                var pen: Style = t.pen
+                pen.attrs &= ~PROTECTED
+                if first == 1 {
+                    pen.attrs |= PROTECTED
+                }
+                t->change_pen(pen)
+            }
+        }
+        '\'' => {
+            if last == '}' {
+                t->shift_region(count, true)
+            } else if last == '~' {
+                t->shift_region(count, false)
+            }
+        }
+        '$' => {
+            if last == 'p' {
+                t->report_mode(false)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn (t: mut Terminal)->private_control(last: u8) {
+    if t.parser.intermediate != 0 {
+        if t.parser.intermediate == '$' && last == 'p' {
+            t->report_mode(true)
+        }
+        return
+    }
+    let first: usize = t.parser.number(0, 0)
+    match last {
+        'J' => t->erase_display(first, true)
+        'K' => t->erase_line(first, true)
+        'h' => t->change_modes(true, true)
+        'l' => t->change_modes(false, true)
+        'n' => t->report_status(true)
+        _ => t->keyboard_control(last)
+    }
+}

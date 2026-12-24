@@ -1,0 +1,229 @@
+import kvt
+import std
+import std::fs
+import std::random
+import std::testing
+import std::utf8
+
+// What a user can see or copy of the lines from `first` on.
+fn seen(first: usize, t: kvt::Terminal) String {
+    var out = ""
+    for line in first..<(t.top_line() + t.rows()) {
+        // With one row it can't always be kept.
+        let is_wrapped: bool = t.rows() > 1 && t.is_wrapped(line)
+        out->append("\n${line - first} ${is_wrapped} ")
+        // Of the default style; those at the end make no difference.
+        var blanks: usize = 0
+        for x, cell in t.cells(line) {
+            if cell.columns() == 0 {
+                continue
+            }
+            let style: kvt::Style = t.style(cell)
+            let one: Shown = Shown.at(line, x, t)
+            let is_last: bool = x + 1 == t.columns()
+            var text: String = one.text.clone()
+            let first_code_point: ?utf8::Decoded = utf8::get(text, 0)
+            if one.is_narrowed && !is_last && first_code_point != null {
+                // Such a one can't be printed.
+                text->keep_first(first_code_point.encoded_length)
+            } else if text.len() == 0 && !(is_wrapped && is_last) {
+                text->append(" ")
+            }
+            if style == PLAIN && text == " " {
+                blanks += 1
+                continue
+            }
+            out->append("${" ".repeat(blanks)}[${text}")
+            blanks = 0
+            out->append("|${cell.columns()}")
+            if style != PLAIN {
+                out->append(
+                    " ${style.fg:x} ${style.bg:x} ${style.line:x} ${style.attrs & ATTRIBUTES:x}",
+                )
+            }
+            out->append(" ${t.link(cell) ?? ""}]")
+        }
+    }
+    let at: kvt::Point = t.cursor().at
+    out->append("\n${at.line - first} ${at.column} ${t.cursor().shape:?}")
+    out->append(" ${t.cursor().is_visible} ${t.cursor().is_blinking} ${t.has_mode(5)}\n")
+    return out
+}
+
+// Feeds what `escape_codes` gives to a new terminal, for the screen and with the scrollback.
+fn expect_same(input: String, options: kvt::Options) {
+    var t = kvt::Terminal.new(options)
+    t->feed(input)
+    for first in [t.top_line(), t.oldest_line()] {
+        let codes: String = escape_codes(first, t)
+        var again = kvt::Terminal.new(options)
+        again->feed(codes)
+        let want: String = seen(first, t)
+        let got: String = seen(again.oldest_line(), again)
+        if got != want || again->take_replies().len() != 0 || again.oldest_line() != 0 {
+            panic("${options.columns}x${options.rows} ${input:?}\n${codes:?}\nis${got}\nand should be${want}")
+        }
+    }
+}
+
+const PIECES: [_]String = [
+    "a",
+    "hello ",
+    "0123456789abcdefghij",
+    "x\r\n",
+    "\r\n",
+    "\n",
+    "\r",
+    "\x08",
+    "\t",
+    "\u{4E00}",
+    "\u{4E00}\u{4E8C}\u{4E09}\u{D55C}",
+    "\u{E9}",
+    "e\u{301}",
+    "\u{301}",
+    "\u{1F468}\u{200D}\u{1F469}",
+    "\u{1F1E9}\u{1F1EA}",
+    "\u{1F1E9}",
+    "\u{1F1EA}",
+    "\u{2764}\u{FE0F}",
+    "\u{2764}",
+    "\u{FE0F}",
+    "\u{200D}",
+    "\u{93E}",
+    "\u{915}\u{94D}",
+    "\u{915}",
+    "\u{1160}",
+    "\u{1100}",
+    "\u{1F3FF}",
+    "\u{1F600}",
+    "\x1BM",
+    "\x1B[#@",
+    "\x1B[#b",
+    "\x1B[#A",
+    "\x1B[#B",
+    "\x1B[#C",
+    "\x1B[#D",
+    "\x1B[#G",
+    "\x1B[#J",
+    "\x1B[#K",
+    "\x1B[#L",
+    "\x1B[#M",
+    "\x1B[#P",
+    "\x1B[#S",
+    "\x1B[#T",
+    "\x1B[#X",
+    "\x1B[#d",
+    "\x1B[H",
+    "\x1B[#;#H",
+    "\x1B[#;#r",
+    "\x1B[r",
+    "\x1B[2J",
+    "\x1B[1\"q",
+    "\x1B[\"q",
+    "\x1B[# q",
+    "\x1B[?12h",
+    "\x1B[?7h",
+    "\x1B[?7l",
+    "\x1B[4h",
+    "\x1B[4l",
+    "\x1B[?69h\x1B[#;#s",
+    "\x1B[?69l",
+    "\x1B[?1049h",
+    "\x1B[?1049l",
+    "\x1B[?25l",
+    "\x1B[?5h",
+    "\x1B[m",
+    "\x1B[#m",
+    "\x1B[1;3#;4#m",
+    "\x1B[7m",
+    "\x1B[53m",
+    "\x1B[38;5;#;48;2;#;#;#m",
+    "\x1B[4:3;58:2::1:2:#m",
+    "\x1B[58:5:#;4:#m",
+    "\x1B[41m",
+    "\x1B[49m",
+    "\x1B[10#;9#m",
+    "\x1B]8;;http://a/#;b\x1B\\",
+    "\x1B]8;;\x07",
+]
+
+fn append_piece(piece: String, rng: mut random::PredictableGenerator, out: mut String) {
+    for byte in piece.bytes() {
+        if byte == '#' {
+            out->append("${rng->below(u32(10))}")
+        } else {
+            out->push(byte)
+        }
+    }
+}
+
+const ROUNDS: usize = 20_000
+
+test "escape codes give the same screen again" {
+    var rng = random::PredictableGenerator.new(1)
+    for round in 0..<ROUNDS {
+        // Few kinds a round, so that those that need each other meet often.
+        var kinds = List<usize>.new()
+        for _ in 0..<(2 + rng->below(usize(12))) {
+            kinds->push(rng->below(PIECES.len()))
+        }
+        var input = ""
+        for _ in 0..<(1 + rng->below(usize(60))) {
+            append_piece(PIECES[kinds[rng->below(kinds.len())]], mut rng, mut input)
+        }
+        expect_same(
+            input,
+            kvt::Options{
+                columns: 1 + rng->below(usize(12)),
+                rows: 1 + rng->below(usize(6)),
+                scrollback_lines: 20 * (round % 2),
+                ..
+            },
+        )
+    }
+}
+
+// libvterm's, vttest's among them: the format is in `src/stored.test.kova`.
+test "escape codes give the screens of real programs again" (io: std::Io) {
+    let directory: ?List<fs::DirEntry> = try fs::readdir("../testdata/libvterm", io)
+    var count: usize = 0
+    for entry in own directory ?? List<fs::DirEntry>.new() {
+        if entry.name.ends_with("dbl_wh") {
+            // Rows of double width come out as others.
+            continue
+        }
+        var file = try fs::FileReader.open("../testdata/libvterm/${entry.name}", io)
+        let text: String = try file->read_all(1 << 24, io)
+        for case in text.split("\n\n") {
+            var input = ""
+            for line in case.lines() {
+                if line.starts_with("before ") || line.starts_with("input ") {
+                    append_unescaped(line.trim_prefix("before ").trim_prefix("input "), mut input)
+                    expect_same(input, kvt::Options{ columns: 80, rows: 25, .. })
+                    count += 1
+                }
+            }
+        }
+    }
+    testing::expect(count > 400)
+}
+
+fn append_unescaped(text: String, out: mut String) {
+    var i: usize = 0
+    for i < text.len() {
+        if text[i] != '\\' {
+            out->push(text[i])
+            i += 1
+            continue
+        }
+        match text[i + 1] {
+            'e' => out->push(0x1B)
+            'x' => {
+                out->push(u8.parse_hex(text[(i + 2)..<(i + 4)]) ?? 0)
+                i += 2
+            }
+            _ => out->push(text[i + 1])
+        }
+        i += 2
+    }
+}

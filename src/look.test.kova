@@ -1,0 +1,115 @@
+import std::random
+import std::testing
+
+struct Line {
+    number: usize,
+    state: String,
+}
+
+fn (t: Terminal).append_lines(s: Screen, lines: mut List<Line>) {
+    for line in (s.head - s.history)..<(s.head + s.height) {
+        var state = ""
+        t.append_line(s, line -% s.head, mut state)
+        lines->push(Line{ number: line, state: own state })
+    }
+}
+
+// All lines kept, of both screens, with all that can be seen of them.
+fn (t: Terminal).lines() List<Line> {
+    var lines = List<Line>.new()
+    t.append_lines(t.screen, mut lines)
+    if t.other != null {
+        t.append_lines(t.other, mut lines)
+    }
+    return lines
+}
+
+test "a look finds every line that changed" {
+    var rng = random::PredictableGenerator.new(7)
+    var same: usize = 0
+    var needless: usize = 0
+    for round in 0..<usize(4_000) {
+        let columns: usize = rng->below(24) + 1
+        let height: usize = rng->below(9) + 1
+        var t = Terminal.new(
+            Options{
+                columns: columns,
+                rows: height,
+                scrollback_lines: rng->below(12) * (1 + round % 3 * 100),
+                ..
+            },
+        )
+        var kinds = List<usize>.new()
+        for _ in 0..<(2 + rng->below(usize(30))) {
+            kinds->push(rng->below(PIECES.len()))
+        }
+        // Two readers, of which one looks less often: the lines as each saw them, and its last look.
+        var before: [2]List<Line> = [List<Line>.new(), List<Line>.new()]
+        var looks: [2]u64 = [0, 0]
+        for step in 0..<usize(12) {
+            var input = ""
+            if rng->below(u32(40)) == 0 {
+                // More than the ring of rows holds.
+                input->append("x\r\n".repeat(rng->below(3 * MIN_RING)))
+            }
+            for _ in 0..<rng->below(usize(12)) {
+                append_piece(PIECES[kinds[rng->below(kinds.len())]], mut rng, mut input)
+            }
+            if rng->below(u32(3)) == 0 {
+                t.sweep_at = 0
+            }
+            t->feed(input)
+            for reader in 0..<usize(2) {
+                if reader == 1 && step % 3 != 2 {
+                    continue
+                }
+                let look: u64 = t->look()
+                let now: List<Line> = t.lines()
+                var numbers = Map<usize, usize>.new()
+                for i, line in now {
+                    numbers->put(line.number, i)
+                }
+                for line in before[reader] {
+                    let has_changed: bool = t.has_changed(line.number, looks[reader])
+                    let i: ?usize = numbers.get(line.number)
+                    if i == null {
+                        testing::expect(has_changed)
+                    } else if now[i].state != line.state {
+                        if !has_changed {
+                            panic("${columns}x${height} ${input:?}\n${line.state}${now[i].state}")
+                        }
+                    } else if has_changed {
+                        needless += 1
+                    } else {
+                        same += 1
+                    }
+                }
+                let last: usize = t.top_line() + height - 1
+                testing::expect(looks[reader] != 0 || t.has_changed(last, 0))
+                testing::expect(!t.has_changed(last, look))
+                looks[reader] = look
+                before[reader] = own now
+            }
+        }
+    }
+    // That it says so of few others: those that were changed and changed back, between two looks of
+    // the other reader, or hold more or fewer cells that are empty.
+    if needless * 50 > same {
+        panic("${needless} of ${same} lines are said to have changed and have not")
+    }
+}
+
+test "lines that scroll are not changed" {
+    var t = Terminal.sized(8, 3)
+    t->feed("a\r\nb\r\nc")
+    let look: u64 = t->look()
+    t->feed("\r\nd\r\ne")
+    // Not looked at yet.
+    testing::expect(t.has_changed(3, look) && t.has_changed(4, look))
+    t->look()
+    for line in 0..<usize(3) {
+        testing::expect(!t.has_changed(line, look))
+    }
+    testing::expect(t.has_changed(3, look) && t.has_changed(4, look))
+    testing::expect(t.has_changed(5, look) && t.has_changed(usize.MAX, look))
+}

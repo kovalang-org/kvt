@@ -1,0 +1,255 @@
+case Implicit
+input ABC
+0|ABC
+cursor 0 3
+
+case Backspace
+before ABC
+input \x08
+0|ABC
+cursor 0 2
+
+case Horizontal Tab
+before ABC\x08
+input \x09
+0|ABC
+cursor 0 8
+
+case Carriage Return
+before ABC\x08\x09
+input \x0d
+0|ABC
+cursor 0 0
+
+case Linefeed
+before ABC\x08\x09\x0d
+input \x0a
+0|ABC
+cursor 1 0
+
+case Backspace bounded by lefthand edge
+before ABC\x08\x09\x0d\x0a
+input \e[4;2H
+0|ABC
+cursor 3 1
+input \x08
+cursor 3 0
+input \x08
+cursor 3 0
+
+case Backspace cancels phantom
+before ABC\x08\x09\x0d\x0a\e[4;2H\x08\x08
+input \e[4;80H
+0|ABC
+cursor 3 79
+input X
+3|                                                                               X
+cursor 3 79
+input \x08
+cursor 3 78
+
+case HT bounded by righthand edge
+before ABC\x08\x09\x0d\x0a\e[4;2H\x08\x08\e[4;80HX\x08
+input \e[1;78H
+0|ABC
+3|                                                                               X
+cursor 0 77
+input \x09
+cursor 0 79
+input \x09
+cursor 0 79
+
+case Index
+input ABC\eD
+0|ABC
+cursor 1 3
+
+case Reverse Index
+before ABC\eD
+input \eM
+0|ABC
+cursor 0 3
+
+case Newline
+before ABC\eD\eM
+input \eE
+0|ABC
+cursor 1 0
+
+case Cursor Forward
+input \e[B
+cursor 1 0
+input \e[3B
+cursor 4 0
+input \e[0B
+cursor 5 0
+
+case Cursor Down
+before \e[B\e[3B\e[0B
+input \e[C
+cursor 5 1
+input \e[3C
+cursor 5 4
+input \e[0C
+cursor 5 5
+
+case Cursor Up
+before \e[B\e[3B\e[0B\e[C\e[3C\e[0C
+input \e[A
+cursor 4 5
+input \e[3A
+cursor 1 5
+input \e[0A
+cursor 0 5
+
+case Cursor Backward
+before \e[B\e[3B\e[0B\e[C\e[3C\e[0C\e[A\e[3A\e[0A
+input \e[D
+cursor 0 4
+input \e[3D
+cursor 0 1
+input \e[0D
+cursor 0 0
+
+case Cursor Next Line
+before \e[B\e[3B\e[0B\e[C\e[3C\e[0C\e[A\e[3A\e[0A\e[D\e[3D\e[0D
+input    
+cursor 0 3
+input \e[E
+cursor 1 0
+input    
+cursor 1 3
+input \e[2E
+cursor 3 0
+input \e[0E
+cursor 4 0
+
+case Cursor Previous Line
+before \e[B\e[3B\e[0B\e[C\e[3C\e[0C\e[A\e[3A\e[0A\e[D\e[3D\e[0D   \e[E   \e[2E\e[0E
+input    
+cursor 4 3
+input \e[F
+cursor 3 0
+input    
+cursor 3 3
+input \e[2F
+cursor 1 0
+input \e[0F
+cursor 0 0
+
+case Cursor Horizonal Absolute
+before \e[B\e[3B\e[0B\e[C\e[3C\e[0C\e[A\e[3A\e[0A\e[D\e[3D\e[0D   \e[E   \e[2E\e[0E   \e[F   \e[2F\e[0F
+input \x0a
+cursor 1 0
+input \e[20G
+cursor 1 19
+input \e[G
+cursor 1 0
+
+case Cursor Position
+before \e[B\e[3B\e[0B\e[C\e[3C\e[0C\e[A\e[3A\e[0A\e[D\e[3D\e[0D   \e[E   \e[2E\e[0E   \e[F   \e[2F\e[0F\x0a\e[20G\e[G
+input \e[10;5H
+cursor 9 4
+input \e[8H
+cursor 7 0
+input \e[H
+cursor 0 0
+
+case Cursor Position cancels phantom
+before \e[B\e[3B\e[0B\e[C\e[3C\e[0C\e[A\e[3A\e[0A\e[D\e[3D\e[0D   \e[E   \e[2E\e[0E   \e[F   \e[2F\e[0F\x0a\e[20G\e[G\e[10;5H\e[8H\e[H
+input \e[10;78H
+cursor 9 77
+input ABC
+9|                                                                             ABC
+cursor 9 79
+input \e[10;80HC
+cursor 9 79
+input X
+10|X
+cursor 10 1
+
+case Bounds Checking
+input \e[A
+cursor 0 0
+input \e[D
+cursor 0 0
+input \e[25;80H
+cursor 24 79
+input \e[B
+cursor 24 79
+input \e[C
+cursor 24 79
+input \e[E
+cursor 24 0
+input \e[H
+cursor 0 0
+input \e[F
+cursor 0 0
+input \e[999G
+cursor 0 79
+input \e[99;99H
+cursor 24 79
+
+case Horizontal Position Absolute
+input \e[5`
+cursor 0 4
+
+case Horizontal Position Relative
+before \e[5`
+input \e[3a
+cursor 0 7
+
+case Horizontal Position Backward
+before \e[5`\e[3a
+input \e[3j
+cursor 0 4
+
+case Horizontal and Vertical Position
+before \e[5`\e[3a\e[3j
+input \e[3;3f
+cursor 2 2
+
+case Vertical Position Absolute
+before \e[5`\e[3a\e[3j\e[3;3f
+input \e[5d
+cursor 4 2
+
+case Vertical Position Relative
+before \e[5`\e[3a\e[3j\e[3;3f\e[5d
+input \e[2e
+cursor 6 2
+
+case Vertical Position Backward
+before \e[5`\e[3a\e[3j\e[3;3f\e[5d\e[2e
+input \e[2k
+cursor 4 2
+
+case Horizontal Tab (2)
+input \x09
+cursor 0 8
+input    
+cursor 0 11
+input \x09
+cursor 0 16
+input        
+cursor 0 23
+input \x09
+cursor 0 24
+input         
+cursor 0 32
+input \x09
+cursor 0 40
+
+case Cursor Horizontal Tab
+before \x09   \x09       \x09        \x09
+input \e[I
+cursor 0 48
+input \e[2I
+cursor 0 64
+
+case Cursor Backward Tab
+before \x09   \x09       \x09        \x09\e[I\e[2I
+input \e[Z
+cursor 0 56
+input \e[2Z
+cursor 0 40

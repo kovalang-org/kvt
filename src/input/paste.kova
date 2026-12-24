@@ -1,0 +1,29 @@
+import kvt
+import std::utf8
+
+// Appends pasted text as the terminal sends it. A space takes the place of each control character
+// but tab, line feed and carriage return: without an ESC no text can end a bracketed paste, and
+// the others are commands to a shell. A line feed becomes the carriage return of the Enter key,
+// unless the program asked to be told of a paste (mode 2004). Text that isn't UTF-8 becomes U+FFFD:
+// half a character at the end could swallow the ESC that follows.
+pub fn append_paste(text: String, terminal: kvt::Terminal, out: mut String) {
+    let is_bracketed: bool = terminal.has_mode(2004)
+    if is_bracketed {
+        out->append("\x1B[200~")
+    }
+    out->reserve(text.len())
+    for code_point in utf8::code_points(text) {
+        if code_point == u32('\n') && !is_bracketed {
+            out->push('\r')
+        } else if code_point < 0x20 && code_point != 9 && code_point != 10 && code_point != 13 {
+            out->push(' ')
+        } else if code_point >= 0x7F && code_point < 0xA0 {
+            out->push(' ')
+        } else {
+            utf8::push(mut out, code_point)
+        }
+    }
+    if is_bracketed {
+        out->append("\x1B[201~")
+    }
+}

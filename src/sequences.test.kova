@@ -1,0 +1,217 @@
+import std::testing
+
+const LINES: String = "a1\r\nb2\r\nc3\r\nd4\r\ne5"
+
+fn expect_lines(input: String, want: String) {
+    testing::expect(run(8, 5, "${LINES}${input}").show() == want)
+}
+
+fn expect_answer(input: String, want: String) {
+    testing::expect(run(8, 5, input).replies == want)
+}
+
+test "the region scrolls alone" {
+    expect_lines("\x1B[2;4r\x1B[4H\n", "a1|c3|d4||e5|3,0")
+    expect_lines("\x1B[2;4r\x1B[2H\x1BM", "a1||b2|c3|e5|1,0")
+    expect_lines("\x1B[2;4r\x1B[2S", "a1|d4|||e5|0,0")
+    expect_lines("\x1B[2;4r\x1B[2T", "a1|||b2|e5|0,0")
+    expect_lines("\x1B[2;4r\x1B[5H\n", "a1|b2|c3|d4|e5|4,0")
+    expect_lines("\x1B[2;4r\x1B[9S", "a1||||e5|0,0")
+    expect_lines("\x1B[1;3r\x1B[2S", "c3|||d4|e5|0,0")
+    expect_lines("\x1B[4;2r", "a1|b2|c3|d4|e5|4,2")
+}
+
+test "a region at the top adds to the scrollback" {
+    let t: Terminal = run(8, 5, "${LINES}\x1B[1;3r\x1B[2S")
+    testing::expect(t.screen.history == 2)
+    testing::expect(run(8, 5, "${LINES}\x1B[2;3r\x1B[2S").screen.history == 0)
+    testing::expect(run(8, 5, "\x1B[?47h${LINES}\x1B[1;3r\x1B[2S").screen.history == 0)
+}
+
+test "lines are inserted and deleted" {
+    expect_lines("\x1B[2;2H\x1B[L", "a1||b2|c3|d4|1,0")
+    expect_lines("\x1B[2;2H\x1B[2M", "a1|d4|e5|||1,0")
+    expect_lines("\x1B[2;4r\x1B[3H\x1B[M", "a1|b2|d4||e5|2,0")
+    expect_lines("\x1B[2;4r\x1B[1H\x1B[M", "a1|b2|c3|d4|e5|0,0")
+}
+
+test "characters are inserted and deleted" {
+    expect_screen("abcdefgh\x1B[3G\x1B[2@", "ab  cdef|||0,2")
+    expect_screen("abcdefgh\x1B[3G\x1B[2P", "abefgh|||0,2")
+    expect_screen("abcdefgh\x1B[3G\x1B[99@", "ab|||0,2")
+    expect_screen("abcdefgh\x1B[3G\x1B[99P", "ab|||0,2")
+    expect_screen("abc\x1B[G\x1B[4hxy\x1B[4lz", "xyzbc|||0,3")
+    expect_screen("a\u{4E00}b\x1B[3G\x1B[@", "a   b|||0,2")
+    expect_screen("abcdef\u{4E00}\x1B[G\x1B[@", " abcdef|||0,0")
+    expect_screen("a\u{4E00}b\x1B[G\x1B[2P", " b|||0,0")
+    // What is left of a wide character is erased, but keeps its style under text.
+    expect_cell("\x1B[7m\u{4E00}\x1B[m\x1B[2G\x1B[P", "0 0 1 20 - - -")
+    expect_cell("\x1B[7m\u{4E00}\x1B[m\x1B[2G\x1B[44m\x1B[K", "0 0 1 20 - p4 -")
+    expect_cell("\x1B[7m\u{4E00}\x1B[m\x1B[2Gx", "0 0 1 20 - - r")
+}
+
+test "side margins" {
+    let margins: String = "\x1B[?69h\x1B[2;4s"
+    expect_screen("abcdef${margins}\x1B[2G\x1B[P", "acd ef|||0,1")
+    expect_screen("abcdef${margins}\x1B[6G\x1B[P", "abcdef|||0,5")
+    expect_screen("${margins}\x1B[2Gvwxyz", " vwx| yz||1,3")
+    expect_screen("${margins}\x1B[?69h\x1B[2Gvwxyz", " vwx| yz||1,3")
+    expect_lines("${margins}\x1B[5;2H\n", "a2|b3|c4|d5|e|4,1")
+    expect_lines("${margins}\x1B[2;2H\x1B[L", "a1|b|c2|d3|e4|1,1")
+    expect_lines("${margins}\x1B[2;2H\x1B['}", "a 1|b 2|c 3|d 4|e 5|1,1")
+    expect_lines("${margins}\x1B[2;2H\x1B['~", "a|b|c|d|e|1,1")
+    expect_screen("${margins}\x1B[?6h\x1B[Hx\x1B[99Cy", " x y|||0,3")
+    expect_screen("a\u{4E00}\u{4E00}${margins}\x1B[2G\x1B[P", "a|||0,1")
+}
+
+test "origin mode" {
+    expect_screen("\x1B[2;3r\x1B[?6hx\x1B[9;9Hy\x1B[?6lz", "z|x|       y|0,1")
+    expect_screen("\x1B[2;3r\x1B[?6h\x1B[2dx\x1B[ey", "||xy|2,2")
+}
+
+test "the alternate screen" {
+    expect_screen("ab\x1B[?1049hcd\x1B[?1049le", "abe|||0,3")
+    expect_screen("ab\x1B[?1049hcd", "  cd|||0,4")
+    expect_screen("ab\x1B[?47hcd\x1B[?47le", "ab  e|||0,5")
+    expect_screen("\x1B[?47hcd\x1B[?47l\x1B[?47h", "cd|||0,2")
+    expect_screen("\x1B[?1047hcd\x1B[?1047l\x1B[?1047h", "|||0,2")
+}
+
+test "the cursor is saved with its style" {
+    expect_screen("\x1B[2;3H\x1B7\x1B[Hx\x1B8y", "x|  y||1,3")
+    expect_screen("abcdefgh\x1B7\x1B[H\x1B8i", "abcdefgh|i||1,1")
+    expect_cell("\x1B[1;31m\x1B7\x1B[m\x1B8x", "0 0 1 78 p1 - b")
+    expect_screen("\x1B(0\x1B7\x1B(B\x1B8q", "\u{2500}|||0,1")
+    expect_screen("abc\x1B8d", "dbc|||0,1")
+}
+
+test "character sets" {
+    expect_screen("\x1B(0lqk\x1B(Bq", "\u{250C}\u{2500}\u{2510}q|||0,4")
+    expect_screen("\x1B)0q\x0Eq\x0Fq", "q\u{2500}q|||0,3")
+    expect_screen("\x1B*0\x1BNqq", "\u{2500}q|||0,2")
+    expect_screen("\x1B(A#", "\u{A3}|||0,1")
+}
+
+test "without wrapping the last column is overwritten" {
+    expect_screen("\x1B[?7labcdefghij", "abcdefgj|||0,7")
+    expect_screen("\x1B[?7labcdefg\u{4E00}", "abcdefg|||0,7")
+}
+
+test "going back over wrapped rows" {
+    expect_screen("\x1B[?45habcdefghi\x1B[2Dx", "abcdefgx|i||0,7")
+    expect_screen("\x1B[?45habc\r\nd\x1B[9Dx", "abc|x||1,1")
+}
+
+test "repeating" {
+    expect_screen("a\x1B[3bc", "aaaac|||0,5")
+    expect_screen("\u{4E00}\x1B[b", "\u{4E00}\u{4E00}|||0,4")
+    expect_screen("a\x1B[9b", "aaaaaaaa|aa||1,2")
+    expect_screen("\x1B[3b", "|||0,0")
+    // From between its halves a wide character comes whole; xterm would print nothing.
+    expect_screen("\u{4E00}\x08\x1B[b", " \u{4E00}|||0,3")
+    expect_screen("\u{4E00}\x08\x1B[2b", " \u{4E00}\u{4E00}|||0,5")
+    testing::expect(run(8, 3, "\u{4E00}\x08\x1B[b").screen.cell(0, 1).columns() == 2)
+    // As many as fill the screen, then as many as bring the cursor where all would.
+    expect_screen("a\x1B[65535b", "aaaaaaaa|aaaaaaaa|aaaaaaaa|2,7")
+    expect_screen("a\x1B[65532b", "aaaaaaaa|aaaaaaaa|aaaaa|2,5")
+    expect_screen("\u{4E00}\x1B[65534b", "一一一一|一一一一|一一一|2,6")
+}
+
+test "repeating is as if the character came again" {
+    let before: String = "\x1B[44m一二三一二三\x1B[H\x1B[7m"
+    for character in ["a", "\u{E9}", "e\u{301}", "一"] {
+        let settings: [_]String = [
+            "",
+            "\x1B[4h",
+            "\x1B[?7l",
+            "\x1B[4h\x1B[?7l",
+            "\x1B#6",
+            "\x1B[?69h\x1B[2;6s",
+            "\x1B[?69h\x1B[3;5s",
+            "\x1B[?69h\x1B[2;7s\x1B[1;2r",
+            "\x1B[?69h\x1B[2;6s\x1B[2;3r\x1B[4h",
+            "\x1B[?69h\x1B[1;5s\x1B[?7l",
+        ]
+        for setting in settings {
+            // Without margins the scrollback gets no more than fills the screen.
+            let most: usize
+            if setting.contains("?69h") {
+                most = 40
+            } else {
+                most = 12
+            }
+            for count in 1..=most {
+                let start: String = "${before}${setting}\x1B[1;2H${character}"
+                let repeated: String = run(7, 3, "${start}\x1B[${count}b").state()
+                let typed: String = run(7, 3, "${start}${character.repeat(count)}").state()
+                testing::expect(repeated == typed)
+            }
+        }
+    }
+}
+
+test "rows of double width have half the columns" {
+    expect_screen("\x1B#6abcdef", "abcd|ef||1,2")
+    expect_screen("\x1B[8G\x1B#3x", "   x|||0,3")
+    expect_screen("\x1B#6\x1B[H\x1B[Jabcdef", "abcdef|||0,6")
+    expect_screen("abcdefgh\x1B[G\x1B#6\x1B[2@", "  abcdef|||0,0")
+    expect_screen("\x1B#6\x1B[9Cx", "   x|||0,3")
+    expect_screen("\x1B#6\n\x1B[8G\x1B[Ax", "   x|||0,3")
+}
+
+test "resetting" {
+    expect_screen("ab\x1B[2;3r\x1B[?6h\x1B#8", "EEEEEEEE|EEEEEEEE|EEEEEEEE|0,0")
+    expect_screen("ab\x1B[?47hcd\x1B[?6;69h\x1B[31m\x1Bcx", "x|||0,1")
+    expect_screen("\x1B[?47hcd\x1B[?47l\x1B[44m\x1Bc\x1B[?47h", "|||0,0")
+    expect_cell("\x1B[?47hcd\x1B[?47l\x1B[44m\x1Bc\x1B[?47h", "0 0 1 20 - - -")
+    expect_screen("ab\x1B[2;3r\x1B[4h\x1B[!p\x1B[Hx\x1B[3H\n", "|||2,0")
+    expect_cell("\x1B[1;31m\x1B[!px", "0 0 1 78 - - -")
+    expect_cell("\x1B[1;31m\x1B#8x", "0 0 1 78 p1 - -")
+}
+
+test "protected characters stay" {
+    expect_screen("a\x1B[1\"qb\x1B[\"qc\x1B[?2K", " b|||0,3")
+    expect_screen("a\x1B[1\"qb\x1B[0;1m\x1B[\"qc\x1B[?2J", " b|||0,3")
+    expect_screen("\x1B[1\"qb\x1B[2K", "|||0,1")
+}
+
+test "links" {
+    let t: Terminal = run(8, 3, "a\x1B]8;id=1;http://x/;y\x07b\x1B[mc\x1B]8;;\x07d")
+    let cells: []Cell = t.screen.cells(0)
+    testing::expect(t.link(cells[0]) == null && t.link(cells[3]) == null)
+    testing::expect((t.link(cells[1]) ?? "") == "http://x/;y")
+    testing::expect((t.link(cells[2]) ?? "") == "http://x/;y")
+}
+
+test "title and colours" {
+    var t: Terminal = run(
+        8,
+        3,
+        "\x1B]2;a;b\x1B\\\x1B]4;1;#102030;2;rgb:f/80/8000\x07\x1B]11;#fff\x07",
+    )
+    testing::expect(t.title_text == "a;b")
+    testing::expect(t.color(1) == 0x102030 && t.color(2) == 0xFF807F && t.color(257) == 0xF0F0F0)
+    testing::expect(t.color(196) == 0xFF0000 && t.color(255) == 0xEEEEEE)
+    t->feed("\x1B]104;1\x07\x1B]111\x07")
+    testing::expect(t.color(1) == 0xCD0000 && t.color(2) == 0xFF807F && t.color(257) == 0)
+    t->feed("\x1B]104\x07")
+    testing::expect(t.color(2) == 0x00CD00)
+}
+
+test "answers" {
+    expect_answer("\x1B[c\x1BZ", "${ATTRIBUTES}${ATTRIBUTES}")
+    expect_answer("\x1B[5n\x1B[2;3H\x1B[6n\x1B[?6n", "\x1B[0n\x1B[2;3R\x1B[?2;3R")
+    expect_answer(
+        "\x1B[?7$p\x1B[?1049$p\x1B[4$p\x1B[?9999$p",
+        "\x1B[?7;1$y\x1B[?1049;2$y\x1B[4;2$y\x1B[?9999;0$y",
+    )
+    expect_answer("\x1B[1;31m\x1BP$qm\x1B\\", "\x1BP1$r0;1;38:5:1m\x1B\\")
+    expect_answer("\x1B[2;4r\x1BP$qr\x1B\\\x1BP$qx\x1B\\", "\x1BP1$r2;4r\x1B\\\x1BP0$r\x1B\\")
+    expect_answer("\x1B]11;?\x07", "\x1B]11;rgb:0000/0000/0000\x1B\\")
+    expect_answer("\x1B[18t", "\x1B[8;5;8t")
+    var t = Terminal.sized(8, 5)
+    for _ in 0..<20_000 {
+        t->feed("\x1B[c")
+    }
+    testing::expect(t.replies.len() <= (Options{ .. }).sequence_bytes)
+}

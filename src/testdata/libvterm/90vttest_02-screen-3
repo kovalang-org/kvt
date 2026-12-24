@@ -1,0 +1,5 @@
+case Output
+input \e[?6h\e[23;24r\x0aBottom\e[1;1HAbove
+22|Above
+23|Bottom
+cursor 22 5

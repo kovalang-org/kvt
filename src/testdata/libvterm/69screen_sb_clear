@@ -1,0 +1,3 @@
+case Clear scrollback
+input \e[3J
+cursor 0 0

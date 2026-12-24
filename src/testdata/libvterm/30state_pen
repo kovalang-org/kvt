@@ -1,0 +1,693 @@
+case Reset
+input \e[mX
+0|X
+cursor 0 1
+
+case Bold
+before \e[mX
+input \e[1mX
+0|XX
+:1-1 - - b
+cursor 0 2
+input \e[22mX
+0|XXX
+:1-1 - - b
+cursor 0 3
+input \e[1m\e[mX
+0|XXXX
+:1-1 - - b
+cursor 0 4
+
+case Underline
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX
+input \e[4mX
+0|XXXXX
+:1-1 - - b
+:4-4 - - u1
+cursor 0 5
+input \e[21mX
+0|XXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+cursor 0 6
+input \e[24mX
+0|XXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+cursor 0 7
+input \e[4m\e[4:0mX
+0|XXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+cursor 0 8
+input \e[4:1mX
+0|XXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+cursor 0 9
+input \e[4:2mX
+0|XXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+cursor 0 10
+input \e[4:3mX
+0|XXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+cursor 0 11
+input \e[4m\e[mX
+0|XXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+cursor 0 12
+
+case Italic
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX
+input \e[3mX
+0|XXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+cursor 0 13
+input \e[23mX
+0|XXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+cursor 0 14
+input \e[3m\e[mX
+0|XXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+cursor 0 15
+
+case Blink
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX\e[3mX\e[23mX\e[3m\e[mX
+input \e[5mX
+0|XXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+cursor 0 16
+input \e[25mX
+0|XXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+cursor 0 17
+input \e[5m\e[mX
+0|XXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+cursor 0 18
+
+case Reverse
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX\e[3mX\e[23mX\e[3m\e[mX\e[5mX\e[25mX\e[5m\e[mX
+input \e[7mX
+0|XXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+cursor 0 19
+input \e[27mX
+0|XXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+cursor 0 20
+input \e[7m\e[mX
+0|XXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+cursor 0 21
+
+case Font Selection
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX\e[3mX\e[23mX\e[3m\e[mX\e[5mX\e[25mX\e[5m\e[mX\e[7mX\e[27mX\e[7m\e[mX
+input \e[11mX
+0|XXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+cursor 0 22
+input \e[19mX
+0|XXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+cursor 0 23
+input \e[10mX
+0|XXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+cursor 0 24
+input \e[11m\e[mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+cursor 0 25
+
+case Foreground
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX\e[3mX\e[23mX\e[3m\e[mX\e[5mX\e[25mX\e[5m\e[mX\e[7mX\e[27mX\e[7m\e[mX\e[11mX\e[19mX\e[10mX\e[11m\e[mX
+input \e[31mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+cursor 0 26
+input \e[32mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+cursor 0 27
+input \e[34mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+cursor 0 28
+input \e[91mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+cursor 0 29
+input \e[38:2:10:20:30mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+cursor 0 30
+input \e[38:5:1mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+cursor 0 31
+input \e[39mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+cursor 0 32
+
+case Background
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX\e[3mX\e[23mX\e[3m\e[mX\e[5mX\e[25mX\e[5m\e[mX\e[7mX\e[27mX\e[7m\e[mX\e[11mX\e[19mX\e[10mX\e[11m\e[mX\e[31mX\e[32mX\e[34mX\e[91mX\e[38:2:10:20:30mX\e[38:5:1mX\e[39mX
+input \e[41mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+cursor 0 33
+input \e[42mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+cursor 0 34
+input \e[44mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+cursor 0 35
+input \e[101mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+cursor 0 36
+input \e[48:2:10:20:30mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+cursor 0 37
+input \e[48:5:1mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+cursor 0 38
+input \e[49mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+cursor 0 39
+
+case Bold+ANSI colour == highbright
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX\e[3mX\e[23mX\e[3m\e[mX\e[5mX\e[25mX\e[5m\e[mX\e[7mX\e[27mX\e[7m\e[mX\e[11mX\e[19mX\e[10mX\e[11m\e[mX\e[31mX\e[32mX\e[34mX\e[91mX\e[38:2:10:20:30mX\e[38:5:1mX\e[39mX\e[41mX\e[42mX\e[44mX\e[101mX\e[48:2:10:20:30mX\e[48:5:1mX\e[49mX
+input \e[m\e[1;37mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+:39-39 p7 - b
+cursor 0 40
+input \e[m\e[37;1mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+:39-40 p7 - b
+cursor 0 41
+
+case Super/Subscript
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX\e[3mX\e[23mX\e[3m\e[mX\e[5mX\e[25mX\e[5m\e[mX\e[7mX\e[27mX\e[7m\e[mX\e[11mX\e[19mX\e[10mX\e[11m\e[mX\e[31mX\e[32mX\e[34mX\e[91mX\e[38:2:10:20:30mX\e[38:5:1mX\e[39mX\e[41mX\e[42mX\e[44mX\e[101mX\e[48:2:10:20:30mX\e[48:5:1mX\e[49mX\e[m\e[1;37mX\e[m\e[37;1mX
+input \e[73mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+:39-41 p7 - b
+cursor 0 42
+input \e[74mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+:39-42 p7 - b
+cursor 0 43
+input \e[75mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+:39-43 p7 - b
+cursor 0 44
+
+case DECSTR resets pen attributes
+before \e[mX\e[1mX\e[22mX\e[1m\e[mX\e[4mX\e[21mX\e[24mX\e[4m\e[4:0mX\e[4:1mX\e[4:2mX\e[4:3mX\e[4m\e[mX\e[3mX\e[23mX\e[3m\e[mX\e[5mX\e[25mX\e[5m\e[mX\e[7mX\e[27mX\e[7m\e[mX\e[11mX\e[19mX\e[10mX\e[11m\e[mX\e[31mX\e[32mX\e[34mX\e[91mX\e[38:2:10:20:30mX\e[38:5:1mX\e[39mX\e[41mX\e[42mX\e[44mX\e[101mX\e[48:2:10:20:30mX\e[48:5:1mX\e[49mX\e[m\e[1;37mX\e[m\e[37;1mX\e[73mX\e[74mX\e[75mX
+input \e[1;4mX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+:39-43 p7 - b
+:44-44 p7 - bu1
+cursor 0 45
+input \e[!pX
+0|XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+:1-1 - - b
+:4-4 - - u1
+:5-5 - - u2
+:8-8 - - u1
+:9-9 - - u2
+:10-10 - - u3
+:12-12 - - i
+:15-15 - - k
+:18-18 - - r
+:25-25 p1 - -
+:26-26 p2 - -
+:27-27 p4 - -
+:28-28 p9 - -
+:29-29 #0a141e - -
+:30-30 p1 - -
+:32-32 - p1 -
+:33-33 - p2 -
+:34-34 - p4 -
+:35-35 - p9 -
+:36-36 - #0a141e -
+:37-37 - p1 -
+:39-43 p7 - b
+:44-44 p7 - bu1
+cursor 0 46

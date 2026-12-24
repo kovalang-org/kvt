@@ -1,0 +1,160 @@
+import std
+
+// A place in the text. A line keeps its number for as long as it is kept, on the screen and in the
+// scrollback: scrolling moves `top_line`, not the numbers. Only a resize gives new ones. The lines
+// of the alternate screen have numbers of their own.
+pub struct Point implements std::Equality, std::Order {
+    pub line: usize,
+    // From 0.
+    pub column: usize,
+}
+
+pub fn (a: Point) < (b: Point) bool {
+    return a.line < b.line || (a.line == b.line && a.column < b.column)
+}
+
+// From a point up to another, which is not part of it.
+pub struct Span implements std::Equality {
+    pub from: Point,
+    pub to: Point,
+    // The columns from `from.column` up to `to.column` of each line, `to.line` included.
+    pub is_block: bool = false,
+}
+
+pub fn (t: Terminal).columns() usize {
+    return t.screen.columns
+}
+
+pub fn (t: Terminal).rows() usize {
+    return t.screen.height
+}
+
+// The first line of the screen in use, which is the `rows` lines from here on.
+pub fn (t: Terminal).top_line() usize {
+    return t.screen.head
+}
+
+// The first line of the scrollback, or of the screen if there is none. The alternate screen has none.
+pub fn (t: Terminal).oldest_line() usize {
+    return t.screen.head - t.screen.history
+}
+
+// The cells of a line up to the last that may not be empty; none if the line is not kept. Any line
+// can be read, also of the screen that is not in use.
+pub fn (t: Terminal).cells(line: usize) []Cell in t {
+    let screen: Screen = t.screen_with(line)
+    if !screen.has_line(line) {
+        return screen.pages[0][..<0]
+    }
+    return screen.cells(line -% screen.head)
+}
+
+// Whether the text goes on in the next line because it was cut at the edge.
+pub fn (t: Terminal).is_wrapped(line: usize) bool {
+    let screen: Screen = t.screen_with(line)
+    return screen.has_line(line) && screen.goes_on(line -% screen.head)
+}
+
+// Whether the row `y` rows below the top of the screen and the next are one line.
+fn (s: Screen).goes_on(y: usize) bool {
+    return s.row(y).is_wrapped() && y +% 1 != s.height && (s.row(y +% 1).flags & CONTINUES) != 0
+}
+
+// The screen whose lines have such numbers; whether it keeps this one is for `has_line` to say.
+#also_mut
+fn (t: Terminal).screen_with(line: usize) Screen in t {
+    if (line >= ALTERNATE) != t.on_alternate && t.other != null {
+        return t.other
+    }
+    return t.screen
+}
+
+fn (s: Screen).has_line(line: usize) bool {
+    return line >= s.head - s.history && line < s.head + s.height
+}
+
+// The text of a line without the blanks at its end.
+pub fn (t: Terminal).line_text(line: usize) String {
+    var out = ""
+    let cells: []Cell = t.cells(line)
+    t.append_cells(cells[..<text_end(cells)], mut out)
+    return out
+}
+
+// The text of the screen in use.
+pub fn (t: Terminal).screen_text() String {
+    let top: usize = t.top_line()
+    return t.text(
+        Span{
+            from: Point{ line: top, column: 0 },
+            to: Point{ line: top + t.rows() - 1, column: t.columns() },
+            ..
+        },
+    )
+}
+
+// The text as it was written: a wrapped line and the next are one, and the blanks at the end of any
+// other are left out, or in a block those at the end of its part of a line. So are lines that are not
+// kept. A wide character with one half in the span is there whole.
+pub fn (t: Terminal).text(span: Span) String {
+    var out = ""
+    let screen: Screen = t.screen_with(span.from.line)
+    let end: usize = min(span.to.line, screen.head + screen.height - 1) + 1
+    var line: usize = max(span.from.line, screen.head - screen.history)
+    // Those since the last text of the line, which are inside it if more text comes.
+    var blanks: usize = 0
+    for line < end {
+        let cells: []Cell = t.cells(line)
+        let text: usize = text_end(cells)
+        var from: usize = 0
+        if span.is_block || line == span.from.line {
+            from = span.from.column
+            if from > 0 && from < text && cells[from].is_second_half() {
+                from -= 1
+            }
+        }
+        var to: usize = text
+        if span.is_block {
+            to = text_end(cells[..<min(text, span.to.column)])
+        } else if line == span.to.line {
+            to = min(to, span.to.column)
+        }
+        if from < text {
+            out->append(" ".repeat(blanks))
+            blanks = 0
+        }
+        if from < to {
+            t.append_cells(cells[from..<to], mut out)
+        }
+        line += 1
+        if line == end {
+            break
+        }
+        if !span.is_block && t.is_wrapped(line - 1) {
+            var edge: usize = screen.width_of(screen.row(line - 1 -% screen.head).flags & DOUBLE)
+            if cells.len() == edge && (cells[edge - 1].bits & WIDTH) == SKIPPED {
+                edge -= 1
+            }
+            blanks += max(edge, max(from, text)) - max(from, text)
+        } else {
+            blanks = 0
+            out->push('\n')
+        }
+    }
+    return out
+}
+
+fn (t: Terminal).append_cells(cells: []Cell, out: mut String) {
+    for cell in cells {
+        t.append_text(cell, mut out)
+    }
+}
+
+// Where the blanks at the end of a line start.
+fn text_end(cells: []Cell) usize {
+    var end: usize = cells.len()
+    for end > 0 && cells[end - 1].is_blank() {
+        end -= 1
+    }
+    return end
+}

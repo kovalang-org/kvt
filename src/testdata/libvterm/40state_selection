@@ -1,0 +1,64 @@
+case Set clipboard; final chunk len 4
+input \e]52;c;SGVsbG8s\e\\X
+0|X
+cursor 0 1
+
+case Set clipboard; final chunk len 3
+before \e]52;c;SGVsbG8s\e\\
+input \e]52;c;SGVsbG8sIHc=\e\\X
+0|X
+cursor 0 1
+
+case Set clipboard; final chunk len 2
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\
+input \e]52;c;SGVsbG8sIHdvcmxkCg==\e\\X
+0|X
+cursor 0 1
+
+case Set clipboard; split between chunks
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\\e]52;c;SGVsbG8sIHdvcmxkCg==\e\\
+input \e]52;c;SGVsbG8s\e\\X
+0|X
+cursor 0 1
+
+case Set clipboard; split within chunk
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\\e]52;c;SGVsbG8sIHdvcmxkCg==\e\\\e]52;c;SGVsbG8s\e\\
+input \e]52;c;SGVsbG8s\e\\X
+0|X
+cursor 0 1
+
+case Set clipboard; empty first chunk
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\\e]52;c;SGVsbG8sIHdvcmxkCg==\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\
+input \e]52;c;SGVsbG8s\e\\X
+0|X
+cursor 0 1
+
+case Set clipboard; empty final chunk
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\\e]52;c;SGVsbG8sIHdvcmxkCg==\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\
+input \e]52;c;SGVsbG8s\e\\X
+0|X
+cursor 0 1
+
+case Set clipboard; longer than buffer
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\\e]52;c;SGVsbG8sIHdvcmxkCg==\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\
+input \e]52;c;LS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0t\e\\X
+0|X
+cursor 0 1
+
+case Clear clipboard
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\\e]52;c;SGVsbG8sIHdvcmxkCg==\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;LS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0t\e\\
+input \e]52;c;\e\\X
+0|X
+cursor 0 1
+
+case Set invalid data clears and ignores
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\\e]52;c;SGVsbG8sIHdvcmxkCg==\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;LS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0t\e\\\e]52;c;\e\\
+input \e]52;c;SGVs*SGVsbG8s\e\\X
+0|X
+cursor 0 1
+
+case Query clipboard
+before \e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8sIHc=\e\\\e]52;c;SGVsbG8sIHdvcmxkCg==\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;SGVsbG8s\e\\\e]52;c;LS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0t\e\\\e]52;c;\e\\\e]52;c;SGVs*SGVsbG8s\e\\
+input \e]52;c;?\e\\X
+0|X
+cursor 0 1

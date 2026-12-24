@@ -1,0 +1,42 @@
+// The text goes on in the next row: it was cut at the right edge.
+const WRAPPED: u16 = 1 << 0
+
+// The row may hold wide characters. Only then does writing into it have to look for halves.
+const HAS_WIDE: u16 = 1 << 1
+
+const DOUBLE_WIDTH: u16 = 1 << 2
+
+const DOUBLE_TOP: u16 = 1 << 3
+
+const DOUBLE_BOTTOM: u16 = 1 << 4
+
+// The row goes on from the one above, where that has `WRAPPED`. It takes both for two rows to be one
+// line: xterm looks only at the row above, whose text then goes on in whatever is moved or written
+// below it later. A resize would join such rows for good.
+const CONTINUES: u16 = 1 << 5
+
+// Where the row's tag starts: `Terminal->set_tag`. It goes where the row goes.
+const TAG_SHIFT: u16 = 6
+
+const TAG: u16 = MAX_TAG << 6
+
+const DOUBLE: u16 = DOUBLE_WIDTH | DOUBLE_TOP | DOUBLE_BOTTOM
+
+// A row is where its cells are, so that scrolling moves rows and no cells.
+struct Row {
+    // Where its cells are in the screen's pages: the page in the upper 16 bits, in the lower ones
+    // the first cell.
+    slot: u32,
+    // The columns from here on are empty and in the default style, whatever their cells hold: a row
+    // is emptied by setting this. `Screen->prepare` clears cells where that has to be true of them.
+    used: u16 = 0,
+    flags: u16 = 0,
+}
+
+fn (r: Row).is_wrapped() bool {
+    return (r.flags & WRAPPED) != 0
+}
+
+fn (r: Row).is_double_width() bool {
+    return (r.flags & DOUBLE) != 0
+}

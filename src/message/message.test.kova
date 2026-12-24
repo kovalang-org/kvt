@@ -1,0 +1,252 @@
+import std::base64
+import std::random
+import std::testing
+
+fn words(message: ?Message) String {
+    if message == null {
+        return "-"
+    }
+    match message {
+        Message.Directory => return "directory ${message.address}"
+        Message.Notification => return "${message.title}|${message.body}"
+        Message.Copy => return "copy ${message.targets} ${message.text}"
+        Message.PasteRequest => return "paste ${message.targets}"
+        Message.ShellMark => {
+            var letter = ""
+            letter->push(message.kind)
+            return "${letter} ${message.status}"
+        }
+    }
+}
+
+fn expect_words(number: u32, cases: [][2]String) {
+    for case in cases {
+        testing::expect(words(read(number, case[0])) == case[1])
+    }
+}
+
+test "a directory" {
+    let cases: [_][2]String = [
+        ["file:///", "/"],
+        ["file:///home/me", "/home/me"],
+        ["file://localhost/a%20b%2Fc%c3%A9", "/a b/cé"],
+        ["file://Box/a", "/a"],
+        ["file://box/a?b#c;d", "/a?b#c;d"],
+        ["kitty-shell-cwd://box/50%/%20", "/50%/%20"],
+    ]
+    for case in cases {
+        testing::expect(words(read(7, case[0])) == "directory ${case[0]}")
+        testing::expect(local_path(case[0], "box") == case[1])
+    }
+    // On another machine.
+    for address in ["file://far/a", "file://box.example/a", "file://me@box/a", "file://box:22/a"] {
+        testing::expect(words(read(7, address)) == "directory ${address}")
+        testing::expect(local_path(address, "box") == null)
+    }
+    let malformed: [_]String = [
+        "/a",
+        "file:/a",
+        "file://",
+        "file://box",
+        "http://box/a",
+        "file:///a%",
+        "file:///a%2",
+        "file:///a%2x",
+        "file:///a%+1",
+        "file:///a%00b",
+    ]
+    for address in malformed {
+        testing::expect(read(7, address) == null && local_path(address, "box") == null)
+    }
+    testing::expect(words(read(7, "")) == "directory " && local_path("", "") == null)
+    testing::expect(read(7, "file:///${"a".repeat(4_095)}") != null)
+    testing::expect(read(7, "file:///${"a".repeat(4_096)}") == null)
+    testing::expect(read(7, "file:///${"%61".repeat(4_095)}") != null)
+}
+
+test "a notification in one sequence" {
+    expect_words(
+        9,
+        [
+            ["done", "|done"],
+            ["a;b", "|a;b"],
+            ["4;1;50", "-"],
+            ["4", "-"],
+            ["12;", "-"],
+            ["9;C:\\", "-"],
+            ["0;a", "|0;a"],
+            ["13;a", "|13;a"],
+            ["4 tests failed; 2 passed", "|4 tests failed; 2 passed"],
+            ["", "-"],
+            ["a\u{9B}b\u{85}", "|a b "],
+            ["a\xFFb", "|a\u{FFFD}b"],
+        ],
+    )
+    expect_words(
+        777,
+        [
+            ["notify;title;body;more", "title|body;more"],
+            ["notify;title", "title|"],
+            ["notify;;body", "|body"],
+            ["notify;;", "-"],
+            ["notify", "-"],
+            ["other;a;b", "-"],
+        ],
+    )
+    expect_words(
+        99,
+        [
+            [";Hello", "Hello|"],
+            ["i=1 : p=body;Hello;you", "|Hello;you"],
+            ["e=1;SGVsbG8=", "Hello|"],
+            ["e=1;SGVsbG8", "Hello|"],
+            ["e=1;G10HCg==", " ]  |"],
+            ["e=1;*", "-"],
+            ["i=1:d=0;Hello", "-"],
+            ["i=1:p=close;", "-"],
+            ["i=1:p=?;", "-"],
+            ["p=icon:e=1;AAAA", "-"],
+            ["p=new;Hello", "-"],
+            ["Hello", "-"],
+            ["", "-"],
+            [";", "-"],
+        ],
+    )
+}
+
+test "a notification in pieces" {
+    var r = Reader.new()
+    testing::expect(r->read(99, "i=1:d=0;Hello ") == null)
+    // What has nothing to do with it may come between.
+    testing::expect(words(r->read(9, "other")) == "|other")
+    testing::expect(r->read(99, "i=1:p=?;") == null)
+    testing::expect(r->read(99, "i=1:d=0:e=1;w6nD") == null)
+    testing::expect(r->read(99, "i=1:d=0:e=1;qQ==") == null)
+    testing::expect(r->read(99, "i=1:d=0:p=icon;x") == null)
+    testing::expect(words(r->read(99, "i=1:p=body;you")) == "Hello éé|you")
+    testing::expect(words(r->read(99, "i=1:p=body;again")) == "|again")
+    // Another drops it.
+    testing::expect(r->read(99, "i=1:d=0;one") == null)
+    testing::expect(words(r->read(99, "i=2;two")) == "two|")
+    testing::expect(words(r->read(99, "i=1:p=body;three")) == "|three")
+    // One that is too long or broken is dropped whole, and the next isn't.
+    let half: String = "x".repeat(MAX_NOTIFICATION / 2)
+    for end in ["", "x"] {
+        testing::expect(r->read(99, "i=1:d=0;${half}") == null)
+        testing::expect(r->read(99, "i=1:d=0:p=body;${half}${end}") == null)
+        testing::expect((r->read(99, "i=1;") == null) == (end == "x"))
+    }
+    testing::expect(r->read(99, "i=1:d=0:e=1;*") == null)
+    testing::expect(r->read(99, "i=1;end") == null)
+    testing::expect(words(r->read(99, "i=1;end")) == "end|")
+}
+
+test "the clipboard" {
+    expect_words(
+        52,
+        [
+            ["c;aGk=", "copy c hi"],
+            [";aGk", "copy  hi"],
+            ["pc;", "copy pc "],
+            ["c\u{9B}ccx0;", "copy c0 "],
+            ["c;?", "paste c"],
+            [";?", "paste "],
+            ["c;*", "-"],
+            ["c", "-"],
+        ],
+    )
+    testing::expect(
+        words(read(52, "c;${base64::encode("a\n\x1B\xFF")}")) == "copy c a\n\x1B\u{FFFD}",
+    )
+}
+
+test "a shell's marks" {
+    expect_words(
+        133,
+        [
+            ["A", "A null"],
+            ["A;cl=m;aid=1", "A null"],
+            ["A;k=i", "A null"],
+            ["A;k=s", "S null"],
+            ["N;aid=1", "A null"],
+            ["P", "P null"],
+            ["P;k=i", "P null"],
+            ["P;k=r", "-"],
+            ["P;k=c", "S null"],
+            ["B", "B null"],
+            ["I", "B null"],
+            ["C;cmdline=ls", "C null"],
+            ["D", "D null"],
+            ["D;0", "D 0"],
+            ["D;130;aid=1", "D 130"],
+            ["D;-1", "D -1"],
+            ["D;aid=1", "D null"],
+            ["D;99999999999", "D null"],
+            ["L", "-"],
+            ["AB", "-"],
+            ["k;start_kitty", "-"],
+            ["", "-"],
+            [";", "-"],
+            ["é", "-"],
+        ],
+    )
+}
+
+test "no text does harm" {
+    var rng = random::PredictableGenerator.new(12)
+    let parts: [_]String = [
+        ";",
+        ":",
+        "=",
+        "%",
+        "%2",
+        "%41",
+        "file://",
+        "/",
+        "?",
+        "i=1",
+        "d=0",
+        "e=1",
+        "p=body",
+        "aGk=",
+        "notify",
+        "A",
+        "D",
+        "k=",
+        "9",
+        "\xFF",
+        "\u{9B}",
+    ]
+    let numbers: [_]u32 = [7, 9, 52, 99, 133, 777, 5]
+    var r = Reader.new()
+    for _ in 0..<usize(100_000) {
+        var text = ""
+        for _ in 0..<rng->below(usize(8)) {
+            text->append(parts[rng->below(parts.len())])
+        }
+        let message: ?Message = r->read(numbers[rng->below(numbers.len())], text)
+        if message != null {
+            words(message)
+        }
+        local_path(text, "a")
+    }
+    testing::expect(r.title.len() + r.body.len() <= MAX_NOTIFICATION)
+}
+
+test "what a shell draws again" {
+    let cases: [_]String = ["A", "A;redraw=0", "A;redraw=1", "P;redraw=last;k=i", "A;redraw=2"]
+    let want: [_]Redraw = [
+        Redraw.Unknown,
+        Redraw.Nothing,
+        Redraw.All,
+        Redraw.LastLine,
+        Redraw.Unknown,
+    ]
+    for i, text in cases {
+        let message: ?Message = read(133, text)
+        match message {
+            Message.ShellMark => testing::expect(message.redraw == want[i])
+            null, _ => testing::expect(false)
+        }
+    }
+}

@@ -1,0 +1,11 @@
+case Placement
+input AB\e[79GCDE
+0|AB                                                                            CD
+1|E
+cursor 1 1
+
+case Resize
+size 85 27
+input AB\e[79GCDE
+0|AB                                                                            CDE
+cursor 0 81

@@ -1,0 +1,67 @@
+case Initial
+input \x09X
+0|        X
+cursor 0 9
+input \x09X
+0|        X       X
+cursor 0 17
+
+case HTS
+before \x09X\x09X
+input \e[5G\eH\e[G\x09X
+0|    X   X       X
+cursor 0 5
+
+case TBC 0
+before \x09X\x09X\e[5G\eH\e[G\x09X
+input \e[9G\e[g\e[G\x09X\x09X
+0|    X   X       X
+cursor 0 17
+
+case TBC 3
+before \x09X\x09X\e[5G\eH\e[G\x09X\e[9G\e[g\e[G\x09X\x09X
+input \e[3g\e[50G\eH\e[G
+0|    X   X       X
+cursor 0 0
+input \x09X
+0|    X   X       X                                X
+cursor 0 50
+
+case Tabstops after resize
+size 100 30
+input \x09X
+0|        X
+cursor 0 9
+input \x09X
+0|        X       X
+cursor 0 17
+input \x09X
+0|        X       X       X
+cursor 0 25
+input \x09X
+0|        X       X       X       X
+cursor 0 33
+input \x09X
+0|        X       X       X       X       X
+cursor 0 41
+input \x09X
+0|        X       X       X       X       X       X
+cursor 0 49
+input \x09X
+0|        X       X       X       X       X       X       X
+cursor 0 57
+input \x09X
+0|        X       X       X       X       X       X       X       X
+cursor 0 65
+input \x09X
+0|        X       X       X       X       X       X       X       X       X
+cursor 0 73
+input \x09X
+0|        X       X       X       X       X       X       X       X       X       X
+cursor 0 81
+input \x09X
+0|        X       X       X       X       X       X       X       X       X       X       X
+cursor 0 89
+input \x09X
+0|        X       X       X       X       X       X       X       X       X       X       X       X
+cursor 0 97

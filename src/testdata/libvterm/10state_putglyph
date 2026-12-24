@@ -1,0 +1,59 @@
+case Low
+input ABC
+0|ABC
+cursor 0 3
+
+case UTF-8 1 char
+input \xc3\x81\xc3\xa9
+0|Áé
+cursor 0 2
+
+case UTF-8 split writes
+input \xc3\x81
+0|Á
+cursor 0 1
+
+case UTF-8 wide char
+input \xef\xbc\x90 
+0|０
+@0 2 ff10
+cursor 0 3
+
+case UTF-8 emoji wide char
+input \xf0\x9f\x98\x80 
+0|😀
+@0 2 1f600
+cursor 0 3
+
+case UTF-8 combining chars
+input e\xcc\x81Z
+0|éZ
+@0 1 65+301
+cursor 0 2
+
+case Combining across buffers
+input e
+0|e
+cursor 0 1
+input \xcc\x81Z
+0|éZ
+@0 1 65+301
+cursor 0 2
+
+case Spare combining chars get truncated (2)
+input e
+0|e
+cursor 0 1
+input \xcc\x81
+0|é
+@0 1 65+301
+cursor 0 1
+input \xcc\x82
+0|é̂
+@0 1 65+301+302
+cursor 0 1
+
+case DECSCA protected
+input A\e[1"qB\e[2"qC
+0|ABC
+cursor 0 3

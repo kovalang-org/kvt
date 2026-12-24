@@ -1,0 +1,120 @@
+// A window on a terminal, with its own standard output as the glass: after each piece of what the
+// program wrote it draws the lines that changed.
+//
+//     window FILE
+import kvt
+import kvt::message
+import std
+import std::fs
+import std::stdout
+
+struct Window {
+    terminal: kvt::Terminal,
+    reader: message::Reader,
+    // The line at the top of the window, null while it follows the screen.
+    scrolled_to: ?usize = null,
+    // What is on the glass: the line at its top, and the look it was drawn at.
+    drawn_top: usize = 0,
+    drawn_at: u64 = 0,
+}
+
+fn Window.new() Window {
+    return Window{
+        terminal: kvt::Terminal.new(kvt::Options{ .. }),
+        reader: message::Reader.new(),
+        ..
+    }
+}
+
+fn main(args: []String, io: std::Io) !std::IoError {
+    var window = Window.new()
+    var program: fs::FileReader = try fs::FileReader.open(args[1], io)
+    var buffer = List<u8>.filled(4_096, 0)
+    for let output = try program->read(mut buffer, io) {
+        try stdout::print(window->show(output), io)
+    }
+}
+
+// Takes what the program wrote and returns what changes on the glass.
+fn (w: mut Window)->show(output: []u8) String {
+    w.terminal->feed(output)
+    // A real window writes these to the program.
+    w.terminal->take_replies()
+    var frame: String = w->act_on_events()
+    // In the middle of an update nothing is drawn: a real window waits a tenth of a second at most.
+    if !w.terminal.has_mode(2026) {
+        w->draw(mut frame)
+    }
+    return frame
+}
+
+fn (w: mut Window)->act_on_events() String {
+    var out = ""
+    for event in w.terminal->take_events() {
+        match event {
+            kvt::Event.Bell => out->push('\x07')
+            kvt::Event.Title => out->append("\x1B]2;${w.terminal.title()}\x07")
+            // All is drawn again.
+            kvt::Event.Colors => w.drawn_at = 0
+            kvt::Event.Command => {
+                let message: ?message::Message = w.reader->read(event.number, event.text)
+                match message {
+                    message::Message.Notification => {
+                        out->append("\x1B]777;notify;${message.title};${message.body}\x07")
+                    }
+                    null, _ => {}
+                }
+            }
+        }
+    }
+    return out
+}
+
+fn (w: mut Window)->draw(out: mut String) {
+    let look: u64 = w.terminal->look()
+    let top: usize = w.scrolled_to ?? w.terminal.top_line()
+    for y in 0..<w.terminal.rows() {
+        // A window that can move pixels would move them by `top - w.drawn_top` lines instead.
+        if top != w.drawn_top || w.terminal.has_changed(top + y, w.drawn_at) {
+            out->append("\x1B[${y + 1}H")
+            append_line(w.terminal, top + y, mut out)
+        }
+    }
+    w.drawn_top = top
+    w.drawn_at = look
+    let cursor: kvt::Cursor = w.terminal.cursor()
+    if cursor.is_visible && cursor.at.line >= top {
+        out->append("\x1B[${cursor.at.line - top + 1};${cursor.at.column + 1}H\x1B[?25h")
+    } else {
+        out->append("\x1B[?25l")
+    }
+}
+
+// Appends the line in runs of one style.
+fn append_line(terminal: kvt::Terminal, line: usize, out: mut String) {
+    append_style(kvt::Style{ .. }, terminal, mut out)
+    out->append("\x1B[2K")
+    let cells: []kvt::Cell = terminal.cells(line)
+    for x, cell in cells {
+        if x == 0 || !cell.has_style_of(cells[x - 1]) {
+            append_style(terminal.style(cell), terminal, mut out)
+        }
+        terminal.append_text(cell, mut out)
+    }
+}
+
+fn append_style(style: kvt::Style, terminal: kvt::Terminal, out: mut String) {
+    let colors: kvt::Colors = terminal.colors(style)
+    out->append("\x1B[0")
+    append_color(38, colors.text, mut out)
+    append_color(48, colors.background, mut out)
+    append_color(58, colors.underline, mut out)
+    if style.has(kvt::BOLD) {
+        out->append(";1")
+    }
+    out->append(";4:${style.underline()}m")
+}
+
+fn append_color(code: u32, rgb: u32, out: mut String) {
+    out->append(";${code};2;${rgb >> 16};${(rgb >> 8) & 0xFF};${rgb & 0xFF}")
+}

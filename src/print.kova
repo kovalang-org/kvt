@@ -1,0 +1,194 @@
+import kvt::width
+
+// Prints one character of any kind, in any mode.
+fn (t: mut Terminal)->print(code_point: u32) {
+    if code_point < 0x80 {
+        if t.charsets.is_plain() {
+            t->put(code_point, 1)
+        } else {
+            t->put(t.charsets->translate(code_point), 1)
+            t->update_plain()
+        }
+        return
+    }
+    let kind: u8 = width::properties(code_point)
+    if width::may_join(kind) && t->join(code_point, kind) {
+        return
+    }
+    let columns: usize = width::columns(kind)
+    if columns != 0 {
+        t->put(code_point, columns)
+    }
+}
+
+// Writes a character of one or two columns at the cursor and moves it. `content` is bits 0 to 28
+// of the cell.
+fn (t: mut Terminal)->put(content: u32, columns: usize) {
+    if columns > t.screen.columns {
+        return
+    }
+    let is_wrapped: bool = (t.modes & AUTOWRAP) != 0
+    if t.screen.is_wrapping && is_wrapped {
+        if t.is_plain {
+            t->wrap_plain()
+        } else {
+            t->wrap()
+        }
+    }
+    var end: usize = t.right_edge()
+    if t.screen.x + columns > end {
+        // The cursor is past the end of a row of double width it was moved up or down to.
+        t.screen.x = min(t.screen.x, end - 1)
+    }
+    if t.screen.x + columns > end {
+        if !is_wrapped || end - t.first_column() < columns {
+            return
+        }
+        t->skip_column()
+        if t.is_plain {
+            t->wrap_plain()
+        } else {
+            t->wrap()
+        }
+        end = t.right_edge()
+    }
+    if (t.modes & INSERT) != 0 {
+        t->insert_columns(t.screen.y, t.screen.x, end, columns)
+    }
+    let base: Cell = t->base()
+    let s: mut Screen = mut t.screen
+    let x: usize = s.x
+    s->mend(s.y, x, x + columns)
+    let at: Place = s.line
+    s->prepare(at, x, x + columns)
+    let line: mut []Cell = mut s.pages[at.page][at.start..<(at.start + s.columns)]
+    if columns == 2 {
+        line[x].bits = base.bits | u64(content) | WIDE
+        line[x + 1].bits = base.bits | SECOND_HALF
+        s->row(s.y).flags |= HAS_WIDE
+    } else {
+        line[x].bits = base.bits | u64(content)
+    }
+    s.is_wrapping = x + columns >= end
+    s.x = min(x + columns, end - 1)
+}
+
+// Leaves the last column empty, as a wide character doesn't fit. Before a margin that is an empty
+// cell like others.
+fn (t: mut Terminal)->skip_column() {
+    let x: usize = t.screen.x
+    let fill: Cell = t->erased()
+    t.screen->erase(t.screen.y, x, x + 1, fill)
+    if t.has_side_margins() {
+        return
+    }
+    let at: Place = t.screen.line
+    t.screen->prepare(at, x, x + 1)
+    t.screen.pages[at.page][at.start + x].bits = fill.bits | SKIPPED
+}
+
+// Goes on at the start of the next row.
+fn (t: mut Terminal)->wrap() {
+    // Rows are one line only from edge to edge.
+    let is_whole: bool = !t.has_side_margins()
+    if is_whole {
+        t.screen->row(t.screen.y).flags |= WRAPPED
+    }
+    t->line_feed()
+    t->carriage_return()
+    if is_whole {
+        t.screen.rows[t.screen.line.row].flags |= CONTINUES
+    }
+}
+
+// The same where `Terminal.is_plain` holds.
+fn (t: mut Terminal)->wrap_plain() {
+    t.screen.rows[t.screen.line.row].flags |= WRAPPED
+    t->line_feed()
+    t.screen.x = 0
+    t.screen.rows[t.screen.line.row].flags |= CONTINUES
+}
+
+// REP: prints the character before the cursor again.
+fn (t: mut Terminal)->repeat(count: usize) {
+    let y: usize = t.screen.y
+    var x: usize = t.screen.x
+    if !t.screen.is_wrapping {
+        if x == 0 {
+            return
+        }
+        x -= 1
+    }
+    if x > 0 && t.screen.cell(y, x).is_second_half() {
+        x -= 1
+    }
+    let cell: Cell = t.screen.cell(y, x)
+    if cell.is_empty() {
+        return
+    }
+    let columns: usize = cell.columns()
+    let content: u32 = u32(cell.bits & CONTENT)
+    // Once the screen is full of the character, more only move the cursor along the last row.
+    let in_row: usize = max(1, (t.right - t.left) / columns)
+    let full: usize = (t.screen.height + 1) * in_row
+    var left: usize = count
+    if count > full {
+        left = full + (count - full) % in_row
+    }
+    for left > 0 {
+        // The first of a row wraps, and does all that `put` knows.
+        t->put(content, columns)
+        left -= 1
+        if left > 0 && !t.screen.is_wrapping {
+            left -= t->put_row(content, columns, left)
+        }
+        if (t.modes & AUTOWRAP) == 0 {
+            // The others go to the last column too, or nowhere.
+            return
+        }
+        if left > 0 && t.has_side_margins() && t.screen.y + 1 == t.bottom && t.is_in_region() {
+            // Beside margins a scroll copies the whole region: once for all rows to come.
+            let rows: usize = min((left + in_row - 1) / in_row, t.bottom - t.top - 1)
+            let is_wrapping: bool = t.screen.is_wrapping
+            t->scroll_up(t.top, rows)
+            t.screen->move_to_row(t.screen.y - rows)
+            t.screen.is_wrapping = is_wrapping
+        }
+    }
+}
+
+// Writes a character several times, as `put` would, where the cursor is and the next one goes, and up
+// to the last that fits in the row at most. Returns how often.
+fn (t: mut Terminal)->put_row(content: u32, columns: usize, count: usize) usize {
+    let end: usize = t.right_edge()
+    let x: usize = t.screen.x
+    if x + columns > end {
+        return 0
+    }
+    let times: usize = min(count, (end - x) / columns)
+    let to: usize = x + times * columns
+    if (t.modes & INSERT) != 0 {
+        t->insert_columns(t.screen.y, x, end, times * columns)
+    }
+    let bits: u64 = t->base().bits
+    let s: mut Screen = mut t.screen
+    s->mend(s.y, x, to)
+    let at: Place = s.line
+    s->prepare(at, x, to)
+    if columns == 1 {
+        s->store(at, x, to, Cell{ bits: bits | u64(content) })
+    } else {
+        let line: mut []Cell = mut s.pages[at.page][(at.start + x)..<(at.start + to)]
+        for i, cell in mut line {
+            if i % 2 == 0 {
+                cell.bits = bits | u64(content) | WIDE
+            } else {
+                cell.bits = bits | SECOND_HALF
+            }
+        }
+        s->row(s.y).flags |= HAS_WIDE
+    }
+    s.is_wrapping = to == end
+    s.x = min(to, end - 1)
+    return times
+}

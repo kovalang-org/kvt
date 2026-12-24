@@ -1,0 +1,425 @@
+// Rows as the bytes that write them again. Three things take care:
+//
+// - Two rows are one line only if text ran over the edge between them, so it has to do so again.
+// - A row that comes up at the bottom by that gets the background of the moment.
+// - A code point may join the character before it, though here it is a character of its own: the
+//   program wrote the second of them first. So does `write_joining`.
+import kvt
+import kvt::width
+import std::math
+import std::utf8
+
+// Reset, and no link and no protection.
+const PLAIN: kvt::Style = kvt::Style{ .. }
+
+// Attributes are the lower bits of `Style.attrs`, above them is the link.
+const ATTRIBUTES: u32 = 0xFFF
+
+struct Writer {
+    out: String,
+    pen: kvt::Style = PLAIN,
+    // The column where the next character goes, that behind the last after a full row.
+    x: usize = 0,
+    // Whether the empty rest of the row may have a background.
+    is_filled: bool = false,
+    link_bytes: usize = 0,
+}
+
+// The lines from `first` on, down to the end of the screen in use, as a program would write them: a
+// new terminal of the same size that is fed this shows the same screen, and has the lines above it in
+// its scrollback. `first` is mostly `top_line()` or `oldest_line()`.
+//
+// Of the modes only those that show are set: the cursor's, and the reversed screen. Colours that the
+// program gave to numbers of the palette aren't there, nor the double width of rows, nor whether the
+// cursor waits behind a full line. The empty half of a wide character that was overwritten becomes a
+// space.
+pub fn escape_codes(first: usize, terminal: kvt::Terminal) String {
+    var w = Writer{ out: "", .. }
+    let top: usize = terminal.top_line()
+    let end: usize = top + terminal.rows()
+    let from: usize = math::min(math::max(first, terminal.oldest_line()), top)
+    var is_wrapped: bool = false
+    for line in from..<end {
+        if line != from && !is_wrapped {
+            w->set_pen(null, terminal)
+            w.out->append("\r\n")
+            w.x = 0
+            w.is_filled = false
+        }
+        let is_continued: bool = is_wrapped
+        is_wrapped = terminal.is_wrapped(line)
+        w->write_row(
+            Row{ line: line, is_continued: is_continued, is_wrapped: is_wrapped },
+            terminal,
+        )
+    }
+    w->set_pen(null, terminal)
+    let cursor: kvt::Cursor = terminal.cursor()
+    w.out->append("\x1B[${cursor.at.line - top + 1};${cursor.at.column + 1}H")
+    w->write_modes(cursor, terminal)
+    return w.out
+}
+
+fn (w: mut Writer)->write_modes(cursor: kvt::Cursor, terminal: kvt::Terminal) {
+    if terminal.has_mode(5) {
+        w.out->append("\x1B[?5h")
+    }
+    if !cursor.is_visible {
+        w.out->append("\x1B[?25l")
+    }
+    let shape: u32
+    match cursor.shape {
+        kvt::CursorShape.Default => {
+            if cursor.is_blinking {
+                w.out->append("\x1B[?12h")
+            }
+            return
+        }
+        kvt::CursorShape.Block => shape = 2
+        kvt::CursorShape.Underline => shape = 4
+        kvt::CursorShape.Bar => shape = 6
+    }
+    w.out->append("\x1B[${shape - u32(cursor.is_blinking)} q")
+}
+
+struct Row {
+    line: usize,
+    // Whether its text goes on from the row above, and in the row below.
+    is_continued: bool,
+    is_wrapped: bool,
+}
+
+// What is at a column.
+struct Shown {
+    // Null for one after the last that is stored.
+    cell: ?kvt::Cell,
+    // Nothing for a last column left empty because a wide character didn't fit.
+    text: String,
+    // A narrow cell with a character that should be wide: autowrap was off, or there is one column.
+    is_narrowed: bool,
+}
+
+fn Shown.at(line: usize, x: usize, terminal: kvt::Terminal) Shown {
+    let cells: []kvt::Cell = terminal.cells(line)
+    if x >= cells.len() {
+        return Shown{ cell: null, text: " ", is_narrowed: false }
+    }
+    var text = ""
+    terminal.append_text(cells[x], mut text)
+    let is_narrowed: bool = (
+        text.len() > 2 && cells[x].columns() == 1 && width::cluster_columns(text) == 2
+    )
+    return Shown{ cell: cells[x], text: own text, is_narrowed: is_narrowed }
+}
+
+// The character that ends before column `x`.
+fn Shown.before(line: usize, x: usize, terminal: kvt::Terminal) Shown {
+    let one: Shown = Shown.at(line, x - 1, terminal)
+    if x > 1 && one.cell != null && one.cell.columns() == 0 {
+        return Shown.at(line, x - 2, terminal)
+    }
+    return one
+}
+
+// Whether it is a last column that a wide character didn't fit in.
+fn (s: Shown).is_left_over() bool {
+    return s.cell != null && s.text.len() == 0 && s.cell.columns() == 1
+}
+
+fn (s: Shown).columns() usize {
+    if s.cell == null {
+        return 1
+    }
+    return math::max(1, s.cell.columns())
+}
+
+// Whether erasing gives such a cell.
+fn (s: Shown).is_erased(terminal: kvt::Terminal) bool {
+    if s.cell == null {
+        return true
+    }
+    let style: kvt::Style = terminal.style(s.cell)
+    return s.cell.is_empty() && style == kvt::Style{ bg: style.bg, .. }
+}
+
+// Whether `next` would become part of this character if it were printed after it.
+fn (s: Shown).takes_in(next: Shown) bool {
+    let first: ?utf8::Decoded = utf8::get(next.text, 0)
+    if first == null || first.code_point < 0x300 {
+        return false
+    }
+    return (
+        width::may_join(width::properties(first.code_point))
+        && width::joins(s.text, first.code_point)
+    )
+}
+
+fn (w: mut Writer)->write_row(row: Row, terminal: kvt::Terminal) {
+    let columns: usize = terminal.columns()
+    var end: usize = terminal.cells(row.line).len()
+    if row.is_wrapped {
+        end = columns
+    } else if row.is_continued {
+        end = math::max(end, 1)
+    }
+    var x: usize = 0
+    for x < end {
+        let is_last: bool = row.is_wrapped && x + 1 == columns
+        let one: Shown = Shown.at(row.line, x, terminal)
+        if is_last && one.is_left_over() {
+            break
+        }
+        // Text that runs over the edge has to be there on both sides, if only a space.
+        if one.is_erased(terminal) && !is_last && (x != 0 || !row.is_continued) {
+            var to: usize = x + 1
+            for to < end - usize(row.is_wrapped) {
+                let next: Shown = Shown.at(row.line, to, terminal)
+                if (
+                    !next.is_erased(terminal)
+                    || style_of(next.cell, terminal) != style_of(one.cell, terminal)
+                ) {
+                    break
+                }
+                to += 1
+            }
+            if w.is_filled || style_of(one.cell, terminal) != PLAIN {
+                w->go_to(x)
+                w->set_pen(one.cell, terminal)
+                w.out->append("\x1B[${to - x}X")
+            }
+            x = to
+            continue
+        }
+        let from: usize = x
+        var last: Shown = own one
+        x += last.columns()
+        // From the second on those that would join the character before them.
+        var joining = List<usize>.new()
+        for x < end {
+            let next: Shown = Shown.at(row.line, x, terminal)
+            if !last.takes_in(next) {
+                break
+            }
+            joining->push(x)
+            last = own next
+            x += last.columns()
+        }
+        let is_early: bool = (
+            row.is_wrapped && x == columns && (joining.len() != 0 || last.is_narrowed)
+        )
+        if is_early {
+            // It can't be the last text before the edge: something else runs over it first. With one
+            // row there is no way back, and the lines are two then.
+            w->set_pen(null, terminal)
+            if terminal.rows() > 1 {
+                w->go_to(columns - 1)
+                w.out->append("xx\x1B[A")
+                w.x = 1
+            }
+        }
+        for place in joining.reversed() {
+            w->print(Shown.at(row.line, place, terminal), place, terminal)
+        }
+        w->print(Shown.at(row.line, from, terminal), from, terminal)
+        if is_early {
+            w->set_pen(null, terminal)
+            w.out->append("\n")
+            w->start_over(terminal)
+            return
+        }
+    }
+    if row.is_wrapped {
+        w->wrap(row.line, terminal)
+    } else if w.is_filled && end < columns {
+        w->go_to(end)
+        w->set_pen(null, terminal)
+        w.out->append("\x1B[K")
+    }
+}
+
+// Goes to a column of the row.
+fn (w: mut Writer)->go_to(x: usize) {
+    if x > w.x {
+        w.out->append("\x1B[${x - w.x}C")
+    } else if x < w.x {
+        w.out->append("\x1B[${x + 1}G")
+    }
+    w.x = x
+}
+
+fn (w: mut Writer)->print(one: Shown, x: usize, terminal: kvt::Terminal) {
+    w->go_to(x)
+    w->set_pen(one.cell, terminal)
+    w.x += one.columns()
+    if one.text.len() == 0 {
+        w.out->append(" ")
+        return
+    }
+    if !one.is_narrowed {
+        w.out->append(one.text)
+        return
+    }
+    if w.x == terminal.columns() {
+        w.out->append("\x1B[?7l${one.text}\x1B[?7h")
+        return
+    }
+    // It was moved here from the last column, and there is no way to print it so narrow: only its first
+    // code point.
+    for code_point in utf8::code_points(one.text) {
+        utf8::push(mut w.out, code_point)
+        return
+    }
+}
+
+// Gets to the row below, after a full one, so that both are one line. The first character of the
+// next row does it by itself in most cases.
+fn (w: mut Writer)->wrap(line: usize, terminal: kvt::Terminal) {
+    let columns: usize = terminal.columns()
+    let next: Shown = Shown.at(line + 1, 0, terminal)
+    var is_simple: bool = !next.is_narrowed
+    if next.columns() < columns {
+        is_simple = is_simple && !next.takes_in(Shown.at(line + 1, next.columns(), terminal))
+    }
+    let background: u32 = style_of(next.cell, terminal).bg
+    let last: Shown = Shown.at(line, columns - 1, terminal)
+    if last.is_left_over() {
+        w->go_to(columns - 1)
+        if (
+            !is_simple
+            || next.columns() != 2
+            || background != style_of(last.cell, terminal).bg
+            || (columns > 1 && Shown.before(line, columns - 1, terminal).takes_in(next))
+        ) {
+            w->set_pen(last.cell, terminal)
+            w.out->append("\u{4E00}\r\x1B[X")
+            w.x = 0
+            w.is_filled = w.pen.bg != 0
+            return
+        }
+    } else if !is_simple || Shown.before(line, columns, terminal).takes_in(next) {
+        w->set_pen(null, terminal)
+        w.out->append("x")
+        w->start_over(terminal)
+        return
+    }
+    w.x = 0
+    w.is_filled = background != 0
+}
+
+// Goes back to the start of a row in which only an `x` stands.
+fn (w: mut Writer)->start_over(terminal: kvt::Terminal) {
+    w.out->append("\r")
+    if terminal.columns() > 1 {
+        // Not in a single column: a row that is erased as a whole isn't part of the line above.
+        w->set_pen(null, terminal)
+        w.out->append("\x1B[X")
+    }
+    w.x = 0
+    w.is_filled = false
+}
+
+fn style_of(cell: ?kvt::Cell, terminal: kvt::Terminal) kvt::Style {
+    if cell == null {
+        return PLAIN
+    }
+    return terminal.style(cell)
+}
+
+// Changes to the style of a cell, with its link; null is one never written.
+fn (w: mut Writer)->set_pen(cell: ?kvt::Cell, terminal: kvt::Terminal) {
+    var style: kvt::Style = style_of(cell, terminal)
+    if w.link_bytes >= MAX_LINK_BYTES {
+        style.attrs &= ATTRIBUTES
+    }
+    let before: kvt::Style = w.pen
+    if style == before {
+        return
+    }
+    w.pen = style
+    let changed: u32 = style.attrs ^ before.attrs
+    if (
+        style.fg != before.fg
+        || style.bg != before.bg
+        || style.line != before.line
+        || (changed & ATTRIBUTES & ~kvt::PROTECTED) != 0
+    ) {
+        append_rendition(style, mut w.out)
+    }
+    if (changed & kvt::PROTECTED) != 0 {
+        w.out->append("\x1B[${u32(style.has(kvt::PROTECTED))}\"q")
+    }
+    if (changed & ~ATTRIBUTES) != 0 {
+        w.out->append("\x1B]8;;")
+        if cell != null && (style.attrs & ~ATTRIBUTES) != 0 {
+            let address: String = terminal.link(cell) ?? ""
+            w.out->append(address)
+            w.link_bytes += address.len()
+        }
+        w.out->append("\x1B\\")
+    }
+}
+
+// The numbers of SGR for the attributes.
+const CODES: [_]Code = [
+    Code{ attribute: kvt::BOLD, number: 1 },
+    Code{ attribute: kvt::DIM, number: 2 },
+    Code{ attribute: kvt::ITALIC, number: 3 },
+    Code{ attribute: kvt::BLINK, number: 5 },
+    Code{ attribute: kvt::REVERSE, number: 7 },
+    Code{ attribute: kvt::HIDDEN, number: 8 },
+    Code{ attribute: kvt::STRIKE, number: 9 },
+    Code{ attribute: kvt::OVERLINE, number: 53 },
+]
+
+struct Code {
+    attribute: u32,
+    number: u32,
+}
+
+fn append_rendition(style: kvt::Style, out: mut String) {
+    out->append("\x1B[0")
+    for code in CODES {
+        if style.has(code.attribute) {
+            out->append(";${code.number}")
+        }
+    }
+    let underline: u32 = style.underline()
+    if underline == 1 {
+        out->append(";4")
+    } else if underline != 0 {
+        out->append(";4:${underline}")
+    }
+    append_color(style.fg, 30, mut out)
+    append_color(style.bg, 40, mut out)
+    append_line_color(style.line, mut out)
+    out->append("m")
+}
+
+// `first` is the number of SGR for the first colour of the palette.
+fn append_color(color: u32, first: u32, out: mut String) {
+    let value: u32 = color & 0xFFFFFF
+    match color >> 24 {
+        0 => {}
+        1 => {
+            if value < 8 {
+                out->append(";${first + value}")
+            } else if value < 16 {
+                out->append(";${first + 52 + value}")
+            } else {
+                out->append(";${first + 8};5;${value}")
+            }
+        }
+        _ => out->append(";${first + 8};2;${value >> 16};${(value >> 8) & 0xFF};${value & 0xFF}")
+    }
+}
+
+// The underline's. Its numbers are joined by colons, so that a terminal that doesn't know it takes
+// none of them for something else.
+fn append_line_color(color: u32, out: mut String) {
+    let value: u32 = color & 0xFFFFFF
+    match color >> 24 {
+        0 => {}
+        1 => out->append(";58:5:${value}")
+        _ => out->append(";58:2::${value >> 16}:${(value >> 8) & 0xFF}:${value & 0xFF}")
+    }
+}

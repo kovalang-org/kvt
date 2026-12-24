@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Writes src/width/table.kova from the Unicode Character Database: what a terminal has to know of each code point.
+
+    tools/width-table [--check]    --check: compare with the file, write nothing
+
+The files are fetched once, into upstream/ucd/VERSION, and checked. VERSION is the version of `std::unicode`; the tests of
+src/width compare the table with it for every code point. To change it: set VERSION, take the new sums, run this and the tests."""
+import collections, hashlib, sys, urllib.request
+from pathlib import Path
+
+VERSION = '18.0.0'
+FILES = {
+    'UnicodeData.txt': '0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950',
+    'DerivedCoreProperties.txt': '09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9',
+    'EastAsianWidth.txt': 'a0cf29eacd00cfcaec4381c6b7c281685f18dbb4e7ff82b4076ccb342ca839aa',
+    'auxiliary/GraphemeBreakProperty.txt': '0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a',
+    'emoji/emoji-data.txt': '80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1',
+}
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / 'src/width/table.kova'
+LAST = 0x10FFFF
+
+# How a code point joins the one before it, as src/width/width.kova reads it.
+NEVER, ALWAYS, ASK, AFTER_JOINED = range(4)
+
+
+def fields(name):
+    path = ROOT / 'upstream/ucd' / VERSION / name
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(f'https://www.unicode.org/Public/{VERSION}/ucd/{name}') as r:
+            path.write_bytes(r.read())
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != FILES[name]:
+        sys.exit(f'{path}: not the file of Unicode {VERSION}')
+    for line in data.decode().splitlines():
+        line = line.split('#')[0]
+        if line.strip():
+            yield [f.strip() for f in line.split(';')]
+
+
+def points(field):
+    first, _, last = field.partition('..')
+    return range(int(first, 16), int(last or first, 16) + 1)
+
+
+def prop(name, *want):
+    """{code point: its last field} of the lines whose fields after the first start with `want`."""
+    return {c: f[-1] for f in fields(name) if tuple(f[1:1 + len(want)]) == want for c in points(f[0])}
+
+
+def classes():
+    category, first = {}, None
+    for f in fields('UnicodeData.txt'):
+        c = int(f[0], 16)
+        if f[1].endswith('First>'):
+            first = c
+            continue
+        for p in range(c if first is None else first, c + 1):
+            category[p] = f[2]
+        first = None
+    breaks = prop('auxiliary/GraphemeBreakProperty.txt')
+    conjunct = prop('DerivedCoreProperties.txt', 'InCB')
+    pictographic = prop('emoji/emoji-data.txt', 'Extended_Pictographic')
+    emoji = prop('emoji/emoji-data.txt', 'Emoji_Presentation')
+    wide = prop('EastAsianWidth.txt')
+    for c in range(LAST + 1):
+        columns = 2 if wide.get(c) in ('W', 'F') or c in emoji else 0 if category.get(c) in ('Cc', 'Cf', 'Mn', 'Me') else 1
+        kind = breaks.get(c)
+        if kind in ('Extend', 'ZWJ', 'SpacingMark') or not columns:
+            join = ALWAYS
+        elif kind in ('L', 'V', 'T', 'Regional_Indicator') or conjunct.get(c) == 'Linker':
+            join = ASK
+        elif c in pictographic or conjunct.get(c) == 'Consonant':
+            join = AFTER_JOINED
+        else:
+            join = NEVER
+        yield join << 2 | columns
+
+
+def above(c):
+    """`above` of src/width/width.kova: the code points past the table."""
+    if c < 0x40000:
+        return NEVER << 2 | (2 if c & 0xFFFF < 0xFFFE else 1)
+    if 0xE0020 <= c < 0xE0080 or 0xE0100 <= c < 0xE01F0 or c == 0xE0001:
+        return ALWAYS << 2
+    return NEVER << 2 | 1
+
+
+def literal(data):
+    out = []
+    for b, after in zip(data, data[1:] + b' '):
+        if b == 0 and after not in b'01234567':
+            out.append('\\0')
+        else:
+            out.append(chr(b) if 0x20 <= b < 0x7F and b not in b'"\\$' else f'\\x{b:02X}')
+    return '"' + ''.join(out) + '"'
+
+
+def render():
+    table = list(classes())
+    size = 0x20000
+    for c in range(size, LAST + 1):
+        assert table[c] == above(c), f'U+{c:04X}: `above` is out of date'
+    blocks = [bytes(48 + x for x in table[i:i + 128]) for i in range(0, size, 128)]
+    # The blocks used most get the numbers that take one byte in the source.
+    kept = [b for b, _ in collections.Counter(blocks).most_common()]
+    assert len(kept) <= 256
+    numbers = sorted(range(len(kept)), key=lambda n: (len(literal(bytes([n]))), n))
+    number = dict(zip(kept, numbers))
+    low = b''.join(sorted(kept, key=number.get))
+    return f"""// Written by tools/width-table from Unicode {VERSION}'s data; change that, not this.
+// String literals, because an array literal of the same bytes costs a build 30 times as much.
+
+// For the 128 code points from `i * 128`, their block of `BLOCKS`.
+const BLOCK_OF: String = {literal(bytes(number[b] for b in blocks))}
+
+// The low four bits of each byte are the kind of a code point.
+const BLOCKS: String = {literal(low)}
+"""
+
+
+if __name__ == '__main__':
+    text = render()
+    if sys.argv[1:] == ['--check']:
+        sys.exit(None if OUT.read_text() == text else f'{OUT} is out of date: run tools/width-table')
+    OUT.write_text(text)

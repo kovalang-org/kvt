@@ -1,0 +1,263 @@
+import kvt
+import kvt::image
+import std::math
+import std::mem
+import std::ptr
+
+// For the `image_bytes` of a KvtOptions: what kitty allows.
+export const KVT_IMAGE_BYTES: u64 = u64(image::DEFAULT_BYTES)
+
+// What the bytes of an image are: 3 for each pixel, or 4 with the opacity last, by which the others are not
+// multiplied, row by row from the top left without gaps.
+export const KVT_IMAGE_RGB: u32 = 0
+export const KVT_IMAGE_RGBA: u32 = 1
+// A PNG file, for the host to decode: `kvt_set_image_pixels`.
+export const KVT_IMAGE_PNG: u32 = 2
+
+export struct KvtRectangle {
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+}
+
+export struct KvtPicture {
+    image: u64,
+    source: KvtRectangle,
+    to: KvtRectangle,
+    clip: KvtRectangle,
+    z: i64,
+}
+
+export struct KvtImage {
+    bytes_count: u64,
+    width: u32,
+    height: u32,
+    format: u32,
+}
+
+const IMAGE_WORDS: usize = 5
+
+// Tells how many pixels the window gives a cell; again when the font changes. Programs ask for it to know how
+// large an image has to be, and a picture takes up cells by it. Until then programs get no answer, and
+// pictures are laid out for cells of 10 by 20. A side counts as 32,767 at most.
+export fn kvt_set_cell_size(t: mut Kvt, width: u32, height: u32) {
+    t.terminal->set_cell_size(kvt::CellSize{ width: usize(width), height: usize(height) })
+    if t.images != null {
+        // Nothing is fed: the images are measured anew, and `images_version` tells.
+        t.images->feed_to_file(mut t.terminal, "")
+    }
+}
+
+// Writes the first `pictures_count` pictures on `lines_count` lines from `first_line` on to `pictures`, the
+// lowest first, and returns how many there are. `pictures` may be NULL if `pictures_count` is 0. Give the
+// lines the window shows, also when it is scrolled back. They have changed if those lines or
+// `images_version` have.
+// - image: for `kvt_image`. No other image of the terminal ever has this number, so it is the key for
+//   a texture.
+// - source: the part of the image to draw, in its pixels.
+// - to: where that part goes, scaled to this size: in the window's pixels, from the top left corner of
+//   `first_line`.
+// - clip: draw only what is inside, in the same pixels.
+// - z: below 0 it lies under the text, and below -1,073,741,824 under the background of the cells
+//   too, where that isn't the default one.
+export fn kvt_pictures(
+    t: Kvt,
+    first_line: u64,
+    lines_count: usize,
+    pictures: ?Ptr<KvtPicture>,
+    pictures_count: usize,
+) usize {
+    if t.images == null {
+        return 0
+    }
+    let shown: List<image::Picture> = t.images.pictures(usize(first_line), lines_count, t.terminal)
+    if pictures != null {
+        for i in 0..<math::min(shown.len(), pictures_count) {
+            let picture: image::Picture = shown[i]
+            ptr::write(
+                ptr::add(pictures, i),
+                KvtPicture{
+                    image: picture.image,
+                    source: from_rectangle(picture.source),
+                    to: from_rectangle(picture.to),
+                    clip: from_rectangle(picture.clip),
+                    z: i64(picture.z),
+                },
+            )
+        }
+    }
+    return shown.len()
+}
+
+fn from_rectangle(r: image::Rectangle) KvtRectangle {
+    return KvtRectangle{ x: i64(r.x), y: i64(r.y), width: i64(r.width), height: i64(r.height) }
+}
+
+// Writes what an image is to `image`, of which `image_size` is `sizeof *image`, and where its bytes are to
+// `bytes`, which may be NULL. False, and both are as they were, if it is gone: then its texture can go too.
+// - bytes_count: how many bytes there are.
+// - width, height: in pixels, of a PNG too.
+// - format: one of KVT_IMAGE_...
+// The bytes are the library's own, not a copy: only read them, and only until the next call that is given
+// this terminal as a `Kvt *` that isn't const, such as `kvt_feed`.
+export fn kvt_image(
+    t: Kvt,
+    number: u64,
+    image: Ptr<KvtImage>,
+    image_size: usize,
+    bytes: ?Ptr<Ptr<u8>>,
+) bool {
+    if t.images == null {
+        return false
+    }
+    let found: ?image::Image = t.images.get(number)
+    if found == null {
+        return false
+    }
+    let format: u32
+    match found.format {
+        image::Format.Rgb => format = KVT_IMAGE_RGB
+        image::Format.Rgba => format = KVT_IMAGE_RGBA
+        image::Format.Png => format = KVT_IMAGE_PNG
+    }
+    var told = KvtImage{
+        bytes_count: u64(found.bytes.len()),
+        width: u32(found.width),
+        height: u32(found.height),
+        format: format,
+    }
+    let place: Ptr<KvtImage> = ptr::of(mut told)
+    give_struct(image, image_size, place, IMAGE_WORDS)
+    if bytes != null {
+        let pixels: []u8 = found.bytes
+        let first: Ptr<u8> = ptr::of(pixels[0])
+        ptr::write(bytes, first)
+    }
+    return true
+}
+
+// Gives the pixels of a KVT_IMAGE_PNG that the host has decoded, as KVT_IMAGE_RGBA says: width times height
+// times 4 bytes. They are copied and kept in place of the file, and count for no more than it did. If it
+// can't be decoded give a `pixels_len` of 0, and the image is gone. False, and nothing changes, if it is gone
+// already or is no PNG, or for another length. A host that keeps a texture of each image needn't call it.
+export fn kvt_set_image_pixels(t: mut Kvt, number: u64, pixels: []u8) bool {
+    if t.images == null {
+        return false
+    }
+    if pixels.len() == 0 {
+        return t.images->set_pixels(number, null)
+    }
+    return t.images->set_pixels(number, pixels.clone())
+}
+
+// Answers the KVT_EVENT_IMAGE_FILE that `kvt_next_event` moved on to with what is in the file, which is
+// copied, or refuses it with a `bytes_len` of 0. Then reads on in what the program had printed, so there may
+// be more output and events. The program is told the same if the file can't be read, isn't allowed or is no
+// image, or it could find out what files there are. False if there is no such event, or not any more.
+export fn kvt_answer_file(t: mut Kvt, bytes: []u8) bool {
+    if t.current == null || t.current.kind != KVT_EVENT_IMAGE_FILE {
+        return false
+    }
+    if bytes.len() == 0 {
+        t->answer_file(null)
+    } else {
+        t->answer_file(bytes.clone())
+    }
+    return true
+}
+
+// `kvt_feed` for a host with images.
+fn (t: mut Kvt)->feed_images(bytes: String) {
+    if t.file != null {
+        // The host went on without an answer. The files in the rest are refused too, or the rest could grow
+        // with each feed.
+        t->drop_file_event()
+        t->settle_file(null)
+        let rest: List<u8> = mem::replace(mut t.rest, List<u8>.new())
+        if t.images != null {
+            t.images->feed(mut t.terminal, rest[t.rest_from..])
+        }
+        t->collect()
+    }
+    let taken: usize = t->feed_to_file(bytes)
+    if t.file != null {
+        t.rest = bytes[taken..].bytes().clone()
+        t.rest_from = 0
+    }
+}
+
+// The event of the file that waits is the current one or still in the list.
+fn (t: mut Kvt)->drop_file_event() {
+    if t.current != null && t.current.kind == KVT_EVENT_IMAGE_FILE {
+        t.current = null
+        return
+    }
+    for event in t.events {
+        if event.kind == KVT_EVENT_IMAGE_FILE {
+            t.event_bytes -= event.size()
+        }
+    }
+    t.events->keep_where(fn(event: Event) bool {
+        return event.kind != KVT_EVENT_IMAGE_FILE
+    })
+}
+
+// Reads up to a file the host is to be asked for, or to the end. Returns how many bytes that is.
+fn (t: mut Kvt)->feed_to_file(bytes: []u8) usize {
+    if t.images == null {
+        return 0
+    }
+    if !t.asks_for_files {
+        t.images->feed(mut t.terminal, bytes)
+        t->collect()
+        return bytes.len()
+    }
+    var fed: image::Fed = t.images->feed_to_file(mut t.terminal, bytes)
+    t->collect()
+    let file: ?image::File = mem::replace(mut fed.file, null)
+    if file != null {
+        let medium: u8
+        match file.medium {
+            image::Medium.File => medium = 'f'
+            image::Medium.TemporaryFile => medium = 't'
+            image::Medium.SharedMemory => medium = 's'
+        }
+        t->note(
+            Event{ kind: KVT_EVENT_IMAGE_FILE, number: u32(medium), text: file.name.clone(), .. },
+        )
+        t.file = own file
+    }
+    return fed.length
+}
+
+// The event that waits for it is the current one.
+fn (t: mut Kvt)->answer_file(data: own ?List<u8>) {
+    t.current = null
+    t->settle_file(own data)
+    // Not cut off each time: there may be a file every few bytes.
+    let rest: List<u8> = mem::replace(mut t.rest, List<u8>.new())
+    t.rest_from += t->feed_to_file(rest[t.rest_from..])
+    if t.file != null {
+        t.rest = own rest
+    }
+}
+
+fn (t: mut Kvt)->settle_file(data: own ?List<u8>) {
+    let file: ?image::File = mem::replace(mut t.file, null)
+    if file != null && t.images != null {
+        t.images->answer(file, own data, mut t.terminal)
+    }
+}
+
+fn (t: Kvt).file_number(detail: u32) i64 {
+    if t.current == null || t.file == null {
+        return -1
+    }
+    match detail {
+        KVT_DETAIL_MEDIUM => return i64(t.current.number)
+        KVT_DETAIL_OFFSET => return i64(t.file.offset)
+        KVT_DETAIL_LENGTH => return i64(t.file.most)
+        _ => return -1
+    }
+}

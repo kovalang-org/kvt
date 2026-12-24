@@ -1,0 +1,512 @@
+// Resizing. The rows of a screen are made anew at the new width, from the oldest on: a line that was
+// cut at the edge is put together and cut again. A line that isn't, and each line of the alternate
+// screen, keeps a row of its own.
+
+import std::mem
+
+// The cells of the line from column `x` on went to `to_x` of `to_line`, up to the next move's.
+struct Move {
+    line: usize,
+    x: usize,
+    to_line: usize,
+    to_x: usize,
+}
+
+// Where the lines of one screen went.
+struct LineMoves {
+    // The number of the first line. It stays, so that no line gets the number of an older one.
+    first: usize = 0,
+    // In the order of the lines, at least one for each that has text or is above one that has. None if
+    // every line kept its place.
+    list: List<Move> = List<Move>.new(),
+    // The line after the last of these, and the one it has become.
+    end: usize = 0,
+    to_end: usize = 0,
+    // The columns of the new screen.
+    columns: usize = 0,
+}
+
+// Where the text went in a resize, for the places you remember: `point` tells of each, now or after more
+// output. After two resizes ask first the `Moves` of the first, then those of the second.
+pub struct Moves {
+    main: LineMoves = LineMoves{ .. },
+    alternate: LineMoves = LineMoves{ .. },
+}
+
+// The new rows while they are made.
+struct Rewrap {
+    // Its `rows` are no ring yet: the row of line n is at `(n - first) % most`.
+    screen: Screen,
+    // Whether text is wrapped again; else each line keeps a row.
+    is_joining: bool,
+    // How many rows are kept: the newest.
+    most: usize,
+    // How many were made. The last is written to, from column `x` on.
+    count: usize = 0,
+    line: Place = Place{ row: 0, page: 0, start: 0 },
+    x: usize = 0,
+    moves: LineMoves,
+}
+
+// Changes the size. The text of the main screen is wrapped again; the alternate screen is cut or
+// gets empty columns, as its program draws it again. Lines get new numbers from the first one on that
+// was wrapped otherwise: `resize_keeping` tells where what you remember is.
+// Call that one too if you keep a shell's marks, so that the shell can draw its prompt again.
+//
+// A side outside 1 to 32,767 is brought into it.
+pub fn (t: mut Terminal)->resize(columns: usize, rows: usize) {
+    t->resize_keeping(columns, rows, null)
+}
+
+// Resizes, and returns where the text went. Every place you remember has to be asked for: the ends of a
+// selection, a match, the line at the top of a view that is scrolled back, and a shell's marks, by
+// `shell::Marks->move`.
+//
+// `redrawn_from` is where on the main screen the text starts that its program draws again after a
+// resize: `shell::Marks.redrawn_from` tells it of a shell's prompt. A shell goes back to there by the
+// width it knew, so that text is emptied, not wrapped, and starts on a line of its own: else the shell
+// would erase what is before it, or leave a part of the old prompt.
+pub fn (t: mut Terminal)->resize_keeping(columns: usize, rows: usize, redrawn_from: ?Point) Moves {
+    var moves = Moves{ .. }
+    let wide: usize = max(1, min(columns, MAX_SIDE))
+    let high: usize = max(1, min(rows, MAX_SIDE))
+    t.options.columns = columns
+    t.options.rows = rows
+    if wide == t.screen.columns && high == t.screen.height {
+        return moves
+    }
+    let scrollback: usize = t.options.scrollback(wide, high)
+    if t.on_alternate {
+        moves.alternate = t.screen->resize(wide, high, 0, false, null, mut t.styles)
+        if t.other != null {
+            moves.main = t.other->resize(wide, high, scrollback, true, redrawn_from, mut t.styles)
+        }
+    } else {
+        moves.main = t.screen->resize(wide, high, scrollback, true, redrawn_from, mut t.styles)
+        if t.other != null {
+            moves.alternate = t.other->resize(wide, high, 0, false, null, mut t.styles)
+        }
+    }
+    t->reset_margins()
+    // A window has to draw the new size, and may not wait for the end of an update of the old one.
+    t.modes &= ~SYNCHRONIZED
+    // Columns that were there keep their stops, also while the screen is narrower.
+    for t.tabs.len() < wide {
+        t.tabs->push(t.tabs.len() % 8 == 0)
+    }
+    t->update_plain()
+    return moves
+}
+
+// Where a place from before the resize is now: with its character, or in the blanks after its line's
+// text. One whose line is gone, then or now, is at a line that is not kept. A place from after the
+// resize must not be asked for.
+pub fn (m: Moves).point(from: Point) Point {
+    if from.line < ALTERNATE {
+        return m.main.point(from)
+    }
+    return m.alternate.point(from)
+}
+
+fn (s: mut Screen)->resize(
+    columns: usize,
+    height: usize,
+    scrollback: usize,
+    is_main: bool,
+    redrawn_from: ?Point,
+    styles: mut Styles,
+) LineMoves {
+    // Of no line there is.
+    var emptied = Point{ line: usize.MAX, column: 0 }
+    // With the same width a shell finds the place again, unless it starts after other text: it takes
+    // that for the left edge.
+    if redrawn_from != null && (columns != s.columns || redrawn_from.column != 0) {
+        emptied = redrawn_from
+        if emptied.line < s.head - s.history {
+            emptied = Point{ line: s.head - s.history, column: 0 }
+        }
+        s->empty_from(emptied)
+    }
+    var w: Rewrap = s.rewrapped(
+        columns,
+        height,
+        scrollback,
+        is_main && columns != s.columns,
+        emptied,
+        mut styles,
+    )
+    let top: usize = w.place_top(s, height)
+    w->finish(s, top)
+    if columns == s.columns && emptied.line == usize.MAX {
+        w.moves.list->clear()
+    }
+    let moves: LineMoves = mem::replace(mut w.moves, LineMoves{ .. })
+    s.* = own w.screen
+    return moves
+}
+
+fn (s: mut Screen)->empty_from(from: Point) {
+    for line in from.line..<max(from.line, s.head + s.height) {
+        let y: usize = line -% s.head
+        if line == from.line && from.column != 0 {
+            s->erase(y, min(from.column, s.columns), s.columns, Cell{ bits: 0 })
+        } else {
+            s->blank(y, Cell{ bits: 0 })
+        }
+    }
+}
+
+// The rows with text and those above them, and the cursor's. What `empty_from` emptied keeps its
+// number of rows, by which the shell goes back.
+fn (s: Screen).rewrapped(
+    columns: usize,
+    height: usize,
+    scrollback: usize,
+    is_joining: bool,
+    emptied: Point,
+    styles: mut Styles,
+) Rewrap {
+    // With no scrollback which rows stay is known at the end.
+    let most: usize
+    if scrollback == 0 {
+        most = usize.MAX
+    } else {
+        most = height + scrollback
+    }
+    var w = Rewrap{
+        screen: Screen.empty(columns, height, scrollback),
+        is_joining: is_joining,
+        most: most,
+        moves: LineMoves{
+            first: s.head - s.history,
+            end: s.head + s.text_height(),
+            columns: columns,
+            ..
+        },
+        ..
+    }
+    var goes_on: bool = false
+    for line in w.moves.first..<w.moves.end {
+        let y: usize = line -% s.head
+        let row: Row = s.row(y)
+        let size: u16 = row.flags & DOUBLE
+        if !goes_on {
+            w->next_row(size)
+        }
+        if line > emptied.line || (line == emptied.line && emptied.column == 0) {
+            w->note(line, 0)
+            goes_on = false
+            continue
+        }
+        if !is_joining {
+            if columns == s.columns {
+                w.screen.rows[w.line.row].flags = row.flags
+            }
+            w->crop(line, s.cells(y), row.flags & HAS_WIDE)
+            goes_on = line == emptied.line && w->next_emptied(emptied, s.columns)
+            continue
+        }
+        goes_on = line + 1 < w.moves.end && s.goes_on(y) && (s.row(y +% 1).flags & DOUBLE) == size
+        let cells: []Cell = s.cells(y)
+        var end: usize = cells.len()
+        if goes_on {
+            end = max(end, s.width_of(size))
+            if end == cells.len() && (cells[end - 1].bits & WIDTH) == SKIPPED {
+                end -= 1
+            }
+        } else {
+            for end > 0 && cells[end - 1].is_empty() && !cells[end - 1].is_second_half() {
+                end -= 1
+            }
+        }
+        if y == s.y && line != emptied.line {
+            // The next character goes after these blanks.
+            end = max(end, s.x)
+        }
+        w->append(line, cells[..<min(end, cells.len())], end, row.flags & HAS_WIDE, mut styles)
+        if !goes_on && end < cells.len() {
+            w->color_rest(cells[end..], cells.len() == s.columns)
+        }
+        if line == emptied.line {
+            goes_on = w->next_emptied(emptied, s.columns)
+        }
+    }
+    w.moves.to_end = w.last() + 1
+    return w
+}
+
+// Starts the row of what was emptied after other text, and says whether the next line has it too:
+// behind the last column nothing of this one was emptied.
+fn (w: mut Rewrap)->next_emptied(emptied: Point, columns: usize) bool {
+    w->next_row(0)
+    w->note(emptied.line, emptied.column)
+    return emptied.column >= columns
+}
+
+// Gives what is left of the row the background that the line's last columns have. It takes no more
+// rows, as in kitty, where the colour is lost; in foot and Ghostty a line coloured up to the edge
+// takes two when the screen is narrower, and ends in the middle when it is wider.
+fn (w: mut Rewrap)->color_rest(blanks: []Cell, is_to_edge: bool) {
+    let room: usize = w.width() - w.x
+    let count: usize = min(blanks.len(), room)
+    w->write(blanks[..<count])
+    if is_to_edge && count < room {
+        let from: usize = w.x + count
+        w.screen->prepare(w.line, from, from + room - count)
+        w.screen->store(w.line, from, from + room - count, blanks[blanks.len() - 1].emptied())
+    }
+}
+
+// The rows of the screen up to the last with text or the cursor.
+fn (s: Screen).text_height() usize {
+    var end: usize = s.height
+    for end > s.y + 1 {
+        for cell in s.cells(end - 1) {
+            if !cell.is_empty() {
+                return end
+            }
+        }
+        end -= 1
+    }
+    return end
+}
+
+// The columns of a row that text is printed to. `size` is of the bits of `DOUBLE`.
+fn (s: Screen).width_of(size: u16) usize {
+    if size != 0 {
+        return max(1, s.columns / 2)
+    }
+    return s.columns
+}
+
+fn (w: mut Rewrap)->next_row(flags: u16) {
+    let at: usize = w.count % w.most
+    if at == w.screen.rows.len() {
+        w.screen.rows->push(Row{ slot: w.screen->new_slot(), .. })
+    }
+    let row: mut Row = mut w.screen.rows[at]
+    row.used = 0
+    row.flags = flags
+    let slot: usize = usize(row.slot)
+    w.line = Place{ row: at, page: slot >> 16, start: slot & 0xFFFF }
+    w.count += 1
+    w.x = 0
+}
+
+// The number of the line that is written to.
+fn (w: Rewrap).last() usize {
+    return w.moves.first + w.count - 1
+}
+
+fn (w: mut Rewrap)->note(line: usize, x: usize) {
+    w.moves.list->push(Move{ line: line, x: x, to_line: w.last(), to_x: w.x })
+}
+
+fn (w: mut Rewrap)->write(cells: []Cell) {
+    if cells.len() == 0 {
+        return
+    }
+    let end: usize = w.x + cells.len()
+    let is_edge: bool = end == w.width()
+    w.screen->prepare(w.line, w.x, end)
+    let row: mut []Cell = mut w.screen.pages[w.line.page][w.line.start..<(w.line.start + end)]
+    row[w.x..] = cells
+    if (row[end - 1].bits & WIDTH) == SKIPPED && !is_edge {
+        // It was in the last column.
+        row[end - 1] = row[end - 1].emptied()
+    }
+}
+
+// The columns of the row that is written to.
+fn (w: Rewrap).width() usize {
+    return w.screen.width_of(w.screen.rows[w.line.row].flags & DOUBLE)
+}
+
+// Writes a line's cells as far as there are columns, in a row of its own.
+fn (w: mut Rewrap)->crop(line: usize, cells: []Cell, has_wide: u16) {
+    w->note(line, 0)
+    let end: usize = min(cells.len(), w.screen.columns)
+    w->write(cells[..<end])
+    w.screen.rows[w.line.row].flags |= has_wide
+    if end != 0 && cells[end - 1].is_wide() {
+        w.screen.pages[w.line.page][w.line.start + end - 1] = cells[end - 1].emptied()
+    }
+}
+
+// Writes a line's cells after those there are, and blanks up to column `end`.
+fn (w: mut Rewrap)->append(
+    line: usize,
+    cells: []Cell,
+    end: usize,
+    has_wide: u16,
+    styles: mut Styles,
+) {
+    let size: u16 = w.screen.rows[w.line.row].flags & DOUBLE
+    let width: usize = w.width()
+    if end == 0 {
+        w->note(line, 0)
+    }
+    var x: usize = 0
+    for x < end {
+        if w.x == width {
+            w.screen.rows[w.line.row].flags |= WRAPPED
+            w->next_row(size | CONTINUES)
+        }
+        w->note(line, x)
+        w.screen.rows[w.line.row].flags |= has_wide
+        let count: usize = min(end - x, width - w.x)
+        let last: usize = x + count - 1
+        if last >= cells.len() || !cells[last].is_wide() {
+            w->write(cells[min(x, cells.len())..<min(x + count, cells.len())])
+            w.x += count
+            x += count
+            continue
+        }
+        // The second half doesn't fit.
+        w->write(cells[x..<last])
+        w.x += count - 1
+        x = last
+        if width == 1 {
+            // Nor would it in any row. As in foot, a blank is left of the character.
+            w->write([cells[x].emptied()])
+            x += 2
+        } else {
+            w->write([styles->skipped(cells[x])])
+        }
+        w.x += 1
+    }
+}
+
+// The cell left empty before a wide character, in its background colour.
+fn (s: mut Styles)->skipped(cell: Cell) Cell {
+    var style: u32 = 0
+    if cell.style() != 0 {
+        let bg: u32 = s.list[usize(cell.style())].bg
+        if bg != 0 {
+            style = s->number(Style{ bg: bg, .. })
+        }
+    }
+    return Cell{ bits: (u64(style) << 32) | SKIPPED }
+}
+
+// The column may lie one past the edge.
+fn (m: LineMoves).point(from: Point) Point {
+    if m.list.len() == 0 || from.line < m.first {
+        return from
+    }
+    let to: Point = m.moved(from)
+    return Point{ line: to.line, column: min(to.column, m.columns) }
+}
+
+// The same for a line that was kept. The column may lie anywhere past the edge.
+fn (m: LineMoves).moved(from: Point) Point {
+    if from.line >= m.end {
+        let below: usize = from.line - m.end
+        return Point{ line: m.to_end + min(below, usize.MAX - m.to_end), column: from.column }
+    }
+    // The last move that isn't after it.
+    var low: usize = 0
+    var high: usize = m.list.len()
+    for high - low > 1 {
+        let middle: usize = (low + high) / 2
+        let move: Move = m.list[middle]
+        if move.line < from.line || (move.line == from.line && move.x <= from.column) {
+            low = middle
+        } else {
+            high = middle
+        }
+    }
+    let move: Move = m.list[low]
+    var column: usize = move.to_x + min(from.column - move.x, MAX_SIDE)
+    if low + 1 < m.list.len() && m.list[low + 1].to_line == move.to_line {
+        // The next line goes on here: a last column left empty before a wide character is gone.
+        column = min(column, m.list[low + 1].to_x)
+    }
+    return Point{ line: move.to_line, column: column }
+}
+
+// The number of the line that comes to the top of the screen.
+//
+// Text that reached the bottom stays there: lines come back from the scrollback, or go to it. With
+// blank rows below it, as after `clear`, the line at the top stays, and blank rows are added or go
+// first. So do Ghostty and, but for a cleared screen, foot; xterm keeps the bottom row in place also
+// when it is blank, and kitty takes no line back unless told to.
+fn (w: Rewrap).place_top(s: Screen, height: usize) usize {
+    let end: usize = w.last() + 1
+    let lowest: usize = max(w.moves.first + height, end) - height
+    if w.moves.end == s.head + s.height {
+        return w.top_with_cursor(s, lowest)
+    }
+    return w.top_with_cursor(s, max(lowest, w.moves.moved(Point{ line: s.head, column: 0 }).line))
+}
+
+// With no scrollback something is lost either way, and as in xterm it is what lies below the cursor.
+// Else the text is worth more than the cursor's place, as in foot and Ghostty.
+fn (w: Rewrap).top_with_cursor(s: Screen, top: usize) usize {
+    if w.most != usize.MAX {
+        return top
+    }
+    return min(top, w.moves.moved(Point{ line: s.head + s.y, column: s.x }).line)
+}
+
+// Makes the rows a screen with line `top` at its top.
+fn (w: mut Rewrap)->finish(s: Screen, top: usize) {
+    let height: usize = w.screen.height
+    var line: usize = w.moves.end
+    for w.last() + 1 < top + height {
+        w->next_row(0)
+        if line < s.head + s.height {
+            // Blank, but it may have a background.
+            let y: usize = line - s.head
+            w.screen.rows[w.line.row].flags = s.row(y).flags & DOUBLE
+            w->crop(line, s.cells(y), 0)
+            line += 1
+        }
+    }
+    let kept: usize = w.screen.rows.len()
+    let history: usize = min(w.screen.scrollback, top - (w.last() + 1 - kept))
+    var ring: usize = MIN_RING
+    for ring < history + height {
+        ring *= 2
+    }
+    var rows = List<Row>.filled(ring, Row{ slot: 0, .. })
+    for number in (top - history)..<(top + height) {
+        rows[number & (ring - 1)] = w.screen.rows[(number - w.moves.first) % w.most]
+    }
+    w.screen.rows = own rows
+    w.screen.head = top
+    w.screen.held = history
+    w.screen.history = history
+    let cursor: SavedCursor = w.placed(
+        s,
+        SavedCursor{ y: s.y, x: s.x, is_wrapping: s.is_wrapping, .. },
+    )
+    w.screen->move_to(cursor.y, cursor.x)
+    w.screen.is_wrapping = cursor.is_wrapping
+    w.screen.saved = s.saved
+    if s.saved.is_set {
+        w.screen.saved = w.placed(s, s.saved)
+    }
+    w.screen.keyboard = s.keyboard
+}
+
+// Where a cursor is on the new screen: on its character, or after the one it was after.
+fn (w: Rewrap).placed(s: Screen, cursor: SavedCursor) SavedCursor {
+    var placed: SavedCursor = cursor
+    let after: usize = cursor.x + usize(cursor.is_wrapping)
+    let to: Point = w.moves.moved(Point{ line: s.head + cursor.y, column: after })
+    if to.line < w.screen.head {
+        // It went to the scrollback. As in Ghostty.
+        placed.y = 0
+        placed.x = 0
+        placed.is_wrapping = false
+        return placed
+    }
+    placed.y = min(to.line - w.screen.head, w.screen.height - 1)
+    let width: usize = w.screen.width_of(w.screen.row(placed.y).flags & DOUBLE)
+    placed.x = min(to.column, width - 1)
+    placed.is_wrapping = (
+        to.column >= width && (cursor.is_wrapping || (w.is_joining && to.column == width))
+    )
+    return placed
+}

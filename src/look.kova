@@ -1,0 +1,89 @@
+// What a host has to draw again. Feeding notes nothing for it: a look compares the lines that can
+// have changed since the last one, which are those that were on the screen then and the new ones,
+// with a copy of the screen. So a terminal nobody looks at pays nothing, and whatever writes to the
+// cells can't forget to say so.
+import std
+import std::mem
+
+// The screen at the last look. To be made anew when lines get other numbers.
+struct Seen {
+    // Line n of the screen is at `n % height`, its cells from `n % height * columns` on.
+    rows: List<SeenRow> = List<SeenRow>.new(),
+    cells: List<Cell> = List<Cell>.new(),
+    // The screen's lines were those from `top` up to `end`.
+    top: usize = 0,
+    end: usize = 0,
+    // For each line kept, at its place in `Screen.rows`, the first look that saw it as it is.
+    looks: List<u64> = List<u64>.new(),
+}
+
+struct SeenRow implements std::Equality {
+    used: u16 = 0,
+    flags: u16 = 0,
+}
+
+// Looks at what is there now, for `has_changed`, and returns the number of this look. A look costs
+// about as much as copying the screen's text.
+pub fn (t: mut Terminal)->look() u64 {
+    t.looks += 1
+    t.screen->look(t.looks)
+    if t.other != null {
+        t.other->look(t.looks)
+    }
+    return t.looks
+}
+
+// Whether the last look found the line other than the look of number `since` had, 0 for before the
+// first. Also true for a line that is not kept, or not looked at yet. Of the colours only `Colors`
+// among the events tells.
+pub fn (t: Terminal).has_changed(line: usize, since: u64) bool {
+    let screen: Screen = t.screen_with(line)
+    let looks: []u64 = screen.seen.looks
+    if !screen.has_line(line) || line >= screen.seen.end {
+        return true
+    }
+    return looks[line & (looks.len() - 1)] > since
+}
+
+fn (s: mut Screen)->look(number: u64) {
+    var seen: Seen = mem::replace(mut s.seen, Seen{ .. })
+    let first: usize = s.head - s.history
+    if seen.rows.len() == 0 {
+        seen.rows = List<SeenRow>.filled(s.height, SeenRow{ .. })
+        seen.cells = List<Cell>.filled(s.height * s.columns, Cell{ bits: 0 })
+    }
+    let length: usize = s.rows.len()
+    if seen.looks.len() != length {
+        var looks = List<u64>.filled(length, 0)
+        for line in first..<max(first, seen.end) {
+            looks[line & (length - 1)] = seen.looks[line & (seen.looks.len() - 1)]
+        }
+        seen.looks = own looks
+    }
+    for line in max(first, seen.top)..<(s.head + s.height) {
+        if line >= seen.end && line < s.head {
+            // It came and left the screen between two looks, as most lines do in long output.
+            seen.looks[line & (length - 1)] = number
+            continue
+        }
+        let row: Row = s.rows[line & (length - 1)]
+        let now = SeenRow{ used: row.used, flags: row.flags & ~HAS_WIDE }
+        let cells: []Cell = s.cells(line -% s.head)
+        let place: usize = line % s.height
+        let start: usize = place * s.columns
+        let end: usize = start + cells.len()
+        if line < seen.end && seen.rows[place] == now && seen.cells[start..<end] == cells {
+            continue
+        }
+        seen.looks[line & (length - 1)] = number
+        // A line of the scrollback stays as it is. Its place here is for a line of the screen, which
+        // comes later.
+        if line >= s.head {
+            seen.rows[place] = now
+            seen.cells[start..<end] = cells
+        }
+    }
+    seen.top = s.head
+    seen.end = s.head + s.height
+    s.seen = own seen
+}

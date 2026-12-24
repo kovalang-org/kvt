@@ -1,0 +1,5 @@
+case Bold extent
+input AB\e[1mCD\e[mE
+0|ABCDE
+:2-3 - - b
+cursor 0 5

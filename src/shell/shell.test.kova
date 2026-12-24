@@ -1,0 +1,585 @@
+import kvt
+import kvt::message
+import std
+import std::fs
+import std::random
+import std::testing
+
+struct Host {
+    terminal: kvt::Terminal,
+    marks: Marks,
+}
+
+fn Host.new(columns: usize, rows: usize, scrollback: usize) Host {
+    let options = kvt::Options{ columns: columns, rows: rows, scrollback_lines: scrollback, .. }
+    return Host{ terminal: kvt::Terminal.new(options), marks: Marks.new() }
+}
+
+// `{A}` stands for the mark.
+fn (h: mut Host)->feed(text: String) {
+    h->feed_raw(text.replace_all("{", "\x1B]133;").replace_all("}", "\x07"))
+}
+
+fn (h: mut Host)->feed_raw(text: String) {
+    h.terminal->feed(text)
+    for event in h.terminal->take_events() {
+        match event {
+            kvt::Event.Command => {
+                let message: ?message::Message = message::read(event.number, event.text)
+                match message {
+                    message::Message.ShellMark => h.marks->add(message, event.at, h.terminal)
+                    null, _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn place(point: ?kvt::Point) String {
+    if point == null {
+        return "-"
+    }
+    return "${point.line},${point.column}"
+}
+
+fn (h: Host).commands() String {
+    var out = ""
+    for c in h.marks.commands(h.terminal) {
+        out->append("${place(c.prompt)} ${place(c.input)} ${place(c.output)} ${place(c.end)} ")
+        out->append("${c.status}\n")
+    }
+    return out
+}
+
+fn (h: Host).last_output() String {
+    let command: ?Command = h.marks.last_command(h.terminal)
+    if command == null {
+        return "-"
+    }
+    let span: ?kvt::Span = command.output_span(h.terminal)
+    if span == null {
+        return "-"
+    }
+    return h.terminal.text(span)
+}
+
+test "commands" {
+    var h = Host.new(20, 10, 100)
+    testing::expect(h.commands() == "" && h.last_output() == "-")
+    h->feed("{D;1}{A}$ {B}")
+    testing::expect(h.commands() == "0,0 0,2 - - null\n" && h.last_output() == "-")
+    h->feed("ls\r\n{C}")
+    testing::expect(h.commands() == "0,0 0,2 1,0 - null\n" && h.last_output() == "")
+    h->feed("one\r\ntw")
+    testing::expect(h.last_output() == "one\ntw")
+    h->feed("o\r\n{D;2}{A}$ {B}")
+    testing::expect(h.commands() == "0,0 0,2 1,0 3,0 2\n3,0 3,2 - - null\n")
+    testing::expect(h.last_output() == "one\ntwo\n")
+    // Nothing is run: the shell tells the old status again, or nothing.
+    h->feed("^C\r\n{A}$ {B}\r\n{D;2}{A}$ {B}true\r\n{C}{D;0}{A}$ {B}")
+    testing::expect(h.commands() == """
+        0,0 0,2 1,0 3,0 2
+        3,0 3,2 - 4,0 null
+        4,0 4,2 - 5,0 2
+        5,0 5,2 6,0 6,0 0
+        6,0 6,2 - - null
+
+        """)
+    testing::expect(h.last_output() == "")
+}
+
+test "a shell that marks only some" {
+    // zsh with kitty's marks has no B, elvish no B and its D later, others no D or no C.
+    var h = Host.new(20, 10, 100)
+    h->feed("{A}$ a\r\n{C}x\r\n{D;0}{A}$ b\r\n{C}y\r\n{A}$ {B}c\r\nz\r\n{D;1}{A}$ ")
+    testing::expect(h.commands() == """
+        0,0 - 1,0 2,0 0
+        2,0 - 3,0 4,0 null
+        4,0 4,2 - 6,0 1
+        6,0 - - - null
+
+        """)
+    testing::expect(h.last_output() == "y\n")
+    var no_prompt = Host.new(20, 10, 100)
+    no_prompt->feed("{C}x\r\n{D;0}{C}y\r\n{D;1}")
+    testing::expect(no_prompt.commands() == "- - 0,0 1,0 0\n- - 1,0 2,0 1\n")
+    testing::expect(no_prompt.marks.prompt_before(5, no_prompt.terminal) == null)
+}
+
+test "a prompt that is drawn again is one prompt" {
+    var h = Host.new(20, 10, 100)
+    // Ghostty's bash: A, then P in the prompt itself, and in each further line of the input.
+    h->feed("{D;0}{A;redraw=last}{P;k=i}a\r\n$ {B}")
+    testing::expect(h.commands() == "0,0 1,2 - - null\n")
+    h->feed("x\\\r\n{P;k=s}> {B}")
+    testing::expect(h.commands() == "0,0 1,2 - - null\n")
+    h->feed("\x1B[H\x1B[J{P;k=i}aa\r\n$$ {B}")
+    testing::expect(h.commands() == "0,0 1,3 - - null\n")
+    // kitty's bash has D and A in the prompt.
+    h->feed("\r\n{C}out\r\n{D;1}{A}$ \r{D;1}{A}$ \r{D;1}{A}$ ")
+    testing::expect(h.commands() == "0,0 1,3 2,0 3,0 1\n3,0 - - - null\n")
+    // Its prompt has no width.
+    h->feed("\r{A}{B}{D;1}{A}{B}{P}{B}")
+    testing::expect(h.commands() == "0,0 1,3 2,0 3,0 1\n3,0 3,0 - - null\n")
+}
+
+test "a screen that is cleared" {
+    var h = Host.new(20, 4, 100)
+    h->feed("{A}$ {B}a\r\n{C}1\r\n2\r\n3\r\n4\r\n{D;0}{A}$ {B}")
+    testing::expect(h.commands() == "0,0 0,2 1,0 5,0 0\n5,0 5,2 - - null\n")
+    // Ctrl+L: the prompt is written again at the top.
+    h->feed("\x1B[H\x1B[2J{A}$ {B}")
+    testing::expect(h.commands() == "0,0 0,2 1,0 2,0 0\n2,0 2,2 - - null\n")
+    // As kitty's bash does it, with a status that is of no command.
+    h->feed("\x1B[H\x1B[2J{D;130}{A}$ {B}")
+    testing::expect(h.commands() == "0,0 0,2 1,0 2,0 0\n2,0 2,2 - - null\n")
+    // `clear`, which clears the scrollback too.
+    h->feed("clear\r\n{C}\x1B[H\x1B[2J\x1B[3J{D;0}{A}$ {B}")
+    testing::expect(h.commands() == "2,0 2,2 - - null\n")
+    h->feed("\x1Bc{A}$ ")
+    testing::expect(h.commands() == "2,0 - - - null\n")
+}
+
+test "marks stay on their lines, and go with them" {
+    var h = Host.new(20, 4, 10)
+    for i in 0..<usize(20) {
+        h->feed("{A}$ {B}n${i}\r\n{C}o${i}\r\n{D;${i}}")
+        for c in h.marks.commands(h.terminal) {
+            let status: usize = usize(c.status ?? 0)
+            let prompt: kvt::Point = c.prompt ?? kvt::Point{ line: 0, column: 0 }
+            testing::expect(prompt.line == 2 * status)
+            if prompt.line >= h.terminal.oldest_line() {
+                testing::expect(h.terminal.line_text(prompt.line) == "$ n${status}")
+            }
+            testing::expect(
+                h.terminal.text(
+                    c.output_span(h.terminal) ?? kvt::Span{ from: prompt, to: prompt, .. },
+                )
+                == "o${status}\n",
+            )
+        }
+    }
+    // 13 lines are kept, from 27 on: of the oldest command only the output.
+    testing::expect(h.terminal.oldest_line() == 27)
+    testing::expect(h.marks.commands(h.terminal).len() == 7 && h.marks.list.len() < 60)
+    let t: kvt::Terminal = h.terminal
+    testing::expect(h.marks.prompt_before(28, t) == null && h.marks.prompt_before(29, t) == 28)
+    testing::expect(h.marks.prompt_before(usize.MAX, t) == 38)
+    testing::expect(h.marks.prompt_after(0, t) == 28 && h.marks.prompt_after(28, t) == 30)
+    testing::expect(h.marks.prompt_after(38, t) == null)
+    testing::expect(h.marks.prompt_after(usize.MAX, t) == null)
+    // An output longer than what is kept is there as far as it is kept.
+    h->feed("{A}$ {B}seq\r\n{C}")
+    for i in 0..<usize(100) {
+        h->feed("${i}\r\n")
+    }
+    testing::expect(h.last_output().starts_with("87\n") && h.last_output().ends_with("\n99\n"))
+    h->feed("{D;7}{A}$ ")
+    testing::expect(h.last_output().starts_with("87\n") && h.last_output().ends_with("\n99\n"))
+    testing::expect((h.marks.last_command(h.terminal) ?? Command{ .. }).status == 7)
+    h->feed("\r\n".repeat(20))
+    testing::expect(h.marks.last_command(h.terminal) == null)
+}
+
+test "a full line without a line feed is all of the output" {
+    var h = Host.new(5, 4, 10)
+    h->feed("{A}$ {B}a\r\n{C}12345")
+    testing::expect(h.last_output() == "12345")
+    h->feed("\r")
+    testing::expect(h.last_output() == "12345")
+    h->feed("\r\x1B[4C5{D;0}")
+    testing::expect(h.last_output() == "12345")
+    h->feed("{A}> {B}")
+    testing::expect(h.last_output() == "12345" && h.commands().ends_with("1,5 2,2 - - null\n"))
+}
+
+test "the alternate screen" {
+    var h = Host.new(20, 4, 10)
+    h->feed("{A}$ {B}vim\r\n{C}\x1B[?1049h{A}x{B}\r\n{C}")
+    testing::expect(h.commands() == "0,0 0,2 1,0 - null\n")
+    testing::expect(h.marks.prompt_before(9, h.terminal) == 0 && h.last_output() == "\n\n")
+    h->feed("\x1B[?1049l{D;0}{A}$ ")
+    testing::expect(h.commands() == "0,0 0,2 1,0 1,0 0\n1,0 - - - null\n")
+    // A mark of the one, told while the other is shown.
+    h->feed("\x1B[?1049h{A}\x1B[?1049l{B}\x1B[?1049h")
+    testing::expect(h.commands() == "0,0 0,2 1,0 1,0 0\n1,0 1,2 - - null\n")
+}
+
+test "no marks do harm, and there is a most of them" {
+    var h = Host.new(200, 3, 1_000_000)
+    let row: String = "{A}x{B}{C}{D;1}".repeat(199)
+    for _ in 0..<usize(200) {
+        h->feed("${row}\r\n")
+        testing::expect(h.marks.list.len() <= MAX_MARKS)
+    }
+    testing::expect(h.marks.commands(h.terminal).len() * 4 == h.marks.list.len())
+    testing::expect(h.marks.list.len() > MAX_MARKS / 2)
+
+    var rng = random::PredictableGenerator.new(3)
+    let parts: [_]String = [
+        "{A}",
+        "{B}",
+        "{C}",
+        "{D;3}",
+        "{P}",
+        "{P;redraw=last}",
+        "{A;redraw=0}",
+        "{A;k=s}",
+        "x",
+        "\r\n",
+        "\x1B[H",
+        "\x1B[3J",
+        "\x1B[5C",
+        "\x1B[A",
+        "\x1Bc",
+        "\x1B[?1049h",
+        "\x1B[?1049l",
+        "\x1B[2;3r",
+        "\x1B[L",
+    ]
+    for _ in 0..<usize(300) {
+        var small = Host.new(8, 4, 6)
+        for _ in 0..<usize(100) {
+            var text = ""
+            for _ in 0..<rng->below(usize(6)) {
+                text->append(parts[rng->below(parts.len())])
+            }
+            small->feed(text)
+            if rng->below(u32(4)) == 0 {
+                let moves: kvt::Moves = small.terminal->resize_keeping(
+                    1 + rng->below(usize(12)),
+                    1 + rng->below(usize(6)),
+                    small.marks.redrawn_from(small.terminal),
+                )
+                small.marks->move(moves)
+            }
+            var last = kvt::Point{ line: 0, column: 0 }
+            for mark in small.marks.list {
+                testing::expect(mark.at >= last)
+                last = mark.at
+            }
+            small.commands()
+            small.last_output()
+            small.marks.prompt_before(rng->below(usize(40)), small.terminal)
+            small.marks.prompt_after(rng->below(usize(40)), small.terminal)
+        }
+        small->feed("{A}{B}{C}x{D}")
+        small.commands()
+    }
+}
+
+// What a user reads of a command: what was typed, the output and the status.
+fn (h: Host).told(c: Command) String {
+    let output: ?kvt::Span = c.output_span(h.terminal)
+    var out = ""
+    if c.prompt != null && c.input != null {
+        out->append(h.terminal.text(kvt::Span{ from: c.prompt, to: c.input, .. }))
+        // The last is still typed, and nothing is after it.
+        var end: ?kvt::Point = c.output
+        if end == null {
+            end = c.end
+        }
+        if end != null {
+            out->append(h.terminal.text(kvt::Span{ from: c.input, to: end, .. }))
+        }
+    }
+    if output != null {
+        out->append("|${h.terminal.text(output)}")
+    }
+    return "${out.trim_end()}|${c.status}"
+}
+
+fn (h: Host).told_all() List<String> {
+    var out = List<String>.new()
+    for c in h.marks.commands(h.terminal) {
+        out->push(h.told(c))
+    }
+    return out
+}
+
+// Resizes, and panics if a command that is still whole is told otherwise.
+fn (h: mut Host)->resize(columns: usize, rows: usize, history: String) {
+    let before: List<String> = h.told_all()
+    let old: String = h.commands()
+    // What is typed is emptied, for the shell to draw it again.
+    let redrawn_from: ?kvt::Point = h.marks.redrawn_from(h.terminal)
+    let first: usize = 1 + usize(redrawn_from != null)
+    h.marks->move(h.terminal->resize_keeping(columns, rows, redrawn_from))
+    let after: List<String> = h.told_all()
+    var last = kvt::Point{ line: 0, column: 0 }
+    for mark in h.marks.list {
+        let point: kvt::Point = mark.at
+        // One whose line is gone stays as it was.
+        let is_kept: bool = point.line >= h.terminal.oldest_line()
+        if point < last || (is_kept && point.column > columns) {
+            panic("${history}\nto ${columns}x${rows}\n${old}\n${h.commands()}")
+        }
+        last = point
+    }
+    let commands: List<Command> = h.marks.commands(h.terminal)
+    testing::expect(after.len() <= before.len())
+    for i in first..<(after.len() + 1) {
+        let start: ?kvt::Point = commands[commands.len() - i].prompt
+        let is_whole: bool = start != null && h.terminal.cells(start.line).len() != 0
+        if is_whole && after[after.len() - i] != before[before.len() - i] {
+            panic("${history}\nto ${columns}x${rows}\n${old}\n${h.commands()}\n${before}\n${after}")
+        }
+    }
+}
+
+// Lines of `size COLUMNS ROWS` and `feed BYTES`, with `\e`, `\\` and `\xNN`.
+fn unescaped(text: String) String {
+    var out = ""
+    var i: usize = 0
+    for i < text.len() {
+        if text[i] != '\\' {
+            out->push(text[i])
+            i += 1
+            continue
+        }
+        match text[i + 1] {
+            'e' => out->push(0x1B)
+            'x' => {
+                out->push(u8.parse_hex(text[(i + 2)..<(i + 4)]) ?? 0)
+                i += 2
+            }
+            _ => out->push(text[i + 1])
+        }
+        i += 2
+    }
+    return out
+}
+
+// A window of ten rows from 20 to 70 columns, resized at the prompt, while a program runs on the
+// alternate screen and in the middle of a long command. bash goes back to its prompt by the old
+// width, and starts at the left edge also after an output without a line feed.
+test "recorded shells in a window that is resized" (io: std::Io) {
+    let commands: [_]String = [
+        "|a line of output that is longer than forty columns are|0",
+        "||1",
+        "|no line feed|0",
+        "|1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14|0",
+        "|again|0",
+        "|back|0",
+        "|typed but not entered, and longer than thirty columns|0",
+        "|last|0",
+        "|null",
+    ]
+    for name in ["bash-ghostty", "bash-kitty", "fish"] {
+        var file: fs::FileReader = try fs::FileReader.open("testdata/${name}", io)
+        let text: String = try file->read_all(1 << 20, io)
+        for scrollback in [_]usize([5, 1000]) {
+            var h = Host.new(40, 10, scrollback)
+            for line in text.lines() {
+                var words = List<String>.new()
+                for word in line.words() {
+                    words->push(word.clone())
+                }
+                if words[0] == "feed" {
+                    h->feed_raw(unescaped(words[1]))
+                } else {
+                    h->resize(usize.parse(words[1]) ?? 0, usize.parse(words[2]) ?? 0, name)
+                }
+            }
+            var want = List<String>.new()
+            for command in commands {
+                want->push(command.clone())
+            }
+            let told: List<String> = h.told_all()
+            testing::expect(told.len() == want.len() || scrollback == 5)
+            // With little scrollback the first that is left may have lost its start.
+            for i in 1..<told.len() {
+                testing::expect(told[told.len() - i].ends_with(want[want.len() - i]))
+            }
+        }
+    }
+}
+
+// Line by line, as a shell and its programs write, without going back.
+fn session_part(rng: mut random::PredictableGenerator, number: usize) String {
+    let words: [_]String = [
+        "ab ",
+        "x",
+        "一二",
+        "e\u{301}",
+        "\t",
+        "  ",
+        "\x1B[41m",
+        "\x1B[m",
+        "word",
+        "\u{1F469}\u{200D}\u{1F4BB}",
+    ]
+    var typed = "c${number} "
+    for _ in 0..<rng->below(usize(20)) {
+        typed->append(words[rng->below(words.len())])
+    }
+    var out = ""
+    if rng->below(u32(8)) == 0 {
+        // Ctrl+L.
+        out->append("\x1B[H\x1B[2J")
+    }
+    out->append("{A}")
+    if rng->below(u32(4)) == 0 {
+        out->append("first line\r\n")
+    }
+    out->append("p${number}$ {B}\x1B[K")
+    match rng->below(u32(8)) {
+        // Ctrl+C, or an empty line.
+        0 => return "${out}\r\n"
+        1 => return "${out}${typed}^C\r\n{D;130}"
+        _ => {}
+    }
+    out->append("${typed}\r\n{C}")
+    if rng->below(u32(8)) == 0 {
+        out->append("\x1B[?1049h\x1B[2Jfull{A}\x1B[H")
+    }
+    for i in 0..<rng->below(usize(5)) {
+        for _ in 0..<rng->below(usize(16)) {
+            out->append(words[rng->below(words.len())])
+        }
+        out->append("o${i}\x1B[m")
+        if rng->below(u32(4)) != 0 {
+            out->append("\r\n")
+        }
+    }
+    if rng->below(u32(6)) == 0 {
+        out->append("long\r\n".repeat(rng->below(usize(30))))
+    }
+    // With the output still running, or the alternate screen open, a resize can come here.
+    return out
+}
+
+test "random shells in a window that is resized" {
+    var rng = random::PredictableGenerator.new(5)
+    for round in 0..<usize(3_000) {
+        let scrollbacks: [_]usize = [0, 3, 12, 2_000]
+        var h = Host.new(
+            2 + rng->below(usize(40)),
+            1 + rng->below(usize(10)),
+            scrollbacks[round % 4],
+        )
+        var history = "${h.terminal.columns()}x${h.terminal.rows()}"
+        for number in 0..<usize(12) {
+            let part: String = session_part(mut rng, number)
+            history->append("\n${part:?}")
+            h->feed(part)
+            for _ in 0..<rng->below(usize(3)) {
+                let columns: usize = 2 + rng->below(usize(40))
+                let rows: usize = 1 + rng->below(usize(10))
+                h->resize(columns, rows, history)
+                history->append(" ${columns}x${rows}")
+            }
+            if h.terminal.is_alternate() {
+                h->feed("\x1B[?1049l")
+            }
+            h->feed("{D;${number}}")
+        }
+        h.commands()
+    }
+}
+
+// Goes back to the prompt and draws it again, as readline does: by the width it knew.
+fn redraw(prompt: String, typed: String, columns: usize) String {
+    let rows: usize = (prompt.len() + typed.len() - 1) / columns
+    return "\r\x1B[K${"\x1B[A\r\x1B[K".repeat(rows)}{P;k=i}${prompt}{B}${typed}"
+}
+
+test "a shell that draws its prompt again keeps all output" {
+    var rng = random::PredictableGenerator.new(7)
+    for _ in 0..<usize(3_000) {
+        var h = Host.new(4 + rng->below(usize(30)), 14 + rng->below(usize(6)), 1_000)
+        h->feed("{A;redraw=last}$ {B}x\r\n{C}")
+        for _ in 0..<rng->below(usize(12)) {
+            h->feed("${"o".repeat(rng->below(usize(40)))}\r\n")
+        }
+        h->feed("last${"-".repeat(rng->below(usize(30)))}")
+        if rng->below(u32(2)) == 0 {
+            h->feed("\r\n")
+        }
+        h->feed("{D;0}{A;redraw=last}")
+        let output: String = h.last_output()
+        let prompt: String = "p".repeat(1 + rng->below(usize(6)))
+        let typed: String = "t".repeat(rng->below(usize(30)))
+        h->feed("${prompt}{B}${typed}")
+        for _ in 0..<(1 + rng->below(usize(4))) {
+            let before: usize = h.terminal.columns()
+            // The shell may be late, and see only the last of two.
+            for _ in 0..<(1 + rng->below(usize(2))) {
+                // Never to the same size: a shell isn't told of that.
+                let rows: usize = 14 + (h.terminal.rows() - 13 + rng->below(usize(5))) % 6
+                h->resize(rng->below(usize(30)) + 4, rows, prompt)
+            }
+            h->feed(redraw(prompt, typed, before))
+        }
+        testing::expect(h.last_output().trim_end() == output.trim_end())
+        let commands: List<Command> = h.marks.commands(h.terminal)
+        let start: ?kvt::Point = commands[commands.len() - 1].prompt
+        let line: usize = h.terminal.cursor().at.line
+        let from: kvt::Point = start ?? kvt::Point{ line: 0, column: 9 }
+        let shown: String = h.terminal.text(
+            kvt::Span{ from: from, to: kvt::Point{ line: line, column: 99 }, .. },
+        )
+        // After an output without a line feed the shell takes its text for shorter than it was, and
+        // leaves a row empty.
+        if from.column != 0 || shown.trim_start() != "${prompt}${typed}" {
+            panic("${prompt} ${typed}\n${h.commands()}\n${h.terminal.screen_text()}")
+        }
+    }
+}
+
+test "from where a shell draws again" {
+    let cases: [_][2]String = [
+        ["{A}$ {B}ls", "2,0"],
+        ["{A}$ ls", "2,0"],
+        ["ab{A}$ {B}ls", "2,2"],
+        ["{A;redraw=0}$ {B}ls", "-"],
+        ["{A}dir\r\n$ {B}ls", "2,0"],
+        // Ghostty's bash, then kitty's, with a prompt of two lines.
+        ["{A;redraw=last}{P;k=i}dir\r\n{P;k=s}$ {B}ls", "3,0"],
+        ["{A}dir\r\n{A;k=s}$ ls", "3,0"],
+        // A further line of what is typed.
+        ["{A;redraw=last}$ {B}a \\\r\n{P;k=s}> {B}b", "3,0"],
+        ["{A}$ {B}a \\\r\n{A;k=s}> ", "3,0"],
+        // Lines that were pasted, and one that is wrapped.
+        ["{A;redraw=last}dir\r\n$ {B}a\r\nb", "3,0"],
+        ["{A;redraw=last}123456789 $ {B}ls", "2,0"],
+        ["{A;redraw=last}123456789 $ ls", "2,0"],
+        ["{A}$ {B}ls\r\n{C}", "-"],
+        ["{A}$ {B}ls\r\n{C}{D}", "-"],
+        ["{A}$ {B}ls\x1B[H", "-"],
+        ["{A}$ {B}ls\x1B[?1049h", "-"],
+    ]
+    for case in cases {
+        var h = Host.new(8, 6, 100)
+        h->feed("{A}$ {B}x\r\n{C}\r\n{D;0}")
+        h->feed(case[0])
+        if place(h.marks.redrawn_from(h.terminal)) != case[1] {
+            panic("${case[0]:?} ${place(h.marks.redrawn_from(h.terminal))}")
+        }
+    }
+    // It may be running something.
+    var h = Host.new(8, 6, 100)
+    h->feed("{A}$ {B}x\r\n{D;0}{A}$ {B}make\r\nout")
+    testing::expect(h.marks.redrawn_from(h.terminal) == null)
+}
+
+test "marks move with a resize" {
+    var host = Host.new(8, 4, 100)
+    host->feed("{A}$ {B}echo abcdef\r\n{C}abcdef\r\n{D;0}{A}$ {B}")
+    for columns in [_]usize([4, 30, 8]) {
+        host.marks->move(host.terminal->resize_keeping(columns, 4, null))
+        let command: Command = host.marks.commands(host.terminal)[0]
+        testing::expect(
+            host.terminal.text(
+                command.output_span(host.terminal)
+                ?? kvt::Span{
+                    from: kvt::Point{ line: 0, column: 0 },
+                    to: kvt::Point{ line: 0, column: 0 },
+                    ..
+                },
+            )
+            == "abcdef\n",
+        )
+    }
+}

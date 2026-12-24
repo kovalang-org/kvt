@@ -1,0 +1,51 @@
+// What a program asked for about the keys, past the modes: the flags of kitty's keyboard protocol
+// (https://sw.kovidgoyal.net/kitty/keyboard-protocol/), and xterm's modifyOtherKeys.
+
+// Pushing onto a full stack of flags loses the oldest: it holds 12.
+const KEYBOARD_STACK: u64 = (1 << 60) - 1
+
+// The flags on for the screen in use: 1 disambiguate, 2 event types, 4 alternate keys, 8 all keys,
+// 16 text.
+pub fn (t: Terminal).keyboard_flags() u8 {
+    return u8(t.screen.keyboard & 31)
+}
+
+// xterm's modifyOtherKeys, 0 to 2.
+pub fn (t: Terminal).other_keys() u8 {
+    return t.key_level
+}
+
+// The CSI sequences about the keys: `u` with a prefix for kitty's flags, `m` and `n` for
+// XTMODKEYS, of which only modifyOtherKeys, number 4, is here.
+fn (t: mut Terminal)->keyboard_control(last: u8) {
+    if t.parser.intermediate != 0 {
+        return
+    }
+    let first: usize = t.parser.number(0, 0)
+    let prefix: u8 = t.parser.prefix
+    if last == 'u' {
+        let stack: u64 = t.screen.keyboard
+        let flags: u64 = u64(first & 31)
+        match prefix {
+            '?' => t->reply("\x1B[?${stack & 31}u")
+            '>' => t.screen.keyboard = ((stack << 5) | flags) & KEYBOARD_STACK
+            '<' => t.screen.keyboard = stack >> u64(5 * min(max(first, 1), 12))
+            _ => {
+                match t.parser.number(1, 1) {
+                    1 => t.screen.keyboard = (stack & ~31) | flags
+                    2 => t.screen.keyboard = stack | flags
+                    3 => t.screen.keyboard = stack & ~flags
+                    _ => {}
+                }
+            }
+        }
+    } else if first == 4 || t.parser.count == 0 {
+        if last == 'm' && prefix == '?' {
+            t->reply("\x1B[>4;${t.key_level}m")
+        } else if last == 'm' && prefix == '>' && t.parser.colons == 0 {
+            t.key_level = u8(min(t.parser.number(1, 0), 2))
+        } else if last == 'n' && first == 4 {
+            t.key_level = 0
+        }
+    }
+}

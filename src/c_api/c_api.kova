@@ -1,0 +1,569 @@
+// kvt for C, and for every language that calls C. c/README.md has the manner and examples.
+import kvt
+import kvt::image
+import kvt::message
+import kvt::shell
+import std::math
+import std::ptr
+import std::utf8
+
+// An argument has a value that this version doesn't know.
+export const KVT_ERROR_VALUE: i32 = -1
+
+// In place of the number of a line: there is none.
+export const KVT_NO_LINE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+// The number of the alternate screen's first line; those of the main screen are all below.
+export const KVT_ALTERNATE_LINE: u64 = 1 << 48
+
+// For the `flags` of a KvtOptions.
+export const KVT_OPTION_NO_SCROLLBACK: u64 = 1 << 0
+// The wheel sends no arrow keys on the alternate screen, until the program sets mode 1007.
+export const KVT_OPTION_NO_WHEEL_ARROWS: u64 = 1 << 1
+// Programs may name files for the terminal to show, and the host is asked for each: KVT_EVENT_IMAGE_FILE.
+// Without it they are refused, and programs send the data in their output if they can. Only with `image_bytes`.
+export const KVT_OPTION_IMAGE_FILES: u64 = 1 << 2
+
+const ALL_OPTIONS: u64 = (1 << 3) - 1
+
+// What `cursor_shape` is after `kvt_state`. DEFAULT: the program has not chosen.
+export const KVT_CURSOR_DEFAULT: u32 = 0
+export const KVT_CURSOR_BLOCK: u32 = 1
+export const KVT_CURSOR_UNDERLINE: u32 = 2
+export const KVT_CURSOR_BAR: u32 = 3
+
+// The bits of the `style` of a KvtCell. REVERSE is already in its colours; the rest, DIM and HIDDEN too,
+// is the host's to draw.
+export const KVT_STYLE_BOLD: u32 = kvt::BOLD
+export const KVT_STYLE_DIM: u32 = kvt::DIM
+export const KVT_STYLE_ITALIC: u32 = kvt::ITALIC
+export const KVT_STYLE_BLINK: u32 = kvt::BLINK
+export const KVT_STYLE_REVERSE: u32 = kvt::REVERSE
+export const KVT_STYLE_HIDDEN: u32 = kvt::HIDDEN
+export const KVT_STYLE_STRIKE: u32 = kvt::STRIKE
+export const KVT_STYLE_OVERLINE: u32 = kvt::OVERLINE
+// A selective erase leaves the character.
+export const KVT_STYLE_PROTECTED: u32 = kvt::PROTECTED
+// These three bits are one number: 0 for no underline, or one of the five below them.
+export const KVT_STYLE_UNDERLINE: u32 = 7 << UNDERLINE_SHIFT
+export const KVT_UNDERLINE_SINGLE: u32 = 1 << UNDERLINE_SHIFT
+export const KVT_UNDERLINE_DOUBLE: u32 = 2 << UNDERLINE_SHIFT
+export const KVT_UNDERLINE_CURLY: u32 = 3 << UNDERLINE_SHIFT
+export const KVT_UNDERLINE_DOTTED: u32 = 4 << UNDERLINE_SHIFT
+export const KVT_UNDERLINE_DASHED: u32 = 5 << UNDERLINE_SHIFT
+// The underline has a colour other than the text's: `kvt_underline_color` tells it.
+export const KVT_STYLE_UNDERLINE_COLOR: u32 = 1 << 12
+// The cell belongs to a hyperlink: `kvt_link` gives its address.
+export const KVT_STYLE_LINK: u32 = 1 << 13
+// The background is the default one, which some windows make transparent.
+export const KVT_STYLE_DEFAULT_BACKGROUND: u32 = 1 << 14
+// The character takes this cell and the next, which has SECOND_HALF and no text.
+export const KVT_STYLE_WIDE: u32 = 1 << 15
+export const KVT_STYLE_SECOND_HALF: u32 = 1 << 16
+// The character has more code points than the one in `text`: `kvt_cell_text` gives all.
+export const KVT_STYLE_CLUSTER: u32 = 1 << 17
+
+const UNDERLINE_SHIFT: u32 = 9
+
+// Places of colours beside the palette's 0 to 255: of text, of what is behind it, of the cursor.
+export const KVT_COLOR_FOREGROUND: u32 = 256
+export const KVT_COLOR_BACKGROUND: u32 = 257
+export const KVT_COLOR_CURSOR: u32 = 258
+
+export struct KvtOptions {
+    columns: u32,
+    rows: u32,
+    scrollback_lines: u64,
+    scrollback_bytes: u64,
+    sequence_bytes: u64,
+    flags: u64,
+    image_bytes: u64,
+}
+
+export struct KvtState {
+    look: u64,
+    top_line: u64,
+    oldest_line: u64,
+    cursor_line: u64,
+    cursor_column: u32,
+    columns: u32,
+    rows: u32,
+    cursor_shape: u32,
+    cursor_is_visible: u32,
+    cursor_is_blinking: u32,
+    is_alternate: u32,
+    is_updating: u32,
+    images_version: u64,
+}
+
+const OPTIONS_WORDS: usize = 12
+
+const STATE_WORDS: usize = 18
+
+export struct KvtCell {
+    text: u32,
+    foreground: u32,
+    background: u32,
+    style: u32,
+}
+
+export struct KvtPoint {
+    line: u64,
+    column: u64,
+}
+
+// A terminal, with what its host would else have to keep: what waits to be taken, the pieces of a
+// notification and where the shell's prompts are.
+struct Kvt {
+    terminal: kvt::Terminal,
+    reader: message::Reader,
+    marks: shell::Marks,
+    // Of the last resize.
+    moves: ?kvt::Moves = null,
+    last_look: u64 = 0,
+    // What the program is to be sent, of which the first `sent` bytes are.
+    output: String = "",
+    sent: usize = 0,
+    // The most bytes of output that are taken from the terminal, and of events.
+    limit: usize,
+    // Those that wait, and the one whose details are asked for.
+    events: List<Event> = List<Event>.new(),
+    current: ?Event = null,
+    event_bytes: usize = 0,
+    // Which of the events that come once at most are waiting.
+    noted: u32 = 0,
+    // What `kvt_dump` made.
+    text: String = "",
+    host_name: String = "",
+    // Null for a host that shows none.
+    images: ?image::Images = null,
+    asks_for_files: bool = false,
+    // The file a program named that the host hasn't answered yet, and the program's output after that, of
+    // which `rest_from` bytes are read.
+    file: ?image::File = null,
+    rest: List<u8> = List<u8>.new(),
+    rest_from: usize = 0,
+}
+
+// Makes a terminal, which `kvt_free` frees: after that its pointer must not be used. `options` may be
+// NULL, for the defaults; else `options_size` is `sizeof *options`, and a field that is 0 stands for
+// its default:
+// - columns, rows: 80 and 24. More than 32,767 counts as that.
+// - scrollback_lines, scrollback_bytes: 10,000 and 64 MiB. The scrollback keeps no more than either
+//   allows. As many bytes again are for styles, links and characters of several code points.
+// - sequence_bytes: 1 MiB. The most text of one OSC sequence, and of the answers and of the events
+//   that wait to be taken. What is longer, or comes after that, is dropped.
+// - flags: the bits KVT_OPTION_..., joined with `|`.
+// - image_bytes: 0, and images are skipped. Else those of kitty's graphics protocol are kept, for
+//   `kvt_pictures`, in as many bytes at most; KVT_IMAGE_BYTES is what kitty allows. The oldest go first.
+// Returns NULL if `options` has a bit or a field that this version doesn't know.
+//
+// One thread at a time may use a terminal; threads with one each need no lock. No pointer the library
+// is given is used after the call, and it gives none but this one and that of `kvt_image`. NULL where a
+// comment doesn't allow it ends the process with a message, except as a text of length 0.
+//
+// A line has a number and keeps it while it is on the screen or in the scrollback: scrolling moves
+// the `top_line` of `kvt_state`, and only a resize gives lines other numbers. So a KvtPoint, a line
+// and a column from 0, stays on its text. Any number may be asked for: a line that isn't kept is
+// empty.
+export fn kvt_new(options: ?Ptr<KvtOptions>, options_size: usize) ?Kvt {
+    var o = KvtOptions{
+        columns: 0,
+        rows: 0,
+        scrollback_lines: 0,
+        scrollback_bytes: 0,
+        sequence_bytes: 0,
+        flags: 0,
+        image_bytes: 0,
+    }
+    if options != null {
+        let place: Ptr<KvtOptions> = ptr::of(mut o)
+        if !take_struct(place, OPTIONS_WORDS, options, options_size) {
+            return null
+        }
+    }
+    if (o.flags & ~ALL_OPTIONS) != 0 {
+        return null
+    }
+    let defaults = kvt::Options{ .. }
+    var lines: usize = or_default(o.scrollback_lines, defaults.scrollback_lines)
+    if (o.flags & KVT_OPTION_NO_SCROLLBACK) != 0 {
+        lines = 0
+    }
+    let limit: usize = or_default(o.sequence_bytes, defaults.sequence_bytes)
+    let images: ?image::Images
+    if o.image_bytes == 0 {
+        images = null
+    } else {
+        images = image::Images.new(or_default(o.image_bytes, 0))
+    }
+    return Kvt{
+        terminal: kvt::Terminal.new(
+            kvt::Options{
+                columns: or_default(u64(o.columns), defaults.columns),
+                rows: or_default(u64(o.rows), defaults.rows),
+                scrollback_lines: lines,
+                scrollback_bytes: or_default(o.scrollback_bytes, defaults.scrollback_bytes),
+                sequence_bytes: limit,
+                wheel_sends_arrows: (o.flags & KVT_OPTION_NO_WHEEL_ARROWS) == 0,
+            },
+        ),
+        reader: message::Reader.new(),
+        marks: shell::Marks.new(),
+        limit: limit,
+        images: own images,
+        asks_for_files: (o.flags & KVT_OPTION_IMAGE_FILES) != 0,
+        ..
+    }
+}
+
+// More than any memory, and far enough from what 64 bits hold to add to.
+const MAX_LIMIT: u64 = 1 << 48
+
+fn or_default(value: u64, default_value: usize) usize {
+    if value == 0 {
+        return default_value
+    }
+    return usize(math::min(value, MAX_LIMIT))
+}
+
+export fn kvt_free(t: own ?Kvt) {}
+
+// Reads what the program wrote, as it comes: it may be cut anywhere. Afterwards there may be output
+// for the program (`kvt_output`) and events (`kvt_next_event`).
+// All bytes are taken, also where KVT_EVENT_IMAGE_FILE has to be answered first: then the rest waits.
+export fn kvt_feed(t: mut Kvt, bytes: String) {
+    if t.images == null {
+        t.terminal->feed(bytes)
+        t->collect()
+    } else {
+        t->feed_images(bytes)
+    }
+}
+
+// Copies what is to be written to the program: the terminal's answers, and what `kvt_key`,
+// `kvt_mouse`, `kvt_paste` and `kvt_focus` added. As much of it as `buf_size` bytes hold; returns the
+// length of the whole. `buf` may be NULL if `buf_size` is 0. It stays until `kvt_output_sent`.
+export fn kvt_output(t: mut Kvt, buf: ?AnyPtr, buf_size: usize) usize {
+    t->take_replies()
+    return copy_out(t.output[t.sent..], buf, buf_size)
+}
+
+// Forgets the first `count` bytes of the output, as they were written.
+export fn kvt_output_sent(t: mut Kvt, count: usize) {
+    t.sent += math::min(count, t.output.len() - t.sent)
+    if t.sent == t.output.len() {
+        t.output->clear()
+        t.sent = 0
+    } else if t.sent > t.output.len() / 2 {
+        // What is moved is less than what was sent since the last time.
+        t.output = t.output[t.sent..].clone()
+        t.sent = 0
+    }
+}
+
+// Those of a host that takes no output stay in the terminal, which drops what is too much.
+fn (t: mut Kvt)->take_replies() {
+    if t.output.len() - t.sent < t.limit {
+        t.output->append(t.terminal->take_replies())
+    }
+}
+
+// Changes the size; tell the process its new one afterwards. A side outside 1 to 32,767 is
+// brought into it. Lines that were cut at the edge are put together and cut anew, and a prompt that the
+// shell marked is emptied, as the shell draws it again. Lines may get other numbers: ask `kvt_moved` for
+// every place you keep.
+export fn kvt_resize(t: mut Kvt, columns: u32, rows: u32) {
+    t->collect()
+    let redrawn_from: ?kvt::Point = t.marks.redrawn_from(t.terminal)
+    let moves: kvt::Moves
+    if t.images == null {
+        moves = t.terminal->resize_keeping(usize(columns), usize(rows), redrawn_from)
+    } else {
+        moves = t.images->resize(mut t.terminal, usize(columns), usize(rows), redrawn_from)
+    }
+    t.marks->move(moves)
+    for event in mut t.events {
+        event.at = moves.point(event.at)
+    }
+    if t.current != null {
+        t.current.at = moves.point(t.current.at)
+    }
+    t.moves = own moves
+}
+
+// Where a place from before the last `kvt_resize` is after it. If its line is gone, that is at a line
+// that isn't kept. Ask once for each place, before the next resize.
+export fn kvt_moved(t: Kvt, point: KvtPoint) KvtPoint {
+    if t.moves == null {
+        return point
+    }
+    return from_point(t.moves.point(point.to_point()))
+}
+
+// Writes what a window needs for a frame, besides the cells, to `state`, of which `state_size` is
+// `sizeof *state`. Fields this version doesn't know become 0.
+// - look: the number of the last `kvt_look`, 0 before the first.
+// - top_line, oldest_line: the screen is the `rows` lines from `top_line` on, and the scrollback lies
+//   between `oldest_line` and that.
+// - cursor_line, cursor_column; cursor_shape: one of KVT_CURSOR_...
+// - cursor_is_visible, cursor_is_blinking: 1 or 0, as the next two.
+// - is_alternate: whether the alternate screen is in use.
+// - is_updating: whether the program is in the middle of an update (mode 2026). Don't draw then, but wait
+//   no longer than a tenth of a second or so.
+// - images_version: another number whenever `kvt_pictures` may give something else for the same lines of
+//   the same text. 0 without images.
+export fn kvt_state(t: Kvt, state: Ptr<KvtState>, state_size: usize) {
+    let cursor: kvt::Cursor = t.terminal.cursor()
+    let shape: u32
+    match cursor.shape {
+        kvt::CursorShape.Default => shape = KVT_CURSOR_DEFAULT
+        kvt::CursorShape.Block => shape = KVT_CURSOR_BLOCK
+        kvt::CursorShape.Underline => shape = KVT_CURSOR_UNDERLINE
+        kvt::CursorShape.Bar => shape = KVT_CURSOR_BAR
+    }
+    let version: u64
+    if t.images == null {
+        version = 0
+    } else {
+        version = t.images.version()
+    }
+    var now = KvtState{
+        look: t.last_look,
+        top_line: u64(t.terminal.top_line()),
+        oldest_line: u64(t.terminal.oldest_line()),
+        cursor_line: u64(cursor.at.line),
+        cursor_column: u32(cursor.at.column),
+        columns: u32(t.terminal.columns()),
+        rows: u32(t.terminal.rows()),
+        cursor_shape: shape,
+        cursor_is_visible: u32(cursor.is_visible),
+        cursor_is_blinking: u32(cursor.is_blinking),
+        is_alternate: u32(t.terminal.is_alternate()),
+        is_updating: u32(t.terminal.has_mode(2026)),
+        images_version: version,
+    }
+    let place: Ptr<KvtState> = ptr::of(mut now)
+    give_struct(state, state_size, place, STATE_WORDS)
+}
+
+// Looks at what is on the screen now, for `kvt_has_changed`, and returns the number of this look. Once
+// for each frame is enough: it costs some 3 us for 80 by 24.
+export fn kvt_look(t: mut Kvt) u64 {
+    t.last_look = t.terminal->look()
+    return t.last_look
+}
+
+// Whether the last look found the line other than the look of number `since` had, 0 for before the
+// first. Lines that only moved up with the text have not changed, so if `top_line` is another than at
+// the last frame, all rows are to be drawn, or moved. The cursor is not part of a line, and other
+// colours are told by KVT_EVENT_COLORS.
+export fn kvt_has_changed(t: Kvt, line: u64, since: u64) bool {
+    return t.terminal.has_changed(usize(line), since)
+}
+
+// Copies the cells of a line, the first `cells_count` of them, and returns how many it has: the
+// terminal's columns, or 0 if it isn't kept, or is an empty one of the screen that isn't in use. `cells`
+// may be NULL if `cells_count` is 0. A cell has all that most need to draw it:
+// - text: a code point, or 0 for an empty cell and for one that only holds a place for an image.
+// - foreground, background: 0xRRGGBB, worked out from the palette and what is reversed.
+// - style: the bits KVT_STYLE_...
+export fn kvt_cells(t: Kvt, line: u64, cells: ?Ptr<KvtCell>, cells_count: usize) usize {
+    let at: usize = usize(line)
+    if !t.keeps(at) {
+        return 0
+    }
+    let columns: usize = t.terminal.columns()
+    if cells == null {
+        return columns
+    }
+    let count: usize = math::min(columns, cells_count)
+    let stored: []kvt::Cell = t.terminal.cells(at)
+    let used: usize = math::min(count, stored.len())
+    var styled: KvtCell = t.styled(kvt::Style{ .. })
+    for x in used..<count {
+        ptr::write(ptr::add(cells, x), styled)
+    }
+    for x, cell in stored[..<used] {
+        if x == 0 || !cell.has_style_of(stored[x - 1]) {
+            styled = t.styled(t.terminal.style(cell))
+            if t.terminal.link(cell) != null {
+                styled.style |= KVT_STYLE_LINK
+            }
+        }
+        var text: u32 = cell.character()
+        var style: u32 = styled.style
+        let width: usize = cell.columns()
+        if width == 2 {
+            style |= KVT_STYLE_WIDE
+        } else if width == 0 {
+            style |= KVT_STYLE_SECOND_HALF
+        }
+        if text == 0 && !cell.is_empty() {
+            style |= KVT_STYLE_CLUSTER
+            text = first_code_point(t.text_of(cell))
+        }
+        ptr::write(
+            ptr::add(cells, x),
+            KvtCell{
+                text: text,
+                foreground: styled.foreground,
+                background: styled.background,
+                style: style,
+            },
+        )
+    }
+    if t.images != null {
+        for x in 0..<used {
+            hide_placeholder(ptr::add(cells, x))
+        }
+    }
+    return columns
+}
+
+fn hide_placeholder(place: Ptr<KvtCell>) {
+    var cell: KvtCell = ptr::read(place)
+    if cell.text == image::PLACEHOLDER {
+        cell.text = 0
+        cell.style &= ~KVT_STYLE_CLUSTER
+        ptr::write(place, cell)
+    }
+}
+
+// Of the screen that isn't in use an empty line can't be told from one that isn't kept.
+fn (t: Kvt).keeps(line: usize) bool {
+    if (line >= kvt::ALTERNATE) != t.terminal.is_alternate() {
+        return t.terminal.cells(line).len() != 0
+    }
+    return line >= t.terminal.oldest_line() && line < t.terminal.top_line() + t.terminal.rows()
+}
+
+fn first_code_point(text: String) u32 {
+    let first: ?utf8::Decoded = utf8::get(text, 0)
+    if first == null {
+        return 0
+    }
+    return first.code_point
+}
+
+// A cell without text in a style.
+fn (t: Kvt).styled(style: kvt::Style) KvtCell {
+    let colors: kvt::Colors = t.terminal.colors(style)
+    var bits: u32 = style.attrs & (KVT_STYLE_UNDERLINE | (KVT_STYLE_PROTECTED * 2 - 1))
+    if style.line != 0 {
+        bits |= KVT_STYLE_UNDERLINE_COLOR
+    }
+    if style.bg == 0 && style.has(kvt::REVERSE) == t.terminal.has_mode(5) {
+        bits |= KVT_STYLE_DEFAULT_BACKGROUND
+    }
+    return KvtCell{ text: 0, foreground: colors.text, background: colors.background, style: bits }
+}
+
+// Copies the character of a cell in UTF-8, as `kvt_output` does: a space for an empty cell, nothing for
+// a second half.
+export fn kvt_cell_text(t: Kvt, line: u64, column: u32, buf: ?AnyPtr, buf_size: usize) usize {
+    let cell: ?kvt::Cell = t.terminal.cells(usize(line)).get(usize(column))
+    if cell == null {
+        return copy_out(" ", buf, buf_size)
+    }
+    let text: String = t.text_of(cell)
+    if t.images != null && first_code_point(text) == image::PLACEHOLDER {
+        return copy_out(" ", buf, buf_size)
+    }
+    return copy_out(text, buf, buf_size)
+}
+
+fn (t: Kvt).text_of(cell: kvt::Cell) String {
+    var text = ""
+    t.terminal.append_text(cell, mut text)
+    return text
+}
+
+// The colour of a cell's underline, 0xRRGGBB.
+export fn kvt_underline_color(t: Kvt, line: u64, column: u32) u32 {
+    let cell: ?kvt::Cell = t.terminal.cells(usize(line)).get(usize(column))
+    if cell == null {
+        return t.terminal.color(kvt::FOREGROUND)
+    }
+    return t.terminal.colors(t.terminal.style(cell)).underline
+}
+
+// Copies the address of the hyperlink a cell belongs to, as `kvt_output` does. Returns 0 if there is
+// none.
+export fn kvt_link(t: Kvt, line: u64, column: u32, buf: ?AnyPtr, buf_size: usize) usize {
+    let cell: ?kvt::Cell = t.terminal.cells(usize(line)).get(usize(column))
+    if cell == null {
+        return 0
+    }
+    return copy_out(t.terminal.link(cell) ?? "", buf, buf_size)
+}
+
+// Whether the text goes on in the next line because it was cut at the edge.
+export fn kvt_is_wrapped(t: Kvt, line: u64) bool {
+    return t.terminal.is_wrapped(usize(line))
+}
+
+// Copies what the program calls its window, as `kvt_output` does.
+export fn kvt_title(t: Kvt, buf: ?AnyPtr, buf_size: usize) usize {
+    return copy_out(t.terminal.title(), buf, buf_size)
+}
+
+// Whether a DEC private mode is on, one of `CSI ? number h`.
+export fn kvt_has_mode(t: Kvt, number: u32) bool {
+    return t.terminal.has_mode(usize(number))
+}
+
+// Sets one of the user's colours, by its number in the palette or one of KVT_COLOR_...; any other is
+// left out. What the program sets lies over it. Do it before the first `kvt_feed`, as programs ask.
+export fn kvt_set_color(t: mut Kvt, place: u32, rgb: u32) {
+    t.terminal->set_color(usize(place), rgb)
+}
+
+// The colour at such a place as it is now, 0xRRGGBB.
+export fn kvt_color(t: Kvt, place: u32) u32 {
+    return t.terminal.color(usize(place))
+}
+
+fn copy_out(text: String, buf: ?AnyPtr, buf_size: usize) usize {
+    let n: usize = math::min(text.len(), buf_size)
+    ptr::copy(buf, text.bytes()[0..<n])
+    return text.len()
+}
+
+fn (point: KvtPoint).to_point() kvt::Point {
+    return kvt::Point{ line: usize(point.line), column: usize(point.column) }
+}
+
+fn from_point(point: kvt::Point) KvtPoint {
+    return KvtPoint{ line: u64(point.line), column: u64(point.column) }
+}
+
+// Fills a struct of ours, of `words` times 4 bytes, from one of the host's. False if that is a later
+// one and uses what is new in it.
+fn take_struct(to: AnyPtr, words: usize, from: AnyPtr, from_size: usize) bool {
+    let ours: Ptr<u32> = ptr::cast(to)
+    let theirs: Ptr<u32> = ptr::cast(from)
+    for i in 0..<(from_size / 4) {
+        let word: u32 = ptr::read(ptr::add(theirs, i))
+        if i < words {
+            ptr::write(ptr::add(ours, i), word)
+        } else if word != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// The other way. An older host gets the fields it knows.
+fn give_struct(to: AnyPtr, to_size: usize, from: AnyPtr, words: usize) {
+    let theirs: Ptr<u32> = ptr::cast(to)
+    let ours: Ptr<u32> = ptr::cast(from)
+    for i in 0..<(to_size / 4) {
+        let word: u32
+        if i < words {
+            word = ptr::read(ptr::add(ours, i))
+        } else {
+            word = 0
+        }
+        ptr::write(ptr::add(theirs, i), word)
+    }
+}

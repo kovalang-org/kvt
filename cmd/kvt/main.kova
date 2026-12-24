@@ -1,0 +1,73 @@
+import kvt
+import std
+import std::fs
+import std::stderr
+
+const PIECE: usize = 65_536
+
+const USAGE: String = """
+    usage: kvt COLUMNS ROWS FILE [-s | -q]
+
+    Feeds FILE to a terminal and prints the screen: the text of each row, then the cursor's row
+    and column, from 0.
+
+      -s  one line a cell: row, column, width, code points in hex, foreground, background and
+          attributes
+      -q  prints nothing
+
+    """
+
+enum Output implements std::Equality {
+    Text,
+    Cells,
+    Nothing,
+}
+
+fn main(args: []String, io: std::Io) u8!std::IoError {
+    let columns: ?usize = usize.parse(args.get(1) ?? "")
+    let rows: ?usize = usize.parse(args.get(2) ?? "")
+    let output: ?Output = read_output(args)
+    if columns == null || rows == null || output == null {
+        stderr::print(USAGE, io)
+        return 2
+    }
+    var terminal = kvt::Terminal.new(kvt::Options{ columns: columns, rows: rows, .. })
+    var file: fs::FileReader = try fs::FileReader.open(args[3], io)
+    var buffer = List<u8>.filled(PIECE, 0)
+    for let piece = try file->read(mut buffer, io) {
+        terminal->feed(piece)
+        terminal->take_replies()
+        terminal->take_events()
+    }
+    if output == Output.Nothing {
+        return 0
+    }
+    var out = std::BufferedWriter<fs::FileWriter>.new(fs::FileWriter.stdout(io))
+    let top: usize = terminal.top_line()
+    for line in top..<(top + terminal.rows()) {
+        if output == Output.Cells {
+            try out->write(terminal.describe_line(line), io)
+        } else {
+            try out->write(terminal.line_text(line), io)
+            try out->write("\n", io)
+        }
+    }
+    let at: kvt::Point = terminal.cursor().at
+    try out->write("cursor ${at.line - top} ${at.column}\n", io)
+    try (own out).finish(io)
+    return 0
+}
+
+fn read_output(args: []String) ?Output {
+    if args.len() == 4 {
+        return Output.Text
+    }
+    if args.len() != 5 {
+        return null
+    }
+    match args[4] {
+        "-s" => return Output.Cells
+        "-q" => return Output.Nothing
+        _ => return null
+    }
+}

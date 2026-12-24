@@ -1,0 +1,110 @@
+// How many columns a character takes, and which code points make one character together.
+//
+// Both are as `std::unicode` has them for a string (`width`, and `graphemes` by UAX #29), but for three
+// things, which let text be printed without a look at the character before it:
+//
+// - A code point without columns belongs to the character before it, also a zero-width space.
+// - U+0600 and the other prepended marks don't draw in what comes after them. So ASCII never joins.
+// - A Hangul syllable never joins, also not a lone leading jamo.
+//
+// `properties` gives a code point's kind: bits 0 and 1 are its columns, bits 2 and 3 how it joins:
+// 0 never, else as below, and 2 for jamos and regional indicators, where the rules decide.
+import std::unicode
+import std::utf8
+
+const COLUMNS: u8 = 3
+
+const JOINING: u8 = 3 << 2
+
+const ALWAYS: u8 = 1 << 2
+
+// An emoji, or a consonant of an Indic script: only a character that ends in a joiner or a mark can
+// take it in.
+const AFTER_JOINED: u8 = 3 << 2
+
+pub fn properties(code_point: u32) u8 {
+    if code_point >= 0x20000 {
+        return above(code_point)
+    }
+    let block: usize = usize(BLOCK_OF[usize(code_point >> 7)])
+    return BLOCKS[(block << 7) | usize(code_point & 127)] & 15
+}
+
+// The planes past the table hold ideographs, tags and variation selectors.
+fn above(code_point: u32) u8 {
+    if code_point < 0x40000 {
+        return 2 - u8((code_point & 0xFFFF) >= 0xFFFE)
+    }
+    if (
+        (code_point >= 0xE0020 && code_point < 0xE0080)
+        || (code_point >= 0xE0100 && code_point < 0xE01F0)
+        || code_point == 0xE0001
+    ) {
+        return ALWAYS
+    }
+    return 1
+}
+
+// The columns of a code point on its own, 0 to 2.
+pub fn columns(kind: u8) usize {
+    return usize(kind & COLUMNS)
+}
+
+// Whether a code point of this kind can be part of the character before it. Then
+// `joins` has to look at the text; false for nearly all.
+pub fn may_join(kind: u8) bool {
+    return kind > COLUMNS
+}
+
+// Whether a code point of this kind belongs to any character before it: then `joins` needs no text.
+pub fn joins_always(kind: u8) bool {
+    return (kind & JOINING) == ALWAYS
+}
+
+// Whether a code point of this kind can only join a character that ends in a joiner or a mark, so
+// never one that is a single code point for which `may_join` is false or this is true.
+pub fn joins_only_joined(kind: u8) bool {
+    return (kind & JOINING) == AFTER_JOINED
+}
+
+// Whether a code point of this kind can belong to a character that ends in `last`. If it can't,
+// `joins` needs no text.
+pub fn can_follow(last: u32, kind: u8) bool {
+    if joins_always(kind) {
+        return true
+    }
+    // Nothing below U+0300 joins or takes in more than that.
+    if last < 0x300 {
+        return false
+    }
+    return (kind & JOINING) != AFTER_JOINED || may_join(properties(last))
+}
+
+// Whether `code_point`, for which `may_join` holds, belongs to the last character of `text`.
+pub fn joins(text: String, code_point: u32) bool {
+    let last: ?utf8::Decoded = utf8::get_before(text, text.len())
+    let kind: u8 = properties(code_point)
+    if last == null || !can_follow(last.code_point, kind) {
+        return false
+    }
+    if joins_always(kind) {
+        return true
+    }
+    var joined: String = text.clone()
+    utf8::push(mut joined, code_point)
+    var length: usize = 0
+    for character in unicode::graphemes(joined) {
+        length = character.len()
+    }
+    return length > joined.len() - text.len()
+}
+
+// Whether a character has two columns once `code_point`, of this kind, belongs to it, whatever it had.
+pub fn makes_wide(code_point: u32, kind: u8) bool {
+    return columns(kind) == 2 || code_point == 0xFE0F
+}
+
+// The columns of a whole character.
+pub fn cluster_columns(text: String) usize {
+    return unicode::width(text)
+}

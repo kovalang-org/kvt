@@ -1,0 +1,40 @@
+case Low
+input 123
+0|123
+cursor 0 3
+
+case 3 byte
+input \xe0\xa0\x80\xef\xbf\xbd
+0|ࠀ�
+cursor 0 2
+
+case Early termination
+input \xc2!
+0|�!
+cursor 0 2
+input \xe0!\xe0\xa0!
+0|�!�!�!
+cursor 0 6
+input \xf0!\xf0\x90!\xf0\x90\x80!
+0|�!�!�!�!�!�!
+cursor 0 12
+
+case Split write
+input \xc2\xa0
+0| 
+cursor 0 1
+input \xe0\xa0\x80
+0| ࠀ
+cursor 0 2
+input \xe0\xa0\x80
+0| ࠀࠀ
+cursor 0 3
+input \xf0\x90\x80\x80
+0| ࠀࠀ𐀀
+cursor 0 4
+input \xf0\x90\x80\x80
+0| ࠀࠀ𐀀𐀀
+cursor 0 5
+input \xf0\x90\x80\x80
+0| ࠀࠀ𐀀𐀀𐀀
+cursor 0 6

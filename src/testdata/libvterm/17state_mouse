@@ -1,0 +1,98 @@
+case DECRQM on with mouse off
+input \e[?1000$p
+cursor 0 0
+answer \e[?1000;2$y
+input \e[?1002$p
+cursor 0 0
+answer \e[?1002;2$y
+input \e[?1003$p
+cursor 0 0
+answer \e[?1003;2$y
+
+case Mouse in simple button report mode
+input \e[?1000h
+cursor 0 0
+
+case DECRQM on mouse button mode
+before \e[?1000h
+input \e[?1000$p
+cursor 0 0
+answer \e[?1000;1$y
+input \e[?1002$p
+cursor 0 0
+answer \e[?1002;2$y
+input \e[?1003$p
+cursor 0 0
+answer \e[?1003;2$y
+
+case DECRQM on mouse drag mode
+before \e[?1002h
+input \e[?1000$p
+cursor 0 0
+answer \e[?1000;2$y
+input \e[?1002$p
+cursor 0 0
+answer \e[?1002;1$y
+input \e[?1003$p
+cursor 0 0
+answer \e[?1003;2$y
+
+case DECRQM on mouse motion mode
+before \e[?1002h\e[?1000$p\e[?1002$p\e[?1003$p\e[?1003h
+input \e[?1000$p
+cursor 0 0
+answer \e[?1000;2$y
+input \e[?1002$p
+cursor 0 0
+answer \e[?1002;2$y
+input \e[?1003$p
+cursor 0 0
+answer \e[?1003;1$y
+
+case DECRQM on standard encoding mode
+before \e[?1002h\e[?1000$p\e[?1002$p\e[?1003$p\e[?1003h\e[?1000$p\e[?1002$p\e[?1003$p
+input \e[?1005$p
+cursor 0 0
+answer \e[?1005;2$y
+input \e[?1006$p
+cursor 0 0
+answer \e[?1006;2$y
+input \e[?1015$p
+cursor 0 0
+answer \e[?1015;2$y
+
+case DECRQM on UTF-8 extended encoding mode
+before \e[?1002h\e[?1000$p\e[?1002$p\e[?1003$p\e[?1003h\e[?1000$p\e[?1002$p\e[?1003$p\e[?1005$p\e[?1006$p\e[?1015$p\e[?1005h
+input \e[?1005$p
+cursor 0 0
+answer \e[?1005;1$y
+input \e[?1006$p
+cursor 0 0
+answer \e[?1006;2$y
+input \e[?1015$p
+cursor 0 0
+answer \e[?1015;2$y
+
+case DECRQM on SGR extended encoding mode
+before \e[?1002h\e[?1000$p\e[?1002$p\e[?1003$p\e[?1003h\e[?1000$p\e[?1002$p\e[?1003$p\e[?1005$p\e[?1006$p\e[?1015$p\e[?1005h\e[?1005$p\e[?1006$p\e[?1015$p\e[?1006h
+input \e[?1005$p
+cursor 0 0
+answer \e[?1005;2$y
+input \e[?1006$p
+cursor 0 0
+answer \e[?1006;1$y
+input \e[?1015$p
+cursor 0 0
+answer \e[?1015;2$y
+
+case DECRQM on rxvt extended encoding mode
+before \e[?1002h\e[?1000$p\e[?1002$p\e[?1003$p\e[?1003h\e[?1000$p\e[?1002$p\e[?1003$p\e[?1005$p\e[?1006$p\e[?1015$p\e[?1005h\e[?1005$p\e[?1006$p\e[?1015$p\e[?1006h\e[?1005$p\e[?1006$p\e[?1015$p\e[?1015h
+input \e[?1005$p
+cursor 0 0
+answer \e[?1005;2$y
+input \e[?1006$p
+cursor 0 0
+answer \e[?1006;2$y
+input \e[?1015$p
+cursor 0 0
+answer \e[?1015;1$y

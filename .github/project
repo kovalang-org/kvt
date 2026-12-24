@@ -1,0 +1,8 @@
+# Project-specific checks, sourced by CI and the archive test.
+project_tests() {
+  (cd examples && ../tools/kova test)
+}
+
+example_output() {
+  printf 'ready\n$ \n'
+}

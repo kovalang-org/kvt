@@ -1,0 +1,116 @@
+import kvt
+import std::testing
+
+fn all_lines() kvt::Span {
+    return kvt::Span{
+        from: kvt::Point{ line: 0, column: 0 },
+        to: kvt::Point{ line: usize.MAX, column: 0 },
+        ..
+    }
+}
+
+// What is inside the `pre` element, of a screen of 20 columns and one row.
+fn shown(input: String) String {
+    var t = kvt::Terminal.new(kvt::Options{ columns: 20, rows: 1, .. })
+    t->feed(input)
+    let whole: String = html(all_lines(), t)
+    let start: String = "<pre style=\"color:#e5e5e5;background:#000000\">\n"
+    testing::expect(whole.starts_with(start) && whole.ends_with("</pre>\n"))
+    return whole.trim_prefix(start).trim_suffix("</pre>\n").clone()
+}
+
+test "styles" {
+    testing::expect(
+        shown("a \x1B[1;31mb\x1B[m c  ")
+        == "a <span style=\"color:#cd0000;font-weight:bold;\">b</span> c",
+    )
+    testing::expect(
+        shown("\x1B[7ma") == "<span style=\"color:#000000;background:#e5e5e5;\">a</span>",
+    )
+    testing::expect(
+        shown("\x1B[3;4:3;9;58;5;1ma")
+        == "<span style=\"font-style:italic;text-decoration:underline line-through wavy #cd0000;\">a</span>",
+    )
+    testing::expect(shown("\x1B[53ma") == "<span style=\"text-decoration:overline;\">a</span>")
+    testing::expect(shown("\x1B[2ma") == "<span style=\"color:#727272;\">a</span>")
+    testing::expect(shown("\x1B[8ma") == "<span style=\"color:#000000;\">a</span>")
+    // A background is seen without text.
+    testing::expect(shown("\x1B[44m\x1B[2X") == "<span style=\"background:#0000ee;\">  </span>")
+}
+
+test "lines" {
+    var t = kvt::Terminal.new(kvt::Options{ columns: 4, rows: 3, .. })
+    t->feed("\r\na一bc\r\nd")
+    testing::expect(html(all_lines(), t).ends_with(">\n\na一b\nc\nd</pre>\n"))
+    // A wide character is there whole, and a block has its columns.
+    let block = kvt::Span{
+        from: kvt::Point{ line: 1, column: 2 },
+        to: kvt::Point{ line: 3, column: 4 },
+        is_block: true,
+    }
+    testing::expect(html(block, t).ends_with(">\n一b\n\n</pre>\n"))
+    // Lines that are not there.
+    let none = kvt::Span{
+        from: kvt::Point{ line: 9, column: 0 },
+        to: kvt::Point{ line: 99, column: 0 },
+        ..
+    }
+    testing::expect(html(none, t).ends_with(">\n</pre>\n"))
+}
+
+test "nothing a program prints gets out of its place" {
+    testing::expect(shown("<b>&\"'</pre>") == "&lt;b&gt;&amp;&quot;&#39;&lt;/pre&gt;")
+    testing::expect(shown("a\u{202E}b\u{2067}\u{301}c") == "ab\u{301}c")
+    let link: String = shown(
+        "\x1B]8;;https://a.b/?x=1&y=\"><script>'\xFF\"\x1B\\<go>\x1B]8;;\x1B\\",
+    )
+    testing::expect(
+        link
+        == "<a href=\"https://a.b/?x=1&amp;y=&quot;&gt;&lt;script&gt;&#39;\u{FFFD}&quot;\" rel=\"noreferrer\" style=\"color:inherit;\">&lt;go&gt;</a>",
+    )
+    var t = kvt::Terminal.new(kvt::Options{ columns: 20, rows: 1, .. })
+    t->feed("\x1B]2;</title><script>\xC3\x07")
+    testing::expect(
+        html_page(all_lines(), t).contains("<title>&lt;/title&gt;&lt;script&gt;\u{FFFD}</title>"),
+    )
+}
+
+test "only links to safe places can be clicked" {
+    for address in ["http://a", "HTTPS://a", "mailto:a@b", "ftp://a"] {
+        testing::expect(shown("\x1B]8;;${address}\x07x").starts_with("<a href=\"${address}\""))
+    }
+    let unsafe_ones: [_]String = [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        " javascript:alert(1)",
+        " http://a",
+        "data:text/html,x",
+        "vbscript:x",
+        "file:///etc/passwd",
+        "//a/b",
+        "a",
+        "http",
+        "httpx:a",
+        "\u{A0}https://a",
+        "x-man-page://ls",
+        "blob:https://a",
+        "view-source:https://a",
+    ]
+    for address in unsafe_ones {
+        testing::expect(shown("\x1B]8;;${address}\x07x") == "x")
+    }
+}
+
+test "long addresses don't make a page without bounds" {
+    var t = kvt::Terminal.new(kvt::Options{ columns: 100, rows: 200, .. })
+    // Every second character is a link.
+    t->feed("\x1B]8;;http://${"&".repeat(2_000)}\x07${"x".repeat(20_000)}\x1B]8;;\x07")
+    for row in 1..=usize(200) {
+        t->feed("\x1B[${row}H${"y\x1B[C".repeat(50)}")
+    }
+    let page: String = html(all_lines(), t)
+    testing::expect(page.len() < MAX_LINK_BYTES + 1_000_000 && page.contains("</a>y"))
+    testing::expect(page.ends_with("xyxyx</pre>\n"))
+    let codes: String = escape_codes(0, t)
+    testing::expect(codes.len() < MAX_LINK_BYTES + 1_000_000)
+}

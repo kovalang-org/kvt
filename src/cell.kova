@@ -1,0 +1,84 @@
+import std
+
+const CODE_POINT: u64 = (1 << 28) - 1
+
+const CLUSTER: u64 = 1 << 28
+
+// What is shown: a code point or a cluster.
+const CONTENT: u64 = CODE_POINT | CLUSTER
+
+const WIDE: u64 = 1 << 29
+
+const SECOND_HALF: u64 = 2 << 29
+
+// In the last column, left empty because the wide character that came next didn't fit.
+const SKIPPED: u64 = 3 << 29
+
+const WIDTH: u64 = 3 << 29
+
+// One column of a line, in 8 bytes. Its style, text and link are the terminal's to tell, until the
+// next `feed`: what it holds are numbers that change when those no longer used are forgotten.
+pub struct Cell implements std::Equality {
+    // `Cell{ bits: 0 }` is an empty one in the default style. Bits 0 to 27 are the code point,
+    // 0 for none, or with bit 28 the index of a cluster in the terminal's `Clusters`: more than
+    // memory holds. Bits 29 and 30 say what part of a character this is, bits 32 to 63 are the
+    // number of its style. Bit 31 is 0.
+    bits: u64,
+}
+
+fn (c: Cell).code_point() u32 {
+    return u32(c.bits & CODE_POINT)
+}
+
+// Whether `code_point` is the index of a cluster.
+fn (c: Cell).is_cluster() bool {
+    return (c.bits & CLUSTER) != 0
+}
+
+fn (c: Cell).is_wide() bool {
+    return (c.bits & WIDTH) == WIDE
+}
+
+fn (c: Cell).is_second_half() bool {
+    return (c.bits & WIDTH) == SECOND_HALF
+}
+
+// How many columns the character has that starts here: 2 for a wide one, whose next cell then has 0.
+pub fn (c: Cell).columns() usize {
+    if c.is_second_half() {
+        return 0
+    }
+    return 1 + usize(c.is_wide())
+}
+
+// Whether both have the same style, which costs less to ask than what it is.
+pub fn (c: Cell).has_style_of(other: Cell) bool {
+    return c.style() == other.style()
+}
+
+// Whether no character was written here, or it was erased. A space is one.
+pub fn (c: Cell).is_empty() bool {
+    return (c.bits & CONTENT) == 0
+}
+
+// The character, or 0 if there is none or it has several code points: `Terminal.append_text` gives
+// those.
+pub fn (c: Cell).character() u32 {
+    if c.is_cluster() {
+        return 0
+    }
+    return c.code_point()
+}
+
+fn (c: Cell).is_blank() bool {
+    return (c.is_empty() && !c.is_second_half()) || (c.bits & CONTENT) == u64(' ')
+}
+
+fn (c: Cell).style() u32 {
+    return u32(c.bits >> 32)
+}
+
+// An empty cell in the same style.
+fn (c: Cell).emptied() Cell {
+    return Cell{ bits: (c.bits >> 32) << 32 }
+}

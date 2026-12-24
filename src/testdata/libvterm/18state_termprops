@@ -1,0 +1,40 @@
+case Cursor visibility
+input \e[?25h\e[?25$p
+cursor 0 0
+answer \e[?25;1$y
+input \e[?25l\e[?25$p
+cursor 0 0
+answer \e[?25;2$y
+input X
+0|X
+cursor 0 1
+
+case Cursor blink
+before \e[?25h\e[?25$p\e[?25l\e[?25$p
+input \e[?12h\e[?12$p
+cursor 0 0
+answer \e[?12;1$y
+input \e[?12l\e[?12$p
+cursor 0 0
+answer \e[?12;2$y
+input X
+0|X
+cursor 0 1
+
+case Cursor shape
+before \e[?25h\e[?25$p\e[?25l\e[?25$p\e[?12h\e[?12$p\e[?12l\e[?12$p
+input \e[3 qX
+0|X
+cursor 0 1
+
+case Title
+before \e[?25h\e[?25$p\e[?25l\e[?25$p\e[?12h\e[?12$p\e[?12l\e[?12$p\e[3 q
+input \e]2;Here is my title\x07X
+0|X
+cursor 0 1
+
+case Title split write
+before \e[?25h\e[?25$p\e[?25l\e[?25$p\e[?12h\e[?12$p\e[?12l\e[?12$p\e[3 q\e]2;Here is my title\x07
+input \e]2;Here is another title\x07X
+0|X
+cursor 0 1

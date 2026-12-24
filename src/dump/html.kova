@@ -1,0 +1,201 @@
+// All text, addresses and titles come from programs that nobody has to trust: `append_escaped` is
+// the only way for them into the page.
+import kvt
+import kvt::selection
+import std::ascii
+import std::math
+import std::utf8
+
+// What a click may open. Others, such as `javascript:`, `data:` and `file:`, stay plain text.
+const SCHEMES: [_]String = ["http:", "https:", "ftp:", "mailto:"]
+
+// The lines of a span as they are on the screen, in the colours of `Terminal.colors`: a `pre`
+// element with its styles inside. A line that was cut at the edge stays cut. Blinking text doesn't
+// blink.
+//
+// Only lines of the screen in use and its scrollback are there.
+pub fn html(span: kvt::Span, terminal: kvt::Terminal) String {
+    let plain: kvt::Colors = terminal.colors(kvt::Style{ .. })
+    // A line feed at the start isn't shown, so that one after it would be lost without this.
+    var out: String = "<pre style=\"color:#${plain.text:06x};background:#${plain.background:06x}\">\n"
+    let end: usize = math::min(span.to.line, terminal.top_line() + terminal.rows() - 1) + 1
+    let first: usize = math::max(span.from.line, terminal.oldest_line())
+    var link_bytes: usize = 0
+    for line in first..<math::max(first, end) {
+        if line != first {
+            out->append("\n")
+        }
+        append_line(span, line, terminal, mut link_bytes, mut out)
+    }
+    out->append("</pre>\n")
+    return out
+}
+
+// A whole page, with the terminal's title.
+pub fn html_page(span: kvt::Span, terminal: kvt::Terminal) String {
+    var out = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>"
+    append_escaped(terminal.title(), mut out)
+    out->append("</title>\n</head>\n<body>\n${html(span, terminal)}</body>\n</html>\n")
+    return out
+}
+
+fn append_line(
+    span: kvt::Span,
+    line: usize,
+    terminal: kvt::Terminal,
+    link_bytes: mut usize,
+    out: mut String,
+) {
+    let part: selection::Columns = selection::columns(span, line, terminal)
+    let stored: []kvt::Cell = terminal.cells(line)
+    let cells: []kvt::Cell = (
+        stored[math::min(part.from, stored.len())..<math::min(part.to, stored.len())]
+    )
+    var end: usize = cells.len()
+    for end > 0 && is_unseen(cells[end - 1], terminal) {
+        end -= 1
+    }
+    var text = ""
+    for i, cell in cells[..<end] {
+        terminal.append_text(cell, mut text)
+        if i + 1 == end || !cell.has_style_of(cells[i + 1]) {
+            append_run(text, cell, terminal, mut link_bytes, mut out)
+            text->clear()
+        }
+    }
+}
+
+fn is_unseen(cell: kvt::Cell, terminal: kvt::Terminal) bool {
+    var text = ""
+    terminal.append_text(cell, mut text)
+    return text.trim().len() == 0 && cell.columns() == 1 && terminal.style(cell) == kvt::Style{ .. }
+}
+
+// Text in one style, that of the cell.
+fn append_run(
+    text: String,
+    cell: kvt::Cell,
+    terminal: kvt::Terminal,
+    link_bytes: mut usize,
+    out: mut String,
+) {
+    if text.len() == 0 {
+        return
+    }
+    let style: String = style_text(terminal.style(cell), terminal)
+    let address: ?String = terminal.link(cell)
+    if address != null && is_safe(address) && link_bytes < MAX_LINK_BYTES {
+        out->append("<a href=\"")
+        let start: usize = out.len()
+        append_escaped(address, mut out)
+        link_bytes.* += out.len() - start
+        out->append("\" rel=\"noreferrer\" style=\"color:inherit;${style}\">")
+        append_escaped(text, mut out)
+        out->append("</a>")
+    } else if style.len() == 0 {
+        append_escaped(text, mut out)
+    } else {
+        out->append("<span style=\"${style}\">")
+        append_escaped(text, mut out)
+        out->append("</span>")
+    }
+}
+
+// The CSS for what is not as in the default style.
+fn style_text(style: kvt::Style, terminal: kvt::Terminal) String {
+    let plain: kvt::Colors = terminal.colors(kvt::Style{ .. })
+    var colors: kvt::Colors = terminal.colors(style)
+    if style.has(kvt::HIDDEN) {
+        colors.text = colors.background
+        colors.underline = colors.background
+    } else if style.has(kvt::DIM) {
+        colors.text = halfway(colors.text, colors.background)
+    }
+    var out = ""
+    if colors.text != plain.text {
+        out->append("color:#${colors.text:06x};")
+    }
+    if colors.background != plain.background {
+        out->append("background:#${colors.background:06x};")
+    }
+    if style.has(kvt::BOLD) {
+        out->append("font-weight:bold;")
+    }
+    if style.has(kvt::ITALIC) {
+        out->append("font-style:italic;")
+    }
+    var lines = ""
+    if style.underline() != 0 {
+        lines->append(" underline")
+    }
+    if style.has(kvt::OVERLINE) {
+        lines->append(" overline")
+    }
+    if style.has(kvt::STRIKE) {
+        lines->append(" line-through")
+    }
+    if lines.len() == 0 {
+        return out
+    }
+    out->append("text-decoration:${lines[1..]}")
+    match style.underline() {
+        0, 1 => {}
+        2 => out->append(" double")
+        3 => out->append(" wavy")
+        4 => out->append(" dotted")
+        _ => out->append(" dashed")
+    }
+    if style.underline() != 0 && colors.underline != colors.text {
+        out->append(" #${colors.underline:06x}")
+    }
+    out->append(";")
+    return out
+}
+
+// The colour between two, for dim text.
+fn halfway(a: u32, b: u32) u32 {
+    return ((a & 0xFEFEFE) >> 1) + ((b & 0xFEFEFE) >> 1)
+}
+
+// Whether the address starts with one of `SCHEMES`. A browser drops blanks and control characters
+// before a scheme, and tabs in it: with those it is none of them here.
+fn is_safe(address: String) bool {
+    for scheme in SCHEMES {
+        if (
+            address.len() >= scheme.len()
+            && ascii::equal_ignore_case(address[..<scheme.len()], scheme)
+        ) {
+            return true
+        }
+    }
+    return false
+}
+
+// For text and for attributes in double quotes. What is no UTF-8 becomes U+FFFD, so that no reader can
+// take a quote for a part of a character. The marks that turn the direction of text are left out: they
+// would show what comes after them in another order than the terminal does.
+fn append_escaped(text: String, out: mut String) {
+    for code_point in utf8::code_points(text) {
+        if code_point >= 0x80 {
+            if !is_turning(code_point) {
+                utf8::push(mut out, code_point)
+            }
+            continue
+        }
+        match u8(code_point) {
+            '&' => out->append("&amp;")
+            '<' => out->append("&lt;")
+            '>' => out->append("&gt;")
+            '"' => out->append("&quot;")
+            '\'' => out->append("&#39;")
+            _ => out->push(u8(code_point))
+        }
+    }
+}
+
+fn is_turning(code_point: u32) bool {
+    return (
+        (code_point >= 0x202A && code_point <= 0x202E)
+        || (code_point >= 0x2066 && code_point <= 0x2069)
+    )
+}

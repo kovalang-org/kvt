@@ -1,0 +1,180 @@
+import kvt
+import std
+import std::math
+import std::utf8
+
+pub const LEFT_BUTTON: u8 = 1
+
+pub const MIDDLE_BUTTON: u8 = 2
+
+pub const RIGHT_BUTTON: u8 = 3
+
+pub const WHEEL_UP: u8 = 4
+
+pub const WHEEL_DOWN: u8 = 5
+
+pub const WHEEL_LEFT: u8 = 6
+
+pub const WHEEL_RIGHT: u8 = 7
+
+pub enum MouseAction implements std::Equality {
+    Press,
+    Release,
+    Move,
+}
+
+pub struct MouseEvent {
+    pub action: MouseAction,
+    // The button pressed or released, or for a move the one held: a constant such as
+    // `LEFT_BUTTON`, or 8 to 11 for those at the side. 0 for none.
+    pub button: u8,
+    // Of a key's only Shift, Alt and Ctrl are sent.
+    pub modifiers: u8 = 0,
+    // The cell the pointer is in, from 0.
+    pub row: usize,
+    pub column: usize,
+    // The pixel it is on, from 0 at the first cell's corner; only mode 1016 needs it.
+    pub x: usize = 0,
+    pub y: usize = 0,
+    // False for a move in the cell of the event before, which only mode 1016 sends.
+    pub is_new_cell: bool = true,
+}
+
+// Appends what the terminal sends for the event, which is nothing unless the program asked for it.
+// While Shift is held most terminals keep the mouse to themselves, to select text.
+//
+// On the alternate screen the wheel sends an arrow key for each press if the program didn't ask for
+// the mouse and mode 1007 is on: give a press for each line to scroll. If the wheel sends nothing on
+// the main screen, scroll your own view.
+pub fn (e: MouseEvent).append(terminal: kvt::Terminal, out: mut String) {
+    // As the X10 had it: neither releases nor modifiers.
+    let is_press_only: bool = terminal.has_mode(9)
+    let has_moves: bool = terminal.has_mode(1003)
+    let has_drags: bool = has_moves || terminal.has_mode(1002)
+    let has_buttons: bool = has_drags || terminal.has_mode(1000)
+    let is_pixels: bool = terminal.has_mode(1016)
+    let is_wheel: bool = e.button >= WHEEL_UP && e.button <= WHEEL_RIGHT
+    if e.button > 11 {
+        return
+    }
+    if is_wheel && !has_buttons && !is_press_only && !terminal.has_mode(1001) {
+        e.append_arrow(terminal, mut out)
+        return
+    }
+    match e.action {
+        MouseAction.Press => {
+            if e.button == 0 || !(has_buttons || (is_press_only && e.button <= RIGHT_BUTTON)) {
+                return
+            }
+        }
+        MouseAction.Release => {
+            if e.button == 0 || is_wheel || !has_buttons {
+                return
+            }
+        }
+        MouseAction.Move => {
+            let is_sent: bool = has_moves || (has_drags && e.button != 0)
+            if !is_sent || !(e.is_new_cell || is_pixels) {
+                return
+            }
+        }
+    }
+    let is_sgr: bool = is_pixels || terminal.has_mode(1006)
+    let is_release: bool = e.action == MouseAction.Release
+    var code: u32 = 3
+    if e.button != 0 && (is_sgr || !is_release) {
+        // Buttons 1 to 3 are 0 to 2, the next four 64 to 67, the last 128 to 131.
+        code = u32(e.button) - 1
+        if e.button >= 8 {
+            code += 121
+        } else if e.button >= WHEEL_UP {
+            code += 61
+        }
+    }
+    if !is_press_only {
+        // Their bits are in the order of Shift, Alt and Ctrl, two higher.
+        code += u32(e.modifiers & (SHIFT | ALT | CTRL)) << 2
+    }
+    if e.action == MouseAction.Move {
+        code += 32
+    }
+    if is_sgr {
+        let across: usize
+        let down: usize
+        if is_pixels {
+            across = e.x
+            down = e.y
+        } else {
+            across = e.column
+            down = e.row
+        }
+        out->append("\x1B[<${code};${place_number(across)};${place_number(down)}")
+        if is_release {
+            out->push('m')
+        } else {
+            out->push('M')
+        }
+        return
+    }
+    if terminal.has_mode(1015) {
+        out->append("\x1B[${code + 32};${place_number(e.column)};${place_number(e.row)}M")
+        return
+    }
+    out->append("\x1B[M")
+    if terminal.has_mode(1005) {
+        utf8::push(mut out, code + 32)
+        utf8::push(mut out, place_code(e.column, 2015))
+        utf8::push(mut out, place_code(e.row, 2015))
+    } else {
+        out->push(u8(code + 32))
+        out->push(u8(place_code(e.column, 223)))
+        out->push(u8(place_code(e.row, 223)))
+    }
+}
+
+// A turn of the wheel as an arrow key, without the modifiers held.
+fn (e: MouseEvent).append_arrow(terminal: kvt::Terminal, out: mut String) {
+    let is_vertical: bool = e.button == WHEEL_UP || e.button == WHEEL_DOWN
+    if (
+        !is_vertical
+        || e.action != MouseAction.Press
+        || !terminal.is_alternate()
+        || !terminal.has_mode(1007)
+    ) {
+        return
+    }
+    let key: u32
+    if e.button == WHEEL_UP {
+        key = UP
+    } else {
+        key = DOWN
+    }
+    // The release is sent only if the program asked for those of keys.
+    for action in [KeyAction.Press, KeyAction.Release] {
+        KeyEvent{ key: key, action: action, .. }.append("", terminal, mut out)
+    }
+}
+
+fn place_number(place: usize) usize {
+    return math::min(place, 65_534) + 1
+}
+
+// The character for a column or row; NUL stands for all from `limit` on, which have none.
+fn place_code(place: usize, limit: usize) u32 {
+    if place >= limit {
+        return 0
+    }
+    return u32(place) + 33
+}
+
+// Appends what the terminal sends when its window gets or loses the keyboard's focus.
+pub fn append_focus(is_focused: bool, terminal: kvt::Terminal, out: mut String) {
+    if !terminal.has_mode(1004) {
+        return
+    }
+    if is_focused {
+        out->append("\x1B[I")
+    } else {
+        out->append("\x1B[O")
+    }
+}

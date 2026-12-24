@@ -1,0 +1,25 @@
+size 40 10
+feed \e]133;A;redraw=last;cl=line;aid=1\x07\e]7;kitty-shell-cwd://host/home/u\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+feed echo\x20a\x20line\x20of\x20output\x20that\x20is\x20longer\x20than\x20forty\x20columns\x20are\x0D\x0A\e[?2004l\x0D\e]133;C;\x07a\x20line\x20of\x20output\x20that\x20is\x20longer\x20than\x20forty\x20columns\x20are\x0D\x0A\e]133;D;0;aid=1\x07\e]133;A;redraw=last;cl=line;aid=1\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+feed false\x0D\x0A\e[?2004l\x0D\e]133;C;\x07\e]133;D;1;aid=1\x07\e]133;A;redraw=last;cl=line;aid=1\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+feed printf\x20'no\x20line\x20feed'\x0D\x0A\e[?2004l\x0D\e]133;C;\x07no\x20line\x20feed\e]133;D;0;aid=1\x07\e]133;A;redraw=last;cl=line;aid=1\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+size 24 10
+feed \x0D\e[K\x0D\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+feed seq\x201\x2014\x0D\x0A\e[?2004l\x0D\e]133;C;\x071\x0D\x0A2\x0D\x0A3\x0D\x0A4\x0D\x0A5\x0D\x0A6\x0D\x0A7\x0D\x0A8\x0D\x0A9\x0D\x0A10\x0D\x0A11\x0D\x0A12\x0D\x0A13\x0D\x0A14\x0D\x0A\e]133;D;0;aid=1\x07\e]133;A;redraw=last;cl=line;aid=1\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+size 60 10
+feed \x0D\e[K\x0D\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+feed echo\x20again\x0D\x0A\e[?2004l\x0D\e]133;C;\x07again\x0D\x0A\e]133;D;0;aid=1\x07\e]133;A;redraw=last;cl=line;aid=1\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+size 60 16
+feed \x0D\e[K\x0D\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+feed printf\x20'\\e[?1049hfull';\x20sleep\x201;\x20read\x20x;\x20printf\x20'\\e[?1049l';\x20echo\x20back\x0D\x0A\e[?2004l\x0D\e]133;C;\x07\e[?1049hfull
+size 30 8
+feed \x0D\x0A\e[?1049lback\x0D\x0A\e]133;D;0;aid=1\x07\e]133;A;redraw=last;cl=line;aid=1\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+feed echo\x20typed\x20but\x20not\x20entered,\x20and\x20longer\x20than\x20thirty\x20columns
+size 50 8
+feed \x0D\e[K\x0D\e[A\e[K\x0D\e[A\e[K\x0D\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07echo\x20typed\x20but\x20not\x20entered,\x20and\x20longer\x20than\x20thirty\x20columns
+size 20 8
+feed \x0D\e[K\x0D\e[A\e[K\x0D\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07echo\x20typed\x20but\x20not\x20entered,\x20and\x20longer\x20than\x20thirty\x20columns
+size 70 12
+feed \x0D\e[K\x0D\e[A\e[K\x0D\e[A\e[K\x0D\e[A\e[K\x0D\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07echo\x20typed\x20but\x20not\x20entered,\x20and\x20longer\x20than\x20thirty\x20columns
+feed \x0D\x0A\e[?2004l\x0D\e]133;C;\x07typed\x20but\x20not\x20entered,\x20and\x20longer\x20than\x20thirty\x20columns\x0D\x0A\e]133;D;0;aid=1\x07\e]133;A;redraw=last;cl=line;aid=1\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07
+feed echo\x20last\x0D\x0A\e[?2004l\x0D\e]133;C;\x07last\x0D\x0A\e]133;D;0;aid=1\x07\e]133;A;redraw=last;cl=line;aid=1\x07\e[?2004h\e]133;P;k=i\x07~\x20$\x20\e]133;B\x07

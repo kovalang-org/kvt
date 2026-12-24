@@ -1,0 +1,125 @@
+// What `kvt::image` needs of a terminal, or any other reader of APC sequences that places something on
+// the text.
+import std
+import std::mem
+
+pub struct Fed {
+    // How many bytes were taken.
+    pub length: usize,
+    // Whether they end with an APC sequence: `Terminal.sequence` is its text.
+    pub is_at_sequence: bool,
+}
+
+// Takes what the program wrote as `feed` does, but no further than the end of the next APC sequence, so
+// that it can be acted on before the next byte is read. Also stops now and then where there is none: call
+// it until all is taken.
+//
+// Only an APC that is ended by `ESC \` counts, and one longer than `Options.sequence_bytes` is empty.
+pub fn (t: mut Terminal)->feed_to_sequence(bytes: []u8) Fed {
+    t->sweep_when_due()
+    let end: usize = min(bytes.len(), PIECE)
+    var i: usize = 0
+    for i < end {
+        if t.parser.state == State.Ground && t.parser.needed == 0 {
+            i = t->feed_ground(bytes[..<end], i)
+        } else if t.parser.is_in_text() {
+            i = t.parser->feed_text(bytes[..<end], i)
+        }
+        if i == end {
+            break
+        }
+        let before: State = t.parser.state
+        t->step(bytes[i])
+        i += 1
+        if before == State.Application && t.parser.state == State.Escape {
+            t.parser.state = State.ApplicationEnd
+        } else if (
+            t.parser.state == State.Skipped && bytes[i - 1] == '_' && before != State.Skipped
+        ) {
+            t.parser.state = State.Application
+        } else if (
+            before == State.ApplicationEnd && bytes[i - 1] == '\\' && t.parser.intermediate == 0
+        ) {
+            return Fed{ length: i, is_at_sequence: true }
+        }
+    }
+    return Fed{ length: i, is_at_sequence: false }
+}
+
+// The text of the sequence `feed_to_sequence` stopped at, until the next is fed.
+pub fn (t: Terminal).sequence() String in t {
+    return String.over(t.parser.text)
+}
+
+pub const MAX_TAG: u16 = 1023
+
+// Marks the row a line is on with a number from 1 to `MAX_TAG`, or takes it off with 0. The tag goes where
+// the text goes when a program moves lines within the screen. A row that is erased keeps it, a new one
+// has none, and a resize loses them.
+pub fn (t: mut Terminal)->set_tag(line: usize, tag: u16) {
+    let screen: mut Screen = mut t->screen_with(line)
+    if screen.has_line(line) {
+        let row: mut Row = mut screen->row(line -% screen.head)
+        row.flags = (row.flags & ~TAG) | ((tag & MAX_TAG) << TAG_SHIFT)
+    }
+}
+
+// The tag of the row a line is on, 0 if it has none or the line isn't kept.
+pub fn (t: Terminal).tag(line: usize) u16 {
+    let screen: Screen = t.screen_with(line)
+    if !screen.has_line(line) {
+        return 0
+    }
+    return screen.row(line -% screen.head).flags >> TAG_SHIFT
+}
+
+// Where the lines of a screen are now.
+pub struct Lines {
+    // The first line that is kept, the first on the screen, and the one after the last.
+    pub oldest: usize,
+    pub top: usize,
+    pub end: usize,
+}
+
+// The lines of the main screen or the alternate one, in use or not.
+pub fn (t: Terminal).kept_lines(is_alternate: bool) Lines {
+    let screen: Screen = t.screen_with(ALTERNATE * usize(is_alternate))
+    return Lines{
+        oldest: screen.head - screen.history,
+        top: screen.head,
+        end: screen.head + screen.height,
+    }
+}
+
+// For each screen, the main one first, the lowest line that was at its top when `CSI 2 J` cleared it since
+// the last call; `usize.MAX` if none did.
+pub fn (t: mut Terminal)->take_cleared() [2]usize {
+    let shown: usize = mem::replace(mut t.screen.cleared, usize.MAX)
+    let hidden: usize
+    if t.other != null {
+        hidden = mem::replace(mut t.other.cleared, usize.MAX)
+    } else {
+        hidden = usize.MAX
+    }
+    if t.on_alternate {
+        return [hidden, shown]
+    }
+    return [shown, hidden]
+}
+
+pub struct CellSize implements std::Equality {
+    // In pixels; 0 as long as it isn't known.
+    pub width: usize,
+    pub height: usize,
+}
+
+// Tells how large the window draws a cell. A program may ask for it, and for the size of the text area, to
+// know how large an image has to be; without it there is no answer.
+pub fn (t: mut Terminal)->set_cell_size(size: CellSize) {
+    t.cell_width = min(size.width, MAX_SIDE)
+    t.cell_height = min(size.height, MAX_SIDE)
+}
+
+pub fn (t: Terminal).cell_size() CellSize {
+    return CellSize{ width: t.cell_width, height: t.cell_height }
+}

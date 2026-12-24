@@ -1,0 +1,220 @@
+# From t/25state_input.test and t/17state_mouse.test of libvterm (MIT, LICENSE). Format:
+# src/input/input.test.kova. After `--` is what libvterm sends, where kvt sends what xterm does.
+new
+
+# Unmodified ASCII
+press a - A -> A
+press a - a -> a
+
+# Ctrl modifier on ASCII letters
+press a ctrl A -> \x01 -- \e[65;5u
+press a ctrl a -> \x01
+
+# Alt modifier on ASCII letters
+press a alt A -> \eA
+press a alt a -> \ea
+
+# Ctrl-Alt modifier on ASCII letters
+press a ctrl+alt A -> \e\x01 -- \e[65;7u
+press a ctrl+alt a -> \e\x01
+
+# Special handling of Ctrl-I
+press i - I -> I
+press i - i -> i
+press i ctrl I -> \x09 -- \e[73;5u
+press i ctrl i -> \x09 -- \e[105;5u
+press i alt I -> \eI
+press i alt i -> \ei
+press i ctrl+alt I -> \e\x09 -- \e[73;7u
+press i ctrl+alt i -> \e\x09 -- \e[105;7u
+
+# Special handling of Space
+press U+0020 - \x20 -> \x20
+press U+0020 shift \x20 -> \x20 -- \e[32;2u
+press U+0020 ctrl \x20 -> \x00
+press U+0020 shift+ctrl \x20 -> \x00 -- \e[32;6u
+press U+0020 alt \x20 -> \e\x20
+press U+0020 shift+alt \x20 -> \e\x20 -- \e[32;4u
+press U+0020 ctrl+alt \x20 -> \e\x00
+press U+0020 shift+ctrl+alt \x20 -> \e\x00 -- \e[32;8u
+
+# Cursor keys in reset (cursor) mode
+press up - - -> \e[A
+press up shift - -> \e[1;2A
+press up ctrl - -> \e[1;5A
+press up shift+ctrl - -> \e[1;6A
+press up alt - -> \e[1;3A
+press up shift+alt - -> \e[1;4A
+press up ctrl+alt - -> \e[1;7A
+press up shift+ctrl+alt - -> \e[1;8A
+
+# Cursor keys in application mode
+feed \e[?1h
+press up - - -> \eOA
+press up shift - -> \e[1;2A
+press up ctrl - -> \e[1;5A
+
+# Shift-Tab should be different
+press tab - - -> \x09
+press tab shift - -> \e[Z
+press tab ctrl - -> \x09 -- \e[9;5u
+press tab alt - -> \e\x09
+press tab ctrl+alt - -> \e\x09 -- \e[9;7u
+
+# Enter in linefeed mode
+press enter - - -> \x0d
+
+# Enter in newline mode
+feed \e[20h
+press enter - - -> \x0d\x0a
+
+# Unmodified F1 is SS3 P
+press f1 - - -> \eOP
+
+# Modified F1 is CSI P
+press f1 shift - -> \e[1;2P
+press f1 alt - -> \e[1;3P
+press f1 ctrl - -> \e[1;5P
+
+# Keypad in DECKPNM
+press keypad_0 - - -> 0
+
+# Keypad in DECKPAM
+feed \e=
+press keypad_0 - - -> \eOp
+
+# Bracketed paste mode off
+paste-start ->
+paste-end ->
+
+# Bracketed paste mode on
+feed \e[?2004h
+paste-start -> \e[200~
+paste-end -> \e[201~
+
+# Focus reporting disabled
+focus in ->
+focus out ->
+
+# Focus reporting enabled
+feed \e[?1004h
+focus in -> \e[I
+focus out -> \e[O
+new
+
+# DECRQM on with mouse off
+ask \e[?1000$p -> \e[?1000;2$y
+ask \e[?1002$p -> \e[?1002;2$y
+ask \e[?1003$p -> \e[?1003;2$y
+
+# Mouse in simple button report mode
+new
+feed \e[?1000h
+
+# Press 1
+same move 0 - 0 0 ->
+down 1 - 0 0 -> \e[M\x20\x21\x21
+
+# Release 1
+up 1 - 0 0 -> \e[M\x23\x21\x21
+
+# Ctrl-Press 1
+down 1 ctrl 0 0 -> \e[M\x30\x21\x21
+up 1 ctrl 0 0 -> \e[M\x33\x21\x21
+
+# Button 2
+down 2 - 0 0 -> \e[M\x21\x21\x21
+up 2 - 0 0 -> \e[M\x23\x21\x21
+
+# Position
+move 0 - 10 20 ->
+down 1 - 10 20 -> \e[M\x20\x35\x2b
+up 1 - 10 20 -> \e[M\x23\x35\x2b
+move 0 - 10 21 ->
+
+# Wheel events
+down 4 - 10 21 -> \e[M\x60\x36\x2b
+down 4 - 10 21 -> \e[M\x60\x36\x2b
+down 5 - 10 21 -> \e[M\x61\x36\x2b
+down 6 - 10 21 -> \e[M\x62\x36\x2b
+down 7 - 10 21 -> \e[M\x63\x36\x2b
+
+# DECRQM on mouse button mode
+ask \e[?1000$p -> \e[?1000;1$y
+ask \e[?1002$p -> \e[?1002;2$y
+ask \e[?1003$p -> \e[?1003;2$y
+
+# Drag events
+new
+feed \e[?1002h
+move 0 - 5 5 ->
+down 1 - 5 5 -> \e[M\x20\x26\x26
+move 1 - 5 6 -> \e[M\x40\x27\x26
+move 1 - 6 6 -> \e[M\x40\x27\x27
+same move 1 - 6 6 ->
+up 1 - 6 6 -> \e[M\x23\x27\x27
+move 0 - 6 7 ->
+
+# DECRQM on mouse drag mode
+ask \e[?1000$p -> \e[?1000;2$y
+ask \e[?1002$p -> \e[?1002;1$y
+ask \e[?1003$p -> \e[?1003;2$y
+
+# Non-drag motion events
+feed \e[?1003h
+move 0 - 6 8 -> \e[M\x43\x29\x27
+
+# DECRQM on mouse motion mode
+ask \e[?1000$p -> \e[?1000;2$y
+ask \e[?1002$p -> \e[?1002;2$y
+ask \e[?1003$p -> \e[?1003;1$y
+
+# Bounds checking
+move 0 - 300 300 -> \e[MC\x00\x00 -- \e[M\x43\xff\xff
+down 1 - 300 300 -> \e[M\x20\x00\x00 -- \e[M\x20\xff\xff
+up 1 - 300 300 -> \e[M#\x00\x00 -- \e[M\x23\xff\xff
+
+# DECRQM on standard encoding mode
+ask \e[?1005$p -> \e[?1005;2$y
+ask \e[?1006$p -> \e[?1006;2$y
+ask \e[?1015$p -> \e[?1015;2$y
+
+# UTF-8 extended encoding mode
+feed \e[?1005h
+down 1 - 300 300 -> \e[M\x20\xc5\x8d\xc5\x8d
+up 1 - 300 300 -> \e[M\x23\xc5\x8d\xc5\x8d
+
+# DECRQM on UTF-8 extended encoding mode
+ask \e[?1005$p -> \e[?1005;1$y
+ask \e[?1006$p -> \e[?1006;2$y
+ask \e[?1015$p -> \e[?1015;2$y
+
+# SGR extended encoding mode
+feed \e[?1006h
+down 1 - 300 300 -> \e[<0;301;301M
+up 1 - 300 300 -> \e[<0;301;301m
+
+# DECRQM on SGR extended encoding mode
+ask \e[?1005$p -> \e[?1005;2$y
+ask \e[?1006$p -> \e[?1006;1$y
+ask \e[?1015$p -> \e[?1015;2$y
+
+# rxvt extended encoding mode
+feed \e[?1015h
+down 1 - 300 300 -> \e[32;301;301M -- \e[0;301;301M
+up 1 - 300 300 -> \e[35;301;301M -- \e[3;301;301M
+
+# DECRQM on rxvt extended encoding mode
+ask \e[?1005$p -> \e[?1005;2$y
+ask \e[?1006$p -> \e[?1006;2$y
+ask \e[?1015$p -> \e[?1015;1$y
+
+# Mouse disabled reports nothing
+new
+same move 0 - 0 0 ->
+down 1 - 0 0 ->
+up 1 - 0 0 ->
+
+# DECSM can set multiple modes at once
+feed \e[?1002;1006h
+down 1 - 0 0 -> \e[<0;1;1M

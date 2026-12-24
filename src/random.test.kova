@@ -1,0 +1,358 @@
+import std::random
+import std::testing
+
+// Pieces of all a terminal reads. A `#` stands for a number, most often one near the screen's size.
+const PIECES: [_]String = [
+    "a",
+    "hello ",
+    "0123456789abcdefghij",
+    "`qxlkjm~_#",
+    "x\r\n",
+    "\r\n",
+    "\n",
+    "\r",
+    "\x08",
+    "\t",
+    "\x0B",
+    "\x0E",
+    "\x0F",
+    "\x07",
+    "\0",
+    "\x7F",
+    "\x18",
+    "\x1A",
+    "\u{4E00}",
+    "\u{4E00}\u{4E8C}\u{4E09}\u{D55C}",
+    "\u{E9}",
+    "e\u{301}",
+    "\u{1F468}\u{200D}\u{1F469}",
+    "\u{1F1E9}\u{1F1EA}",
+    "\u{2764}\u{FE0F}",
+    "\u{200D}",
+    "\u{85}",
+    "\xE4\xB8",
+    "\xF0",
+    "\xFF",
+    "\x80",
+    "\x1B7",
+    "\x1B8",
+    "\x1BD",
+    "\x1BE",
+    "\x1BH",
+    "\x1BM",
+    "\x1BN",
+    "\x1BO",
+    "\x1BZ",
+    "\x1Bc",
+    "\x1B=",
+    "\x1B>",
+    "\x1Bn",
+    "\x1Bo",
+    "\x1B|",
+    "\x1B}",
+    "\x1B~",
+    "\x1B\\",
+    "\x1B",
+    "\x1B[",
+    "\x1B(0",
+    "\x1B(B",
+    "\x1B)0",
+    "\x1B*A",
+    "\x1B+0",
+    "\x1B#3",
+    "\x1B#4",
+    "\x1B#5",
+    "\x1B#6",
+    "\x1B#8",
+    "\x1B%G",
+    "\x1B !x",
+    "\x1B[#@",
+    "\x1B[#A",
+    "\x1B[#B",
+    "\x1B[#C",
+    "\x1B[#D",
+    "\x1B[#E",
+    "\x1B[#F",
+    "\x1B[#G",
+    "\x1B[#I",
+    "\x1B[#J",
+    "\x1B[#K",
+    "\x1B[#L",
+    "\x1B[#M",
+    "\x1B[#P",
+    "\x1B[#S",
+    "\x1B[#T",
+    "\x1B[#X",
+    "\x1B[#Z",
+    "\x1B[#`",
+    "\x1B[#a",
+    "\x1B[#b",
+    "\x1B[#d",
+    "\x1B[#e",
+    "\x1B[#g",
+    "\x1B[#h",
+    "\x1B[#j",
+    "\x1B[#k",
+    "\x1B[#l",
+    "\x1B[#c",
+    "\x1B[#n",
+    "\x1B[#t",
+    "\x1B[H",
+    "\x1B[#;#H",
+    "\x1B[#;#f",
+    "\x1B[#;#r",
+    "\x1B[r",
+    "\x1B[#;#s",
+    "\x1B[s",
+    "\x1B[u",
+    "\x1B[K",
+    "\x1B[J",
+    "\x1B[2J",
+    "\x1B[?#J",
+    "\x1B[?#K",
+    "\x1B[1\"q",
+    "\x1B[\"q",
+    "\x1B[# q",
+    "\x1B[#'}",
+    "\x1B[#'~",
+    "\x1B[!p",
+    "\x1B[4h",
+    "\x1B[4l",
+    "\x1B[20h",
+    "\x1B[20l",
+    "\x1B[?6h",
+    "\x1B[?6l",
+    "\x1B[?7h",
+    "\x1B[?7l",
+    "\x1B[?45h",
+    "\x1B[?45l",
+    "\x1B[?69h",
+    "\x1B[?69l",
+    "\x1B[?47h",
+    "\x1B[?47l",
+    "\x1B[?1047h",
+    "\x1B[?1047l",
+    "\x1B[?1048h",
+    "\x1B[?1048l",
+    "\x1B[?1049h",
+    "\x1B[?1049l",
+    "\x1B[?1000h",
+    "\x1B[?1000l",
+    "\x1B[?25h",
+    "\x1B[?25l",
+    "\x1B[?#$p",
+    "\x1B[#$p",
+    "\x1B[?6n",
+    "\x1B[>c",
+    "\x1B[>q",
+    "\x1B[?u",
+    "\x1B[<u",
+    "\x1B[>#;#m",
+    "\x1B[m",
+    "\x1B[#m",
+    "\x1B[1;3#;4#m",
+    "\x1B[7m",
+    "\x1B[38;5;#;48;2;#;#;#m",
+    "\x1B[4:3;58:2::1:2:#m",
+    "\x1B[#:#;#m",
+    "\x1B[41m",
+    "\x1B[49m",
+    "\x1B]0;title\x07",
+    "\x1B]2;t\x1B\\",
+    "\x1B]8;;http://a/#\x1B\\",
+    "\x1B]8;;\x07",
+    "\x1B]4;#;#cd;#;?\x07",
+    "\x1B]10;?;#ab;rgb:1/22/#\x07",
+    "\x1B]104\x07",
+    "\x1B]104;#\x07",
+    "\x1B]11#\x07",
+    "\x1BP$qm\x1B\\",
+    "\x1BP$qr\x1B\\",
+    "\x1BP$q#\x1B\\",
+    "\x1B_text\x1B\\",
+    "\x1B_text\x1B",
+    "\x1B]52;c;",
+    "\x1BP",
+    "a line that is longer than the screen is wide, ",
+    "0123456789abcdef",
+    "\x1B[1;31m",
+    "\x1B[38;5;200;48;2;1;2;3m",
+    "\x1B[4:3;58:2::9:8:7m",
+    "\x1B[0;;7m",
+    "\x1B[44m",
+    "\x1B[1K",
+    "\x1B[2;7H",
+    "\x1B[;3H",
+    "\x1B[3A",
+    "\x1B[C",
+    "\x1B[2D",
+    "\x1B[3X",
+    "\x1B[99999999999999999999;2H",
+    "\x1B[2;4294967298H",
+    "\x1B[1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;31m",
+    "\x1B[1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;31m",
+    "\x1B[2\r;3H",
+    "\x1B[2\x1B[3G",
+    "\x1B[>1m",
+    "\x1B[1 q",
+    "\x1B[<",
+    "\x1B(",
+    "\xE4\xB8\xAD\xE6\x96\x87",
+    "\xEA\xB0\x80",
+    "\xC3\xA9",
+    "\xE2\x94\x80\xE2\x94\x80",
+    "e\xCC\x81",
+    "\xCC\x81",
+    "\xE2\x80\x8D",
+    "\xEF\xB8\x8F",
+    "\xE2\x9D\xA4",
+    "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x9A\x80\xF0\x9F\x98\x80",
+    "\xF0\x9F\x87\xAB\xF0\x9F\x87\xB7",
+    "\xE1\x84\x80\xE1\x85\xA1\xE1\x86\xA8",
+    "\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\x95",
+    "\xED\xA0\x80\xE0\x80\x80\xF4\x90\x80\x80",
+    "\xF0\x9F\x98\x80",
+    "\x1B[#;#;#;#T",
+    "\x1B[3J",
+    "\x1B[\"q\x1B[?2J",
+    "\x1B[53;9;4:#m",
+    "\u{4E00}\x1B[K",
+    "\x1B[44m\x1B[K\u{4E00}",
+    "\u{4E00}\x1B[1D\u{301}",
+    "\x1B[2m\u{E9}\u{1F600}\u{FE0F}",
+    "\u{1F600}\u{200D}",
+    "\x1B[#X\x1B[#G",
+    "\x1B[999;999H",
+    "\x1B[#;999H\u{4E00}",
+    "\x1B[>#u",
+    "\x1B[=#;#u",
+    "\x1B[<#u",
+    "\x1B[>4;#m",
+    "\x1B[?4m\x1B[>4n",
+    "\x1B[?9;66;67;1016;1035h",
+    "\x1B[18446744073709551617;18446744073709551618H",
+    "\x1B[?69h\x1B[#;#s\x1B[#;#H",
+    "\n\n\n\n\n\n\n\n\n",
+    "\x1B[1;#r",
+]
+
+fn append_piece(piece: String, rng: mut random::PredictableGenerator, out: mut String) {
+    for byte in piece.bytes() {
+        if byte != '#' {
+            out->push(byte)
+            continue
+        }
+        let kind: u32 = rng->below(8)
+        match kind {
+            0 => out->append("${rng->below(u32(100_000))}")
+            1 => {}
+            2 => out->append("${rng->below(u32(110))}")
+            _ => out->append("${rng->below(u32(12))}")
+        }
+    }
+}
+
+// What must hold for any screen.
+fn (s: Screen).expect_sound() {
+    testing::expect(s.y < s.height && s.x < s.columns)
+    testing::expect(s.line == s.place(s.y))
+    var slots = Set<u32>.new()
+    for y in 0..<s.height {
+        let row: Row = s.row(y)
+        testing::expect(!slots.contains(row.slot))
+        slots->add(row.slot)
+        testing::expect(usize(row.used) <= s.columns)
+        let cells: []Cell = s.cells(y)
+        for x, cell in cells {
+            if cell.is_wide() || cell.is_second_half() {
+                testing::expect((row.flags & HAS_WIDE) != 0)
+            }
+            if cell.is_wide() {
+                testing::expect(x + 1 < cells.len() && cells[x + 1].is_second_half())
+            }
+            if (cell.bits & WIDTH) == SKIPPED {
+                testing::expect(x + 1 == s.columns || x + 1 == s.columns / 2)
+            }
+            if cell.is_second_half() {
+                testing::expect(x > 0 && cells[x - 1].is_wide())
+            }
+        }
+    }
+}
+
+// Puts old content into all cells that no row counts as its own, as erasing and scrolling leave it.
+fn (t: mut Terminal)->litter(rng: mut random::PredictableGenerator) {
+    let style: u64 = 0xFFFF_FFFF << 32
+    let old: [4]u64 = [u64('#') | WIDE, SECOND_HALF, SKIPPED, u64('#')]
+    let shift: usize = rng->below(4)
+    let s: mut Screen = mut t.screen
+    for y in 0..<(s.height + s.held) {
+        let place: Place = s.place(y -% s.held)
+        let used: usize = usize(s.rows[place.row].used)
+        for x in used..<s.columns {
+            s.pages[place.page][place.start + x].bits = style | old[(x + shift) % 4]
+        }
+    }
+}
+
+const ROUNDS: usize = 20_000
+
+test "random mixes leave the same whole, cut anywhere, and byte by byte with no fast path" {
+    var rng = random::PredictableGenerator.new(1)
+    for round in 0..<ROUNDS {
+        let columns: usize = rng->below(24) + 1
+        let height: usize = rng->below(9) + 1
+        let scrollback: usize = rng->below(12)
+        // Now and then a text or an answer is longer than allowed.
+        let options = Options{
+            columns: columns,
+            rows: height,
+            scrollback_lines: scrollback,
+            sequence_bytes: 2 + (rng->below(usize(40)) << (rng->below(usize(5)) * 4)),
+            ..
+        }
+        var input = ""
+        var count: usize = rng->below(60)
+        if round % 64 == 0 {
+            count = 2_000
+        }
+        if round % 5 == 0 {
+            // The rows then go around the end of the ring.
+            input->append("\n".repeat(MIN_RING - 5))
+        }
+        // Few kinds a round, so that those that need each other meet often.
+        var kinds = List<usize>.new()
+        for _ in 0..<(2 + rng->below(usize(30))) {
+            kinds->push(rng->below(PIECES.len()))
+        }
+        for _ in 0..<count {
+            append_piece(PIECES[kinds[rng->below(kinds.len())]], mut rng, mut input)
+        }
+        var whole = Terminal.new(options)
+        whole->feed(input)
+        var steps = Terminal.new(options)
+        for byte in input.bytes() {
+            steps->step(byte)
+        }
+        var pieces = Terminal.new(options)
+        var from: usize = 0
+        for from < input.len() {
+            let end: usize = min(input.len(), from + 1 + rng->below(40))
+            pieces.sweep_at = rng->below(400)
+            pieces->litter(mut rng)
+            pieces->feed(input.bytes()[from..<end])
+            pieces.screen.expect_sound()
+            from = end
+        }
+        var stops = Terminal.new(options)
+        from = 0
+        for from < input.len() {
+            let end: usize = min(input.len(), from + 1 + rng->below(400))
+            from += stops->feed_to_sequence(input.bytes()[from..<end]).length
+        }
+        let want: String = steps.state()
+        if whole.state() != want || pieces.state() != want || stops.state() != want {
+            panic("${columns}x${height}+${scrollback} ${input:?}\n${want}\nwhole\n${whole.state()}\npieces\n${pieces.state()}")
+        }
+    }
+}

@@ -1,0 +1,116 @@
+import kvt
+import std::random
+import std::testing
+
+fn terminal_with(columns: usize, rows: usize, input: String) kvt::Terminal {
+    var t = kvt::Terminal.new(kvt::Options{ columns: columns, rows: rows, scrollback_lines: 6, .. })
+    t->feed(input)
+    return t
+}
+
+// The matches as `LINE,COLUMN-LINE,COLUMN`.
+fn places(text: String, t: kvt::Terminal) String {
+    var out = ""
+    for hit in find_all(text, t) {
+        out->append("${hit.from.line},${hit.from.column}-${hit.to.line},${hit.to.column} ")
+    }
+    return out
+}
+
+test "matches" {
+    let t: kvt::Terminal = terminal_with(6, 3, "one two\r\nnone\r\n一二 one\r\n  ")
+    testing::expect(places("one", t) == "0,0-0,3 2,1-2,4 3,5-4,2 ")
+    testing::expect(places("e two", t) == "0,2-1,1 " && places("二", t) == "3,2-3,4 ")
+    // Blanks at the end of a line, and other lines, are no part of it.
+    testing::expect(places("  ", t) == "" && places("two\nnone", t) == "" && places("", t) == "")
+    // They don't overlap.
+    testing::expect(places("aa", terminal_with(4, 3, "aaaaa")) == "0,0-0,2 0,2-0,4 ")
+    // Blanks that were erased inside a line count, and a gap left by a wide character doesn't.
+    testing::expect(
+        places("a   b", terminal_with(4, 3, "axxxb\x1B[1;2H\x1B[K\x1B[1;2Hyyyyb")) == "",
+    )
+    testing::expect(places("a  de", terminal_with(4, 3, "abcde\x1B[1;2H\x1B[2X")) == "0,0-1,1 ")
+    testing::expect(places("c一", terminal_with(4, 3, "abc一")) == "0,2-1,2 ")
+}
+
+test "upper and lower case" {
+    let t: kvt::Terminal = terminal_with(40, 3, "Error error ERROR Straße STRASSE Ärger ärger")
+    testing::expect(find_all("error", t).len() == 3 && find_all("Error", t).len() == 1)
+    testing::expect(places("strasse", t) == "0,18-0,24 0,25-0,32 ")
+    testing::expect(find_all("ärger", t).len() == 2 && find_all("Ärger", t).len() == 1)
+    // Half of `ß` is no match, and what comes after it is found in its place.
+    testing::expect(places("se", t) == "0,30-0,32 " && places("e st", t) == "0,23-0,27 ")
+}
+
+test "only whole characters" {
+    let t: kvt::Terminal = terminal_with(20, 3, "cafe\u{301} e \u{1F468}\u{200D}\u{1F469}x")
+    testing::expect(places("e", t) == "0,5-0,6 " && places("e\u{301} e", t) == "0,3-0,6 ")
+    testing::expect(places("\u{1F469}", t) == "" && places("\u{301}", t) == "")
+    testing::expect(places("\u{1F469}x", t) == "")
+    // At the end of the text.
+    testing::expect(places("\u{301}", terminal_with(2, 1, "ae\u{301}")) == "")
+}
+
+test "one after the other, from both ends" {
+    var t: kvt::Terminal = terminal_with(5, 3, "")
+    t->feed("ab xab\r\n\r\nab\r\n".repeat(3))
+    let all: List<kvt::Span> = find_all("ab", t)
+    testing::expect(all.len() > 4)
+    var from = kvt::Point{ line: 0, column: 0 }
+    for hit in all {
+        let next: ?kvt::Span = find_after("ab", from, t)
+        testing::expect(next == hit)
+        from = hit.to
+    }
+    testing::expect(find_after("ab", from, t) == null)
+    var to = kvt::Point{ line: usize.MAX, column: 0 }
+    for hit in all.reversed() {
+        let next: ?kvt::Span = find_before("ab", to, t)
+        testing::expect(next == hit)
+        to = hit.from
+    }
+    testing::expect(find_before("ab", to, t) == null)
+    testing::expect(find_after("", kvt::Point{ line: 0, column: 0 }, t) == null)
+}
+
+// A match in the text of all lines is one in the cells, and has the text that was asked for.
+test "random text" {
+    let pieces: [_]String = [
+        "a",
+        "b",
+        "ab",
+        "一",
+        "\u{E9}",
+        "ß",
+        "\r\n",
+        " ",
+        "\u{1F1E9}\u{1F1EA}",
+        "\x1B[2D",
+        "\x1B[X",
+        "\x1B[A",
+        "\x1B[3P",
+        "İ",
+    ]
+    var rng = random::PredictableGenerator.new(1)
+    for _ in 0..<usize(5_000) {
+        var input = ""
+        for _ in 0..<rng->below(usize(40)) {
+            input->append(pieces[rng->below(pieces.len())])
+        }
+        let t: kvt::Terminal = terminal_with(1 + rng->below(usize(9)), 3, input)
+        var wanted = ""
+        for _ in 0..<(1 + rng->below(usize(3))) {
+            wanted->append(pieces[rng->below(5)])
+        }
+        let hits: List<kvt::Span> = find_all(wanted, t)
+        for hit in hits {
+            testing::expect(t.text(hit) == wanted)
+        }
+        let all = kvt::Span{
+            from: kvt::Point{ line: 0, column: 0 },
+            to: kvt::Point{ line: usize.MAX, column: 0 },
+            ..
+        }
+        testing::expect(hits.len() == t.text(all).count(wanted))
+    }
+}

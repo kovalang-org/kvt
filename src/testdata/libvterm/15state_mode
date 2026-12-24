@@ -1,0 +1,61 @@
+case Insert/Replace Mode
+input AC\e[DB
+0|AB
+cursor 0 2
+input \e[4h\e[GAC\e[DB
+0|ABCAB
+cursor 0 2
+
+case Insert mode only happens once for UTF-8 combining
+before AC\e[DB\e[4h\e[GAC\e[DB
+input e
+0|ABeCAB
+cursor 0 3
+input \xcc\x81
+0|ABéCAB
+@2 1 65+301
+cursor 0 3
+
+case Newline/Linefeed mode
+input \e[5G\x0a
+cursor 1 4
+input \e[20h\e[5G\x0a
+cursor 2 0
+
+case DEC origin mode
+input \e[5;15r\e[H
+cursor 0 0
+input \e[3;3H
+cursor 2 2
+input \e[?6h\e[H
+cursor 4 0
+input \e[3;3H
+cursor 6 2
+
+case DECRQM on DECOM
+before \e[5;15r\e[H\e[3;3H\e[?6h\e[H\e[3;3H
+input \e[?6h\e[?6$p
+cursor 4 0
+answer \e[?6;1$y
+input \e[?6l\e[?6$p
+cursor 0 0
+answer \e[?6;2$y
+
+case Origin mode with DECSLRM
+before \e[5;15r\e[H\e[3;3H\e[?6h\e[H\e[3;3H\e[?6h\e[?6$p\e[?6l\e[?6$p
+input \e[?6h\e[?69h\e[20;60s\e[H
+cursor 4 19
+input \e[?69l
+cursor 4 19
+
+case Origin mode bounds cursor to scrolling region
+before \e[5;15r\e[H\e[3;3H\e[?6h\e[H\e[3;3H\e[?6h\e[?6$p\e[?6l\e[?6$p\e[?6h\e[?69h\e[20;60s\e[H\e[?69l
+input \e[H\e[10A
+cursor 4 0
+input \e[20B
+cursor 14 0
+
+case Origin mode without scroll region
+before \e[5;15r\e[H\e[3;3H\e[?6h\e[H\e[3;3H\e[?6h\e[?6$p\e[?6l\e[?6$p\e[?6h\e[?69h\e[20;60s\e[H\e[?69l\e[H\e[10A\e[20B
+input \e[?6l\e[r\e[?6h
+cursor 0 0

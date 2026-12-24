@@ -1,0 +1,55 @@
+case 79th Column
+input \e[75GAAAAA
+0|                                                                          AAAAA
+cursor 0 79
+
+case 80th Column Phantom
+before \e[75GAAAAA
+input A
+0|                                                                          AAAAAA
+cursor 0 79
+
+case Line Wraparound
+before \e[75GAAAAAA
+input B
+0|                                                                          AAAAAA
+1|B
+cursor 1 1
+
+case Line Wraparound during combined write
+before \e[75GAAAAAAB
+input \e[78GBBBCC
+0|                                                                          AAAAAA
+1|B                                                                            BBB
+2|CC
+cursor 2 2
+
+case DEC Auto Wrap Mode
+input \e[?7l\e[75GDDDDDD
+0|                                                                          DDDDDD
+cursor 0 79
+input D
+cursor 0 79
+input \e[?7h
+cursor 0 79
+
+case 80th column causes linefeed on wraparound
+before \e[?7l\e[75GDDDDDDD\e[?7h
+input \e[25;78HABC
+0|                                                                          DDDDDD
+24|                                                                             ABC
+cursor 24 79
+input D
+0|
+23|                                                                             ABC
+24|D
+cursor 24 1
+
+case 80th column phantom linefeed phantom cancelled by explicit cursor move
+before \e[?7l\e[75GDDDDDDD\e[?7h\e[25;78HABCD
+input \e[25;78HABC
+23|                                                                             ABC
+24|D                                                                            ABC
+cursor 24 79
+input \e[25;1HD
+cursor 24 1

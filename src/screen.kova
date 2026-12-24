@@ -1,0 +1,288 @@
+import std
+
+// The most columns or rows. A page must hold at least one row.
+const MAX_SIDE: usize = 32_767
+
+// `Screen.rows` has at least this many places, so that the rows of the screen rarely go around its
+// end, where moving some of them takes longer. It grows with the scrollback.
+const MIN_RING: usize = 1024
+
+// Pages have at most this many cells, 256 KiB.
+const PAGE_CELLS: usize = 32_768
+
+// `Row.slot` has 16 bits for the page.
+const MAX_PAGES: usize = 65_536
+
+// The rows of one screen and those that scrolled off its top, and the cursor.
+//
+// Each line has a number, and the row of line n is at `n % rows.len()`: `rows` is a ring whose length
+// is a power of two. The screen's top line is number `head`, which only grows. Above it lie `held`
+// rows, of which the lower `history` can be read; the others only keep their cells for reuse. The
+// cells are in pages, which never move, made when a row first needs one.
+struct Screen {
+    columns: usize,
+    height: usize,
+    // The cursor's row and column, from 0.
+    y: usize = 0,
+    x: usize = 0,
+    // The last column has been written: the next character goes to the next row.
+    is_wrapping: bool = false,
+    rows: List<Row>,
+    head: usize = 0,
+    held: usize = 0,
+    history: usize = 0,
+    scrollback: usize,
+    pages: List<List<Cell>>,
+    // The cells of a page, a whole number of rows.
+    page_cells: usize,
+    // Where the last page's cells that no row has yet start.
+    free: usize = 0,
+    saved: SavedCursor = SavedCursor{ .. },
+    // The stack of `keyboard_flags`, 5 bits each, the present ones lowest.
+    keyboard: u64 = 0,
+    seen: Seen = Seen{ .. },
+    // The lowest `head` at which the screen was cleared since `take_cleared`.
+    cleared: usize = usize.MAX,
+    // Where the cells of the cursor's row are: `move_to_row` keeps it.
+    line: Place = Place{ row: 0, page: 0, start: 0 },
+}
+
+// Where a row is in `rows`, and its cells: from `start` on in a page.
+struct Place implements std::Equality {
+    row: usize,
+    page: usize,
+    start: usize,
+}
+
+// `first` is the number of the top line, a multiple of the ring's length.
+fn Screen.new(columns: usize, height: usize, scrollback: usize, first: usize) Screen {
+    var ring: usize = MIN_RING
+    for ring < height {
+        ring *= 2
+    }
+    var screen: Screen = Screen.empty(columns, height, scrollback)
+    screen.rows = List<Row>.filled(ring, Row{ slot: 0, .. })
+    screen.head = first
+    for y in 0..<height {
+        screen.rows[y].slot = screen->new_slot()
+    }
+    screen->move_to_row(0)
+    return screen
+}
+
+// A screen that has no rows yet.
+fn Screen.empty(columns: usize, height: usize, scrollback: usize) Screen {
+    return Screen{
+        columns: columns,
+        height: height,
+        rows: List<Row>.new(),
+        scrollback: scrollback,
+        pages: List<List<Cell>>.new(),
+        page_cells: columns * min(PAGE_CELLS / columns, height + scrollback),
+        ..
+    }
+}
+
+fn (s: mut Screen)->new_slot() u32 {
+    if s.pages.len() == 0 || s.free == s.page_cells {
+        s.pages->push(List<Cell>.filled(s.page_cells, Cell{ bits: 0 }))
+        s.free = 0
+    }
+    let slot: usize = ((s.pages.len() - 1) << 16) | s.free
+    s.free += s.columns
+    return u32(slot)
+}
+
+// The row `y` rows below the top of the screen.
+#also_mut
+fn (s: Screen).row(y: usize) Row in s {
+    return s.rows[(s.head +% y) & (s.rows.len() -% 1)]
+}
+
+// The cells of a row that may not be empty, from column 0 on.
+fn (s: Screen).cells(y: usize) []Cell in s {
+    let place: Place = s.place(y)
+    let used: usize = usize(s.rows[place.row].used)
+    return s.pages[place.page][place.start..<(place.start + used)]
+}
+
+fn (s: Screen).cell(y: usize, x: usize) Cell {
+    let cells: []Cell = s.cells(y)
+    if x < cells.len() {
+        return cells[x]
+    }
+    return Cell{ bits: 0 }
+}
+
+fn (s: Screen).place(y: usize) Place {
+    let row: usize = (s.head +% y) & (s.rows.len() -% 1)
+    let slot: usize = usize(s.rows[row].slot)
+    return Place{ row: row, page: slot >> 16, start: slot & 0xFFFF }
+}
+
+// To be called before the cells of the columns from `from` up to `to` are written.
+fn (s: mut Screen)->prepare(place: Place, from: usize, to: usize) {
+    let used: usize = usize(s.rows[place.row].used)
+    if to <= used {
+        return
+    }
+    s.rows[place.row].used = u16(to)
+    if from > used {
+        s->store(place, used, from, Cell{ bits: 0 })
+    }
+}
+
+// To be called too when the cursor stays and the rows under it move.
+fn (s: mut Screen)->move_to_row(y: usize) {
+    s.y = y
+    s.line = s.place(y)
+}
+
+fn (s: mut Screen)->move_to(y: usize, x: usize) {
+    s->move_to_row(y)
+    s.x = x
+    s.is_wrapping = false
+}
+
+// Moves the rows above `bottom` up. The top row goes to the scrollback; the oldest row's cells are
+// used again for the new one when the scrollback is full.
+fn (s: mut Screen)->scroll_up(bottom: usize, fill: Cell) {
+    let row: Row
+    if s.held == s.scrollback || s.held > s.history {
+        row = s.rows[(s.head -% s.held) & (s.rows.len() - 1)]
+    } else {
+        if s.held + s.height == s.rows.len() {
+            s->grow()
+        }
+        s.held += 1
+        row = Row{ slot: s->new_slot(), .. }
+    }
+    if s.history < s.scrollback {
+        s.history += 1
+    }
+    // Never near overflow; the check costs up to 4% of a scroll.
+    s.head +%= 1
+    // The rows below stay where they are on the screen.
+    if bottom != s.height {
+        s->shift_down(bottom - 1, s.height)
+    }
+    s->row(bottom - 1).* = row
+    s->blank(bottom - 1, fill)
+    s->move_to_row(s.y)
+}
+
+// Makes the ring twice as long.
+fn (s: mut Screen)->grow() {
+    let length: usize = s.rows.len()
+    var rows = List<Row>.filled(2 * length, Row{ slot: 0, .. })
+    for line in (s.head - s.held)..<(s.head + s.height) {
+        rows[line & (2 * length - 1)] = s.rows[line & (length - 1)]
+    }
+    s.rows = own rows
+}
+
+// Empties a whole row.
+fn (s: mut Screen)->blank(y: usize, fill: Cell) {
+    let row: mut Row = mut s->row(y)
+    row.used = 0
+    row.flags = 0
+    if fill.bits != 0 {
+        s->fill(y, 0, s.columns, fill)
+    }
+}
+
+// Empties the columns from `from` up to `to`, with the other halves of the characters it cuts.
+fn (s: mut Screen)->erase(y: usize, from: usize, to: usize, fill: Cell) {
+    s->clear_cut(y, from, to, fill)
+    s->fill(y, from, to, fill)
+    if to == s.columns {
+        s->row(y).flags &= ~WRAPPED
+        if from == 0 {
+            s->row(y).flags &= ~CONTINUES
+        }
+    }
+}
+
+fn (s: mut Screen)->fill(y: usize, from: usize, to: usize, fill: Cell) {
+    let place: Place = s.place(y)
+    let used: usize = usize(s.rows[place.row].used)
+    if fill.bits == 0 && to >= used {
+        s.rows[place.row].used = u16(min(from, used))
+        return
+    }
+    s->prepare(place, from, to)
+    s->store(place, from, to, fill)
+}
+
+fn (s: mut Screen)->store(place: Place, from: usize, to: usize, fill: Cell) {
+    let cells: mut []Cell = mut s.pages[place.page][(place.start + from)..<(place.start + to)]
+    var x: usize = 0
+    // Eight at a time: a loop over cells takes 4 instructions for each.
+    for x + 8 <= cells.len() {
+        let c: mut []Cell = mut cells[x..<(x + 8)]
+        c[0] = fill
+        c[1] = fill
+        c[2] = fill
+        c[3] = fill
+        c[4] = fill
+        c[5] = fill
+        c[6] = fill
+        c[7] = fill
+        x += 8
+    }
+    for x < cells.len() {
+        cells[x] = fill
+        x += 1
+    }
+}
+
+// To be called before the columns from `from` up to `to` are erased or moved: erases the wide
+// characters that lie across either end.
+fn (s: mut Screen)->clear_cut(y: usize, from: usize, to: usize, fill: Cell) {
+    if (s.row(y).flags & HAS_WIDE) == 0 {
+        return
+    }
+    for x in [from, to] {
+        if x != 0 && s.cell(y, x).is_second_half() {
+            s->fill(y, x - 1, x + 1, fill)
+        }
+    }
+}
+
+// The same before text is written over them: what is left of the characters keeps its style.
+fn (s: mut Screen)->mend(y: usize, from: usize, to: usize) {
+    if (s.row(y).flags & HAS_WIDE) != 0 {
+        s->split(y, from)
+        s->split(y, to)
+    }
+}
+
+// Empties a wide character whose second half is at `x`, but for its style. The first half
+// may have been overwritten already.
+fn (s: mut Screen)->split(y: usize, x: usize) {
+    let place: Place = s.place(y)
+    if x == 0 || x >= usize(s.rows[place.row].used) {
+        return
+    }
+    let cells: mut []Cell = mut s.pages[place.page][place.start..<(place.start + s.columns)]
+    if cells[x].is_second_half() {
+        if cells[x - 1].is_wide() {
+            cells[x - 1] = cells[x - 1].emptied()
+        }
+        cells[x] = cells[x].emptied()
+    }
+}
+
+fn min(a: usize, b: usize) usize {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+fn max(a: usize, b: usize) usize {
+    if a > b {
+        return a
+    }
+    return b
+}

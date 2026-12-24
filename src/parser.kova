@@ -1,0 +1,140 @@
+import std
+
+const MAX_PARAMETERS: usize = 32
+
+const PARAMETER_PLACES: usize = 33
+
+const MAX_PARAMETER: u32 = 65_535
+
+const REPLACEMENT: u32 = 0xFFFD
+
+enum State implements std::Equality {
+    Ground,
+    // After ESC, and the intermediate bytes after it.
+    Escape,
+    // In the parameters of a CSI sequence.
+    Control,
+    // In its intermediate bytes.
+    ControlEnd,
+    // In a CSI sequence that is malformed, up to its last byte.
+    ControlIgnored,
+    // In the text after OSC.
+    Command,
+    // In the text after DCS.
+    Device,
+    // In the text after SOS, PM or APC, which is skipped.
+    Skipped,
+    // In the text of an APC that `feed_to_sequence` keeps, and after the ESC that should end it.
+    Application,
+    ApplicationEnd,
+}
+
+// Where a sequence that isn't complete stands. The state machine is that of the VT500 series
+// (https://vt100.net/emu/dec_ansi_parser) with the text decoded as UTF-8 in the ground state.
+struct Parser {
+    state: State = State.Ground,
+    // The numbers of a CSI sequence, `count` of them. The last place takes those past the 32nd,
+    // which don't count.
+    parameters: [PARAMETER_PLACES]u16,
+    count: usize = 0,
+    // Bit n: parameter n came after a colon.
+    colons: u32 = 0,
+    // The byte from `<` to `?` before the parameters, or 0.
+    prefix: u8 = 0,
+    // The byte from space to `/` before the last byte, or 0; 0xFF for several.
+    intermediate: u8 = 0,
+    // The text of an OSC or DCS sequence, dropped whole where it is longer than `most_text`.
+    text: List<u8> = List<u8>.new(),
+    most_text: usize,
+    is_too_long: bool = false,
+    // The character so far, the bytes it still needs, and what the next one must lie between.
+    code_point: u32 = 0,
+    needed: u8 = 0,
+    lowest: u8 = 0x80,
+    highest: u8 = 0xBF,
+}
+
+fn Parser.new(most_text: usize) Parser {
+    return Parser{ parameters: [PARAMETER_PLACES]u16.filled(0), most_text: most_text, .. }
+}
+
+fn (p: mut Parser)->start_escape() {
+    p.state = State.Escape
+    p.intermediate = 0
+}
+
+fn (p: mut Parser)->start_control() {
+    p.state = State.Control
+    p.count = 0
+    p.colons = 0
+    p.prefix = 0
+}
+
+fn (p: mut Parser)->start_text(state: State) {
+    p.state = state
+    p.text->clear()
+    p.is_too_long = false
+}
+
+// Whether the bytes that come are the text of an OSC, DCS or like sequence.
+fn (p: Parser).is_in_text() bool {
+    match p.state {
+        State.Command, State.Device, State.Skipped, State.Application => return true
+        _ => return false
+    }
+}
+
+fn (p: mut Parser)->add_text(bytes: []u8) {
+    if p.state == State.Skipped || p.is_too_long {
+        return
+    }
+    if bytes.len() > p.most_text - p.text.len() {
+        p.is_too_long = true
+        p.text->clear()
+        return
+    }
+    p.text->append(bytes)
+}
+
+fn (p: mut Parser)->add_intermediate(byte: u8) {
+    if p.intermediate == 0 {
+        p.intermediate = byte
+    } else {
+        p.intermediate = 0xFF
+    }
+}
+
+fn (p: mut Parser)->begin_parameter(is_after_colon: bool) {
+    if is_after_colon && p.count < MAX_PARAMETERS {
+        p.colons |= u32(1) << u32(p.count)
+    }
+    if p.count < PARAMETER_PLACES {
+        p.count += 1
+    }
+    p.parameters[p.count - 1] = 0
+}
+
+fn (p: mut Parser)->add_digit(byte: u8) {
+    if p.count == 0 {
+        p->begin_parameter(false)
+    }
+    let value: u32 = u32(p.parameters[p.count - 1]) * 10 + u32(byte - '0')
+    if value > MAX_PARAMETER {
+        p.parameters[p.count - 1] = u16(MAX_PARAMETER)
+    } else {
+        p.parameters[p.count - 1] = u16(value)
+    }
+}
+
+// Parameter `i`, or `fallback` where it is missing or 0.
+fn (p: Parser).number(i: usize, fallback: usize) usize {
+    if i >= p.count || p.parameters[i] == 0 {
+        return fallback
+    }
+    return usize(p.parameters[i])
+}
+
+// Whether parameter `i` belongs to the one before it.
+fn (p: Parser).is_after_colon(i: usize) bool {
+    return i < MAX_PARAMETERS && ((p.colons >> u32(i)) & 1) != 0
+}

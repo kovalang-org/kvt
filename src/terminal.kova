@@ -1,0 +1,184 @@
+// kvt is the core of a terminal emulator: it reads what a program writes to a terminal and keeps
+// the screen.
+//
+//     var terminal = kvt::Terminal.new(kvt::Options{ columns: 80, rows: 24, .. })
+//     terminal->feed("\x1B[31mhello")
+//     let text: String = terminal.screen_text()
+import std::utf8
+
+pub struct Options {
+    // A side outside 1 to 32,767 is brought into it.
+    pub columns: usize = 80,
+    pub rows: usize = 24,
+    // The scrollback keeps no more than either allows. As many bytes again are for what the lines
+    // hold besides their cells: styles, addresses of links, and characters with marks. If they take
+    // more the oldest lines go, but none of the screen.
+    pub scrollback_lines: usize = 10_000,
+    pub scrollback_bytes: usize = 67_108_864,
+    // The most text of one OSC sequence, which is dropped if it is longer, and the most that wait to
+    // be taken of the events, and of the replies.
+    pub sequence_bytes: usize = 1_048_576,
+    // Whether mode 1007 is on until the program changes it, so that the wheel scrolls programs such
+    // as `less` that don't ask for the mouse: see `input::MouseEvent`.
+    pub wheel_sends_arrows: bool = true,
+}
+
+pub struct Terminal {
+    // As they were given: the size is the screen's.
+    options: Options,
+    // The one in use.
+    screen: Screen,
+    // The one not in use, null before the first switch to the alternate screen.
+    other: ?Screen = null,
+    on_alternate: bool = false,
+    modes: u32,
+    // xterm's modifyOtherKeys.
+    key_level: u8 = 0,
+    charsets: Charsets = Charsets{ .. },
+    // The shape set by DECSCUSR, 0 to 6.
+    cursor_shape: u8 = 0,
+    title_text: String = "",
+    replies: String = "",
+    events: List<Event> = List<Event>.new(),
+    // What `events` count for, and which of the events are there that come once at most.
+    event_bytes: usize = 0,
+    noted: u8 = 0,
+    // In pixels, 0 until the host says.
+    cell_width: usize = 0,
+    cell_height: usize = 0,
+    // How often `look` was called.
+    looks: u64 = 0,
+    // The colours set by the program, and by the host, 0 where there is none.
+    palette: List<u32> = List<u32>.new(),
+    user_palette: List<u32> = List<u32>.new(),
+    styles: Styles,
+    clusters: Clusters,
+    // The `table_bytes` at which what no cell uses is forgotten.
+    sweep_at: usize = MIN_SWEEP,
+    // The style of what is printed next. Its number is looked up when a character needs it;
+    // `change_pen` clears `is_pen_known`.
+    pen: Style = Style{ .. },
+    is_pen_known: bool = true,
+    pen_number: u32 = 0,
+    // The cell an erased place gets: only the background is kept.
+    is_fill_known: bool = true,
+    fill: Cell = Cell{ bits: 0 },
+    parser: Parser,
+    // Whether a printed character only has to be stored: no insert mode, side margins, rows of
+    // double width or other character set, and text wraps. Whatever changes one of these calls
+    // `update_plain`.
+    is_plain: bool = true,
+    // Whether a row was ever made one of double width.
+    has_double_rows: bool = false,
+    // The rows from `top` up to `bottom` scroll, between the columns `left` and `right`.
+    top: usize = 0,
+    bottom: usize,
+    left: usize = 0,
+    right: usize,
+    // Whether a column has a tab stop.
+    tabs: List<bool>,
+}
+
+pub fn Terminal.new(options: Options) Terminal {
+    let wide: usize = max(1, min(options.columns, MAX_SIDE))
+    let high: usize = max(1, min(options.rows, MAX_SIDE))
+    var terminal = Terminal{
+        options: options,
+        screen: Screen.new(wide, high, options.scrollback(wide, high), 0),
+        modes: options.modes_after_reset(),
+        styles: Styles.new(),
+        clusters: Clusters.new(),
+        parser: Parser.new(options.sequence_bytes),
+        bottom: high,
+        right: wide,
+        tabs: List<bool>.filled(wide, false),
+        ..
+    }
+    terminal->reset_tabs()
+    return terminal
+}
+
+fn (o: Options).modes_after_reset() u32 {
+    if o.wheel_sends_arrows {
+        return ON_AFTER_RESET | WHEEL_KEYS
+    }
+    return ON_AFTER_RESET
+}
+
+// The lines of scrollback the limits allow.
+fn (o: Options).scrollback(columns: usize, height: usize) usize {
+    let row_bytes: usize = (columns + 1) * 8
+    let most: usize = MAX_PAGES * (PAGE_CELLS / columns) - height
+    return min(min(o.scrollback_lines, o.scrollback_bytes / row_bytes), most)
+}
+
+fn (t: mut Terminal)->reset_tabs() {
+    for i, tab in mut t.tabs {
+        tab.* = i % 8 == 0
+    }
+}
+
+// What the program calls its window, by OSC 0 or 2.
+pub fn (t: Terminal).title() String in t {
+    return t.title_text
+}
+
+pub fn (t: Terminal).style(cell: Cell) Style {
+    return t.styles.list.get(usize(cell.style())) ?? Style{ .. }
+}
+
+// Appends the character of a cell: a space for an empty one, nothing for the second half of a wide
+// one and for a last column left empty because a wide one didn't fit.
+pub fn (t: Terminal).append_text(cell: Cell, out: mut String) {
+    if (cell.bits & SECOND_HALF) != 0 {
+        return
+    }
+    if cell.is_cluster() {
+        // The host may hold a cell of long ago.
+        if usize(cell.code_point()) < t.clusters.list.len() {
+            t.clusters.append(u32(cell.bits & CONTENT), mut out)
+        }
+    } else if cell.is_empty() {
+        out->push(' ')
+    } else {
+        utf8::push(mut out, cell.code_point())
+    }
+}
+
+// The cell of a character in the present style: `base.bits | code_point`.
+fn (t: mut Terminal)->base() Cell {
+    if !t.is_pen_known {
+        t.pen_number = t.styles->number(t.pen)
+        t.is_pen_known = true
+    }
+    return Cell{ bits: u64(t.pen_number) << 32 }
+}
+
+fn (t: mut Terminal)->erased() Cell {
+    if !t.is_fill_known {
+        let style: u32
+        if t.pen.bg == 0 {
+            style = 0
+        } else {
+            style = t.styles->number(Style{ bg: t.pen.bg, .. })
+        }
+        t.fill = Cell{ bits: u64(style) << 32 }
+        t.is_fill_known = true
+    }
+    return t.fill
+}
+
+fn (t: mut Terminal)->update_plain() {
+    t.is_plain = (
+        (t.modes & (AUTOWRAP | INSERT)) == AUTOWRAP
+        && t.charsets.is_plain()
+        && !t.has_side_margins()
+        && !t.has_double_rows
+    )
+}
+
+fn (t: mut Terminal)->change_pen(pen: Style) {
+    t.pen = pen
+    t.is_pen_known = false
+    t.is_fill_known = false
+}

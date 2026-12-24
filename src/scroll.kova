@@ -1,0 +1,208 @@
+// Moves the rows from `top` to the end of the region up, between the margins.
+fn (t: mut Terminal)->scroll_up(top: usize, count: usize) {
+    let fill: Cell = t->erased()
+    let lines: usize = min(count, t.bottom - top)
+    // `is_plain` rules the margins out with one look.
+    if !t.is_plain && t.has_side_margins() {
+        for y in top..<(t.bottom - lines) {
+            t.screen->copy_columns(y + lines, y, t.left, t.right, fill)
+        }
+        for y in (t.bottom - lines)..<t.bottom {
+            t.screen->erase(y, t.left, t.right, fill)
+        }
+        return
+    }
+    if top != 0 {
+        t.screen->turn(top, t.bottom, lines)
+        t.screen->blank_rows(t.bottom - lines, t.bottom, fill)
+        return
+    }
+    // What leaves the top of the screen goes to the scrollback.
+    for _ in 0..<lines {
+        t.screen->scroll_up(t.bottom, fill)
+    }
+}
+
+fn (t: mut Terminal)->scroll_down(top: usize, count: usize) {
+    let fill: Cell = t->erased()
+    let lines: usize = min(count, t.bottom - top)
+    if t.has_side_margins() {
+        for y in ((top + lines)..<t.bottom).reversed() {
+            t.screen->copy_columns(y - lines, y, t.left, t.right, fill)
+        }
+        for y in top..<(top + lines) {
+            t.screen->erase(y, t.left, t.right, fill)
+        }
+        return
+    }
+    t.screen->turn(top, t.bottom, t.bottom - top - lines)
+    t.screen->blank_rows(top, top + lines, fill)
+}
+
+fn (t: Terminal).has_side_margins() bool {
+    return t.left != 0 || t.right != t.screen.columns
+}
+
+fn (t: mut Terminal)->insert_lines(count: usize) {
+    if t.is_in_region() {
+        t->scroll_down(t.screen.y, count)
+        t->carriage_return()
+    }
+}
+
+fn (t: mut Terminal)->delete_lines(count: usize) {
+    if t.is_in_region() {
+        t->scroll_up(t.screen.y, count)
+        t->carriage_return()
+    }
+}
+
+fn (t: mut Terminal)->insert_characters(count: usize) {
+    if t.is_between_margins() {
+        t->insert_columns(t.screen.y, t.screen.x, t.right, count)
+        t.screen.is_wrapping = false
+    }
+}
+
+fn (t: mut Terminal)->delete_characters(count: usize) {
+    if t.is_between_margins() {
+        t->delete_columns(t.screen.y, t.screen.x, t.right, count)
+        t.screen.is_wrapping = false
+    }
+}
+
+// Moves the columns from the cursor's to the right margin, in all rows of the region.
+fn (t: mut Terminal)->shift_region(count: usize, is_insertion: bool) {
+    if !t.is_in_region() {
+        return
+    }
+    for y in t.top..<t.bottom {
+        if is_insertion {
+            t->insert_columns(y, t.screen.x, t.right, count)
+        } else {
+            t->delete_columns(y, t.screen.x, t.right, count)
+        }
+    }
+    t.screen.is_wrapping = false
+}
+
+// Moves the columns from `x` up to `end` to the right.
+fn (t: mut Terminal)->insert_columns(y: usize, x: usize, end: usize, count: usize) {
+    if x >= end {
+        return
+    }
+    let fill: Cell = t->erased()
+    let shift: usize = min(count, end - x)
+    let s: mut Screen = mut t.screen
+    s->clear_cut(y, x, end, fill)
+    s->clear_cut(y, end - shift, end, fill)
+    let place: Place = s.place(y)
+    s->prepare(place, end, end)
+    let line: mut []Cell = mut s.pages[place.page][place.start..<(place.start + s.columns)]
+    line[(x + shift)..<end] = line[x..<(end - shift)]
+    s->row(y).flags &= ~WRAPPED
+    s->fill(y, x, x + shift, fill)
+}
+
+fn (t: mut Terminal)->delete_columns(y: usize, x: usize, end: usize, count: usize) {
+    if x >= end {
+        return
+    }
+    let fill: Cell = t->erased()
+    let shift: usize = min(count, end - x)
+    let s: mut Screen = mut t.screen
+    s->clear_cut(y, x, end, fill)
+    s->clear_cut(y, x + shift, end, fill)
+    let place: Place = s.place(y)
+    s->prepare(place, end, end)
+    let line: mut []Cell = mut s.pages[place.page][place.start..<(place.start + s.columns)]
+    line[x..<(end - shift)] = line[(x + shift)..<end]
+    if x + shift < end && (line[end - shift - 1].bits & WIDTH) == SKIPPED {
+        line[end - shift - 1] = line[end - shift - 1].emptied()
+    }
+    s->row(y).flags &= ~WRAPPED
+    s->fill(y, end - shift, end, fill)
+}
+
+fn (s: mut Screen)->copy_columns(from: usize, to: usize, left: usize, right: usize, fill: Cell) {
+    s->clear_cut(from, left, right, fill)
+    s->clear_cut(to, left, right, fill)
+    let source: Place = s.place(from)
+    let target: Place = s.place(to)
+    s->prepare(source, right, right)
+    s->prepare(target, left, right)
+    let first: usize = source.start + left
+    let end: usize = source.start + right
+    if source.page == target.page {
+        let cells: mut List<Cell> = mut s.pages[source.page]
+        cells[(target.start + left)..<(target.start + right)] = cells[first..<end]
+    } else {
+        for x in left..<right {
+            s.pages[target.page][target.start + x] = s.pages[source.page][source.start + x]
+        }
+    }
+    let has_wide: u16 = s.row(from).flags & HAS_WIDE
+    let row: mut Row = mut s->row(to)
+    row.flags |= has_wide
+}
+
+fn (s: mut Screen)->blank_rows(from: usize, to: usize, fill: Cell) {
+    for y in from..<to {
+        s->blank(y, fill)
+    }
+    s->move_to_row(s.y)
+}
+
+// Turns the rows from `from` up to `to`: the first `count` go to the end. No cell moves.
+fn (s: mut Screen)->turn(from: usize, to: usize, count: usize) {
+    if count == 0 || count == to - from {
+        return
+    }
+    if count == 1 {
+        let first: Row = s.row(from)
+        s->shift_up(from, to)
+        s->row(to - 1).* = first
+    } else if count == to - from - 1 {
+        let last: Row = s.row(to - 1)
+        s->shift_down(from, to)
+        s->row(from).* = last
+    } else {
+        s->reverse(from, from + count)
+        s->reverse(from + count, to)
+        s->reverse(from, to)
+    }
+    s->move_to_row(s.y)
+}
+
+fn (s: mut Screen)->shift_up(from: usize, to: usize) {
+    let mask: usize = s.rows.len() - 1
+    let start: usize = (s.head + from) & mask
+    let end: usize = start + (to - from)
+    if end <= s.rows.len() {
+        s.rows[start..<(end - 1)] = s.rows[(start + 1)..<end]
+        return
+    }
+    for y in from..<(to - 1) {
+        s->row(y).* = s.row(y + 1)
+    }
+}
+
+fn (s: mut Screen)->shift_down(from: usize, to: usize) {
+    let mask: usize = s.rows.len() - 1
+    let start: usize = (s.head + from) & mask
+    let end: usize = start + (to - from)
+    if end <= s.rows.len() {
+        s.rows[(start + 1)..<end] = s.rows[start..<(end - 1)]
+        return
+    }
+    for y in ((from + 1)..<to).reversed() {
+        s->row(y).* = s.row(y - 1)
+    }
+}
+
+fn (s: mut Screen)->reverse(from: usize, to: usize) {
+    let mask: usize = s.rows.len() - 1
+    for i in 0..<((to - from) / 2) {
+        s.rows->swap((s.head + from + i) & mask, (s.head + to - 1 - i) & mask)
+    }
+}

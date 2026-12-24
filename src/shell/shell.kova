@@ -1,0 +1,360 @@
+// Where a shell's prompts and commands are, from the marks it sends (OSC 133).
+//
+//     match message::read(event.number, event.text) {
+//         message::Message.ShellMark => marks->add(message, event.at, terminal)
+//     }
+//     // and when the window has another size:
+//     marks->move(terminal->resize_keeping(columns, rows, marks.redrawn_from(terminal)))
+//
+// A mark is a `kvt::Point`, so it stays with its line while the text scrolls.
+import kvt
+import kvt::message
+import std
+import std::math
+
+// With more, the oldest are forgotten.
+const MAX_MARKS: usize = 65_536
+
+pub struct Marks {
+    // In the order of the text.
+    list: List<Mark>,
+    // What the shell draws again after a resize.
+    redraw: message::Redraw = message::Redraw.All,
+    // Whether the shell marks where output starts.
+    marks_output: bool = false,
+}
+
+// The kinds of marks. From one mark of a command to the next it is always a later one.
+const PROMPT: u8 = 1
+
+const INPUT: u8 = 2
+
+// The last of the further lines of what is typed, or of the prompt until its `INPUT` comes: the
+// shell reads each by itself, and draws no line before it again.
+const LINE: u8 = 3
+
+const OUTPUT: u8 = 4
+
+const END: u8 = 5
+
+struct Mark {
+    at: kvt::Point,
+    kind: u8,
+    status: ?i32,
+}
+
+// A prompt, what was typed after it, and the output. Any part is null if the shell didn't mark it.
+// A long output pushes the start of its own command out of the scrollback: then `prompt`, `input`
+// and `output` are on lines that are no longer kept.
+pub struct Command implements std::Equality {
+    pub prompt: ?kvt::Point = null,
+    pub input: ?kvt::Point = null,
+    // Null also if nothing was run, such as after Ctrl+C or an empty line.
+    pub output: ?kvt::Point = null,
+    // Where the output ended, or else the next prompt starts. Null while the command runs, or is
+    // typed.
+    pub end: ?kvt::Point = null,
+    pub status: ?i32 = null,
+}
+
+// The output, for `Terminal.text`; null if nothing was run. While the command runs it is up to the
+// end of the cursor's line, where a progress bar may have gone back to the start.
+pub fn (c: Command).output_span(terminal: kvt::Terminal) ?kvt::Span {
+    if c.output == null {
+        return null
+    }
+    let line: usize = terminal.cursor().at.line
+    let here = kvt::Point{ line: line, column: terminal.columns() }
+    return kvt::Span{ from: c.output, to: c.end ?? here, .. }
+}
+
+pub fn Marks.new() Marks {
+    return Marks{ list: List<Mark>.new(), .. }
+}
+
+// Adds a `Message.ShellMark`, with the `at` of its event; any other message is none. One on the
+// alternate screen is left out: no shell's prompt stays there.
+//
+// Marks behind a new one are forgotten: the shell went back and wrote over them, as when it
+// clears the screen or draws its prompt again.
+pub fn (m: mut Marks)->add(message: message::Message, at: kvt::Point, terminal: kvt::Terminal) {
+    match message {
+        message::Message.ShellMark => {
+            if at.line < kvt::ALTERNATE {
+                m->drop_old(terminal)
+                m->add_mark(message.kind, message.status, message.redraw, at)
+            }
+        }
+        _ => {}
+    }
+}
+
+// Takes the marks along in a resize. Take the events and add their marks before it.
+pub fn (m: mut Marks)->move(moves: kvt::Moves) {
+    for mark in mut m.list {
+        mark.at = moves.point(mark.at)
+    }
+}
+
+fn (m: mut Marks)->add_mark(letter: u8, status: ?i32, redraw: message::Redraw, at: kvt::Point) {
+    var ended: ?Mark = null
+    for m.list.len() != 0 && at < m.list[m.list.len() - 1].at {
+        ended = m.list->pop()
+    }
+    // A command that had ended still has, with its status: what is left of its output ends here.
+    if ended != null && ended.kind == END && m.list.len() != 0 {
+        m.list->push(Mark{ at: at, kind: END, status: ended.status })
+    }
+    let last: u8 = m.last_kind()
+    let kind: u8
+    match letter {
+        'A', 'P' => {
+            kind = PROMPT
+            if redraw != message::Redraw.Unknown {
+                m.redraw = redraw
+            } else if letter == 'A' {
+                // As in kitty: another shell may have been started.
+                m.redraw = message::Redraw.All
+            }
+            if letter == 'P' && last == PROMPT {
+                return
+            }
+            // The same prompt again.
+            for m.last_kind() < OUTPUT && m.is_last_at(at) {
+                m.list->pop()
+            }
+        }
+        'S' => {
+            kind = LINE
+            if last >= OUTPUT {
+                return
+            }
+            if last == LINE {
+                m.list->pop()
+            }
+        }
+        // Of two alike the first counts: another `'B'` is that of a further line of input.
+        'B' => {
+            kind = INPUT
+            if last == LINE && !m.has_input() {
+                // It was the last line of the prompt.
+                m.list->pop()
+            } else if last != END && last >= INPUT {
+                return
+            }
+        }
+        'C' => {
+            kind = OUTPUT
+            m.marks_output = true
+            if last == OUTPUT {
+                return
+            }
+        }
+        // Some shells send the last status with each prompt, also when it is only drawn again.
+        'D' => {
+            kind = END
+            if last == END || (last < OUTPUT && m.is_last_at(at)) {
+                return
+            }
+        }
+        _ => return
+    }
+    m.list->push(Mark{ at: at, kind: kind, status: status })
+}
+
+// Whether what is typed was marked in the command whose last mark is a `LINE`.
+fn (m: Marks).has_input() bool {
+    return m.list.len() > 1 && m.list[m.list.len() - 2].kind == INPUT
+}
+
+// Where the text starts that the shell draws again after a resize, for `resize_keeping`: its prompt
+// and what is typed there. Null while a command runs, or if the shell said that it draws nothing.
+// Null too for a shell that never marked an output (`'C'`): it may be running a command, whose
+// output would be lost.
+pub fn (m: Marks).redrawn_from(terminal: kvt::Terminal) ?kvt::Point {
+    let count: usize = m.list.len()
+    if (
+        count == 0
+        || m.list[count - 1].kind >= OUTPUT
+        || !m.marks_output
+        || m.redraw == message::Redraw.Nothing
+        || terminal.is_alternate()
+    ) {
+        return null
+    }
+    let cursor: kvt::Point = terminal.cursor().at
+    let last: kvt::Point = m.list[count - 1].at
+    var from: kvt::Point = m.list[m.start_of_command(count - 1)].at
+    if m.list[count - 1].kind == LINE {
+        from = last
+    } else if m.redraw == message::Redraw.LastLine {
+        // The line that what is typed starts in, else the cursor's, back to where it was not wrapped.
+        var line: usize = last.line
+        if m.list[count - 1].kind == PROMPT {
+            line = cursor.line
+        }
+        for line > from.line && terminal.is_wrapped(line - 1) {
+            line -= 1
+        }
+        if line > from.line {
+            from = kvt::Point{ line: line, column: 0 }
+        }
+    }
+    // The program has left its prompt.
+    if cursor.line < from.line {
+        return null
+    }
+    return from
+}
+
+// The commands that are still in the scrollback or on the screen, also in part, oldest first. The
+// last may be a prompt at which nothing was typed yet.
+pub fn (m: Marks).commands(terminal: kvt::Terminal) List<Command> {
+    var out = List<Command>.new()
+    var i: usize = m.first_kept(terminal)
+    for i < m.list.len() {
+        let end: usize = m.end_of_command(i)
+        out->push(m.command(i, end))
+        i = end
+    }
+    return out
+}
+
+// The last command that was run, or runs: the last whose output was marked.
+pub fn (m: Marks).last_command(terminal: kvt::Terminal) ?Command {
+    let first: usize = m.first_kept(terminal)
+    var end: usize = m.list.len()
+    for end > first {
+        let start: usize = m.start_of_command(end - 1)
+        let command: Command = m.command(start, end)
+        if command.output != null {
+            return command
+        }
+        end = start
+    }
+    return null
+}
+
+// The line of the last prompt above a line, to jump to.
+pub fn (m: Marks).prompt_before(line: usize, terminal: kvt::Terminal) ?usize {
+    for i in (m.first_at(oldest_line(terminal))..<m.first_at(line)).reversed() {
+        if m.list[i].kind == PROMPT {
+            return m.list[i].at.line
+        }
+    }
+    return null
+}
+
+// The line of the first prompt below a line.
+pub fn (m: Marks).prompt_after(line: usize, terminal: kvt::Terminal) ?usize {
+    if line == usize.MAX {
+        return null
+    }
+    let first: usize = m.first_at(math::max(line + 1, oldest_line(terminal)))
+    for i in first..<m.list.len() {
+        if m.list[i].kind == PROMPT {
+            return m.list[i].at.line
+        }
+    }
+    return null
+}
+
+// `END` too if there is none: no command is open.
+fn (m: Marks).last_kind() u8 {
+    let last: ?Mark = m.list.get_last()
+    if last == null {
+        return END
+    }
+    return last.kind
+}
+
+fn (m: Marks).is_last_at(at: kvt::Point) bool {
+    return m.list.len() != 0 && m.list[m.list.len() - 1].at == at
+}
+
+// Forgets the commands whose lines are gone. Not each time, as what is left has to move.
+fn (m: mut Marks)->drop_old(terminal: kvt::Terminal) {
+    let count: usize = m.list.len()
+    var gone: usize = m.first_kept(terminal)
+    if count == MAX_MARKS {
+        gone = math::max(gone, m.start_of_command(MAX_MARKS / 4))
+    }
+    if gone > count / 2 || count == MAX_MARKS {
+        m.list->drop_first(gone)
+    }
+}
+
+// The first mark on a line or below it.
+fn (m: Marks).first_at(line: usize) usize {
+    return m.list.binary_search(fn(mark: Mark) bool {
+        return mark.at.line >= line
+    })
+}
+
+// The first mark of the first command of which a line may be kept.
+fn (m: Marks).first_kept(terminal: kvt::Terminal) usize {
+    let oldest: usize = oldest_line(terminal)
+    var first: usize = m.first_at(oldest)
+    // One that ended before the first character has nothing left.
+    if (
+        first < m.list.len()
+        && m.list[first].kind == END
+        && m.list[first].at == kvt::Point{ line: oldest, column: 0 }
+    ) {
+        first += 1
+    }
+    if first == 0 || (first == m.list.len() && m.list[first - 1].kind == END) {
+        return first
+    }
+    if first == m.list.len() {
+        return m.start_of_command(first - 1)
+    }
+    return m.start_of_command(first)
+}
+
+// The first mark of the command that has the mark `i`.
+fn (m: Marks).start_of_command(i: usize) usize {
+    var start: usize = i
+    for start > 0 && m.list[start - 1].kind < m.list[start].kind {
+        start -= 1
+    }
+    return start
+}
+
+fn (m: Marks).end_of_command(i: usize) usize {
+    var end: usize = i + 1
+    for end < m.list.len() && m.list[end - 1].kind < m.list[end].kind {
+        end += 1
+    }
+    return end
+}
+
+fn (m: Marks).command(from: usize, to: usize) Command {
+    var command = Command{ .. }
+    if to < m.list.len() {
+        command.end = m.list[to].at
+    }
+    for i in from..<to {
+        let at: kvt::Point = m.list[i].at
+        match m.list[i].kind {
+            PROMPT => command.prompt = at
+            INPUT => command.input = at
+            OUTPUT => command.output = at
+            LINE => {}
+            _ => {
+                command.end = at
+                command.status = m.list[i].status
+            }
+        }
+    }
+    return command
+}
+
+// The oldest line of the main screen. While the other is shown the main one stays as it is, and
+// what was gone before is not told from the rest.
+fn oldest_line(terminal: kvt::Terminal) usize {
+    if terminal.is_alternate() {
+        return 0
+    }
+    return terminal.oldest_line()
+}

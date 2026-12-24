@@ -1,0 +1,211 @@
+case Basic text
+input helloX
+0|helloX
+cursor 0 6
+
+case C0
+input \x03\x1fX
+0|X
+cursor 0 1
+
+case C1 7bit
+input \eC\eYX
+0|X
+cursor 0 1
+
+case Mixed
+input 1\x0a2X
+0|1
+1| 2X
+cursor 1 3
+
+case Escape
+input \e=X
+0|X
+cursor 0 1
+
+case Escape 2-byte
+input \e(XX
+0|X
+cursor 0 1
+
+case Split write Escape
+input \e(YX
+0|X
+cursor 0 1
+
+case Escape cancels Escape, starts another
+input \e(\e)ZX
+0|X
+cursor 0 1
+
+case CAN cancels Escape, returns to normal mode
+input \e(\x18ABX
+0|ABX
+cursor 0 3
+
+case C0 in Escape interrupts and continues
+input \e(\x0aXX
+1|X
+cursor 1 1
+
+case CSI 0 args
+input \e[aX
+0| X
+cursor 0 2
+
+case CSI 2 args
+input \e[3;4cX
+0|X
+cursor 0 1
+
+case CSI 1 arg 1 sub
+input \e[1:2cX
+0|X
+cursor 0 1
+
+case CSI many digits
+input \e[678dX
+24|X
+cursor 24 1
+
+case CSI leading zero
+input \e[007eX
+7|X
+cursor 7 1
+
+case CSI qmark
+input \e[?2;7fX
+0|X
+cursor 0 1
+
+case CSI greater
+input \e[>cX
+0|X
+cursor 0 1
+
+case CSI SP
+input \e[12 qX
+0|X
+cursor 0 1
+
+case Mixed CSI
+input A\e[8mBX
+0|ABX
+:1-2 - - h
+cursor 0 3
+
+case Split write
+input \e[afoo\e[4b\e[12;3cX
+0| fooooooX
+cursor 0 9
+
+case Escape cancels CSI, starts Escape
+input \e[123\e9X
+0|X
+cursor 0 1
+
+case CAN cancels CSI, returns to normal mode
+input \e[12\x18ABX
+0|ABX
+cursor 0 3
+
+case C0 in Escape interrupts and continues (2)
+input \e[12\x0a;3XX
+1|X
+cursor 1 1
+
+case OSC BEL
+input \e]1;Hello\x07X
+0|X
+cursor 0 1
+
+case OSC ST (7bit)
+input \e]1;Hello\e\\X
+0|X
+cursor 0 1
+
+case OSC in parts
+input \e]52;abcdefghi\e\\X
+0|X
+cursor 0 1
+
+case OSC BEL without semicolon
+input \e]1234\x07X
+0|X
+cursor 0 1
+
+case OSC ST without semicolon
+input \e]1234\e\\X
+0|X
+cursor 0 1
+
+case Escape cancels OSC, starts Escape
+input \e]Something\e9X
+0|X
+cursor 0 1
+
+case CAN cancels OSC, returns to normal mode
+input \e]12\x18ABX
+0|ABX
+cursor 0 3
+
+case DCS ST (7bit)
+input \ePHello\e\\X
+0|X
+cursor 0 1
+
+case Split write of 7bit ST
+input \ePABC\e\\X
+0|X
+cursor 0 1
+
+case Escape cancels DCS, starts Escape
+input \ePSomething\e9X
+0|X
+cursor 0 1
+
+case CAN cancels DCS, returns to normal mode
+input \eP12\x18ABX
+0|ABX
+cursor 0 3
+
+case APC ST (7bit)
+input \e_Hello\e\\X
+0|X
+cursor 0 1
+
+case PM ST (7bit)
+input \e^Hello\e\\X
+0|X
+cursor 0 1
+
+case SOS ST (7bit)
+input \eXHello\e\\X
+0|X
+cursor 0 1
+
+case NUL ignored
+input \x00X
+0|X
+cursor 0 1
+
+case NUL ignored within CSI
+input \e[12\x003mX
+0|X
+cursor 0 1
+
+case DEL ignored
+input \x7fX
+0|X
+cursor 0 1
+
+case DEL ignored within CSI
+input \e[12\x7f3mX
+0|X
+cursor 0 1
+
+case DEL inside text"
+input AB\x7fCX
+0|ABCX
+cursor 0 4

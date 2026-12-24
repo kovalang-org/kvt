@@ -1,0 +1,228 @@
+// The fast paths: what a program writes most, read several bytes at a time in the ground state.
+// They leave the screen `step` leaves, and leave to it whatever they don't know.
+
+// A longer number could overflow: `step` reads it.
+const MAX_DIGITS: usize = 18
+
+// Reads from `from` on, in the ground state, up to the first byte that has to go through `step`.
+fn (t: mut Terminal)->feed_ground(bytes: []u8, from: usize) usize {
+    var i: usize = from
+    for i < bytes.len() {
+        let byte: u8 = bytes[i]
+        if (byte -% 0x20) < 0x5F {
+            if !t.is_plain {
+                return i
+            }
+            i = t->print_run(bytes, i)
+            continue
+        }
+        match byte {
+            '\n' => {
+                t->new_line()
+                i += 1
+            }
+            '\r' => {
+                t->carriage_return()
+                i += 1
+            }
+            ESC => {
+                let next: usize = t->feed_control(bytes, i)
+                if next == i {
+                    // Else one that chooses a character set: many programs write `ESC ( B` each
+                    // time they go back to the default style.
+                    if i + 2 >= bytes.len() || bytes[i + 1] != '(' || (bytes[i + 2] -% '0') >= 79 {
+                        return i
+                    }
+                    t.charsets->designate(0, bytes[i + 2])
+                    t->update_plain()
+                    i += 3
+                    continue
+                }
+                i = next
+            }
+            _ => {
+                if byte >= 0x80 {
+                    let next: usize = t->print_characters(bytes, i)
+                    if next == i {
+                        return i
+                    }
+                    i = next
+                    continue
+                }
+                if byte < 0x20 {
+                    t->step_c0(byte)
+                }
+                i += 1
+            }
+        }
+    }
+    return i
+}
+
+// Prints the ASCII text at `from`, up to the edge of the screen at most, and returns where it ends.
+// It has one caller, so that it is inlined there: a call costs the benchmarks 5%.
+fn (t: mut Terminal)->print_run(bytes: []u8, from: usize) usize {
+    if t.screen.is_wrapping {
+        t->wrap_plain()
+    }
+    let base: u64 = t->base().bits
+    let s: mut Screen = mut t.screen
+    let x: usize = s.x
+    let line: Place = s.line
+    let used: usize = usize(s.rows[line.row].used)
+    if x > used {
+        s->prepare(line, x, x)
+    }
+    let count: usize
+    if from + 1 < bytes.len() && (bytes[from + 1] -% 0x20) >= 0x5F {
+        // One character between two sequences.
+        s.pages[line.page][line.start + x].bits = u64(bytes[from]) | base
+        count = 1
+    } else {
+        count = write_text(
+            mut s.pages[line.page][(line.start + x)..<(line.start + s.columns)],
+            bytes[from..],
+            base,
+        )
+    }
+    let end: usize = x + count
+    if end > used {
+        s.rows[line.row].used = u16(end)
+    }
+    if (s.rows[line.row].flags & HAS_WIDE) != 0 {
+        s->cut_before(line, x)
+        s->split(s.y, end)
+    }
+    if end == s.columns {
+        s.x = end - 1
+        s.is_wrapping = true
+    } else {
+        s.x = end
+    }
+    return from + count
+}
+
+// Writes the printable ASCII that `text` starts with, as far as there are cells, and returns how
+// much that was.
+fn write_text(cells: mut []Cell, text: []u8, base: u64) usize {
+    let count: usize = text_length(text[..<min(cells.len(), text.len())])
+    let from: []u8 = text[..<count]
+    let to: mut []Cell = mut cells[..<count]
+    var n: usize = 0
+    // Eight at a time: there is no SIMD operation that widens bytes. Most text is in the default
+    // style, which takes a third less.
+    for n + 8 <= count {
+        let b: []u8 = from[n..<(n + 8)]
+        let c: mut []Cell = mut to[n..<(n + 8)]
+        if base == 0 {
+            c[0].bits = u64(b[0])
+            c[1].bits = u64(b[1])
+            c[2].bits = u64(b[2])
+            c[3].bits = u64(b[3])
+            c[4].bits = u64(b[4])
+            c[5].bits = u64(b[5])
+            c[6].bits = u64(b[6])
+            c[7].bits = u64(b[7])
+        } else {
+            c[0].bits = u64(b[0]) | base
+            c[1].bits = u64(b[1]) | base
+            c[2].bits = u64(b[2]) | base
+            c[3].bits = u64(b[3]) | base
+            c[4].bits = u64(b[4]) | base
+            c[5].bits = u64(b[5]) | base
+            c[6].bits = u64(b[6]) | base
+            c[7].bits = u64(b[7]) | base
+        }
+        n += 8
+    }
+    for n < count {
+        to[n].bits = u64(from[n]) | base
+        n += 1
+    }
+    return count
+}
+
+// How many printable ASCII characters `text` starts with.
+fn text_length(text: []u8) usize {
+    let first: u8x16 = u8x16.filled(0x20)
+    let count: u8x16 = u8x16.filled(0x5F)
+    var n: usize = 0
+    for n + 16 <= text.len() {
+        let end: ?usize = ((u8x16.load(text[n..<(n + 16)]) -% first) >= count).first()
+        if end != null {
+            return n + end
+        }
+        n += 16
+    }
+    for n < text.len() && (text[n] -% 0x20) < 0x5F {
+        n += 1
+    }
+    return n
+}
+
+// Reads the CSI sequence that starts at `from` and does what it says; returns `from` if it isn't
+// all there, or isn't a plain one.
+fn (t: mut Terminal)->feed_control(bytes: []u8, from: usize) usize {
+    if from + 2 >= bytes.len() || bytes[from + 1] != '[' {
+        return from
+    }
+    let p: mut Parser = mut t.parser
+    var i: usize = from + 2
+    p.prefix = 0
+    if bytes[i] >= '<' && bytes[i] <= '?' {
+        p.prefix = bytes[i]
+        i += 1
+    }
+    var count: usize = 0
+    var colons: u32 = 0
+    var first: usize = i
+    var number: usize = 0
+    for i < bytes.len() {
+        let byte: u8 = bytes[i]
+        i += 1
+        let digit: u8 = byte -% '0'
+        if digit < 10 {
+            number = number *% 10 +% usize(digit)
+            continue
+        }
+        if i - first > MAX_DIGITS || count == MAX_PARAMETERS {
+            return from
+        }
+        p.parameters[count] = u16.wrap(min(number, usize(MAX_PARAMETER)))
+        if byte >= '@' && byte < 0x7F {
+            if count != 0 || i - first > 1 {
+                count += 1
+            }
+            p.count = count
+            p.colons = colons
+            p.intermediate = 0
+            if byte == 'm' && p.prefix == 0 {
+                t->select_rendition()
+            } else if p.prefix == 0 && colons == 0 {
+                t->plain_control(byte)
+            } else {
+                t->control(byte)
+            }
+            return i
+        }
+        count += 1
+        if byte == ':' && count < MAX_PARAMETERS {
+            colons |= u32(1) << u32(count)
+        } else if byte != ';' {
+            return from
+        }
+        first = i
+        number = 0
+    }
+    return from
+}
+
+// Takes the text of an OSC, DCS or like sequence, up to the first byte that `step` has to read.
+fn (p: mut Parser)->feed_text(bytes: []u8, from: usize) usize {
+    var end: usize = from
+    for end < bytes.len() && bytes[end] >= 0x20 && bytes[end] != 0x7F {
+        end += 1
+    }
+    p->add_text(bytes[from..<end])
+    return end
+}

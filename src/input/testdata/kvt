@@ -1,0 +1,189 @@
+# Our own cases, from xterm's ctlseqs and input.c and kitty's page. Format: src/input/input.test.kova.
+
+# modifyOtherKeys 1: only what would lose a modifier
+new \e[>4;1m
+ask \e[?4m -> \e[>4;1m
+press a ctrl a -> \x01
+press a shift+ctrl A -> \x01
+press a shift A -> A
+press a alt a -> \ea
+press ; ctrl ; -> \e[27;5;59~
+press 1 ctrl+alt 1 -> \e[27;7;49~
+press 3 ctrl 3 -> \e
+press enter shift - -> \e[27;2;13~
+press enter alt - -> \e\x0D
+press tab shift - -> \e[Z
+press tab ctrl - -> \e[27;5;9~
+press backspace shift+ctrl - -> \x08
+
+# modifyOtherKeys 2, and Shift that shows in the character
+new \e[>4;2m
+ask \e[?4m -> \e[>4;2m
+press a - a -> a
+press a shift A -> \e[27;2;65~
+press 1 shift ! -> !
+press U+0020 shift \x20 -> \e[27;2;32~
+press tab shift - -> \e[27;2;9~
+press backspace ctrl - -> \x08
+press backspace shift - -> \e[27;2;127~
+
+# modifyOtherKeys goes with XTMODKEYS without numbers, `CSI > 4 n`, DECSTR and RIS
+feed \e[>m
+ask \e[?4m -> \e[>4;0m
+feed \e[>4;2m\e[>4n
+ask \e[?4m -> \e[>4;0m
+feed \e[>4;2m\e[!p
+ask \e[?4m -> \e[>4;0m
+feed \e[>4;2m\ec
+ask \e[?4m -> \e[>4;0m
+feed \e[>1;2m
+ask \e[?4m -> \e[>4;0m
+
+# DECSTR ends the application's cursor keys
+new \e[?1h\e[!p
+press up - - -> \e[A
+
+# the keypad: NumLock ends the application's, unless mode 1035 is off
+new \e=
+press keypad_1 num_lock 1 -> 1
+press keypad_enter num_lock - -> \x0D
+press keypad_enter - - -> \eOM
+press keypad_left - - -> \e[D
+press keypad_end ctrl - -> \e[1;5F
+press keypad_begin - - -> \e[E
+press keypad_delete - - -> \e[3~
+feed \e[?1035l
+press keypad_1 num_lock 1 -> \eOq
+
+# a dead key types nothing
+new
+press ' - - ->
+press left_shift shift - ->
+release a - a ->
+press a super a -> a
+
+# the flags of kitty: a stack for each screen
+new
+ask \e[?u -> \e[?0u
+feed \e[>5u
+ask \e[?u -> \e[?5u
+feed \e[>1u\e[=8;2u
+ask \e[?u -> \e[?9u
+feed \e[=1;3u
+ask \e[?u -> \e[?8u
+feed \e[=3u
+ask \e[?u -> \e[?3u
+feed \e[?1049h
+ask \e[?u -> \e[?0u
+feed \e[>31u
+ask \e[?u -> \e[?31u
+feed \e[?1049l
+ask \e[?u -> \e[?3u
+feed \e[<u
+ask \e[?u -> \e[?5u
+feed \e[<u
+ask \e[?u -> \e[?0u
+feed \e[<9u
+ask \e[?u -> \e[?0u
+
+# a full stack loses its oldest, and popping more than there is resets
+feed \e[>1u\e[>2u\e[>3u\e[>4u\e[>5u\e[>6u\e[>7u\e[>8u\e[>9u\e[>10u\e[>11u\e[>12u\e[>13u
+feed \e[<11u
+ask \e[?u -> \e[?2u
+feed \e[<u
+ask \e[?u -> \e[?0u
+feed \e[>7u\e[<65535u
+ask \e[?u -> \e[?0u
+feed \e[>7u\ec
+ask \e[?u -> \e[?0u
+
+# kitty's page: the locks show only where a key types nothing, or with all keys
+new \e[>1u
+press a ctrl+num_lock a -> \e[97;5u
+press up num_lock - -> \e[1;129A
+press enter num_lock - -> \x0D
+press escape - - -> \e[27u
+press a shift A -> A
+press a shift+alt A -> \e[97;4u
+press i ctrl i -> \e[105;5u
+press f3 - - -> \e[13~
+press f1 - - -> \e[P
+press keypad_1 num_lock 1 -> 1
+press keypad_end - - -> \e[57424u
+press caps_lock caps_lock - ->
+feed \e[=8u
+press a num_lock a -> \e[97;129u
+press caps_lock caps_lock - -> \e[57358;65u
+
+# kitty's page: event types
+new \e[>2u
+press a ctrl a -> \x01
+repeat a ctrl a -> \e[97;5:2u
+repeat a - a -> a
+release a - a -> \e[97;1:3u
+press up - - -> \e[A
+release up - - -> \e[1;1:3A
+
+# kitty's page: text without a key, of several code points
+new \e[>24u
+press none - \xC3\xA5\xC3\xA5 -> \e[0;;229:229u
+press a shift A -> \e[97;2;65u
+new \e[>8u
+press none - \xC3\xA5 -> \xC3\xA5
+
+# the last of the characters that end a paste early
+new \e[?2004h
+paste a\e[201~b -> \e[200~a\x20[201~b\e[201~
+paste a\xC2\x9B201~b\xC3\x9B -> \e[200~a\x20201~b\xC3\x9B\e[201~
+paste a\x01\x07\x0B\x0C\x10\x18\x1Fb\x09c\x0Dd -> \e[200~a\x20\x20\x20\x20\x20\x20\x20b\x09c\x0Dd\e[201~
+
+# bytes that are no UTF-8: a lone 8-bit CSI, and half a character that could swallow the end
+paste a\x9B201~b\xF0\x9F -> \e[200~a\xEF\xBF\xBD201~b\xEF\xBF\xBD\e[201~
+
+# mode 1006 off again is the first format
+new \e[?1000;1006h\e[?1006l
+down 1 - 0 0 -> \e[M\x20!!
+
+# a release of the wheel is none
+up 4 - 0 0 ->
+
+# the wheel is an arrow key on the alternate screen, without modifiers and only up and down
+new \e[?1049h
+ask \e[?1007$p -> \e[?1007;1$y
+down 4 - 0 0 -> \e[A
+down 5 ctrl 3 7 -> \e[B
+up 4 - 0 0 ->
+down 6 - 0 0 ->
+down 7 - 0 0 ->
+down 1 - 0 0 ->
+move 4 - 0 0 ->
+
+# as the cursor keys are sent: mode 1, and kitty's flags with and without releases
+feed \e[?1h
+down 4 - 0 0 -> \eOA
+down 5 - 0 0 -> \eOB
+feed \e[>1u
+down 4 - 0 0 -> \e[A
+feed \e[>3u
+down 5 - 0 0 -> \e[B\e[1;1:3B
+
+# not once the program asked for the mouse, by any mode
+new \e[?1049h\e[?1000h
+down 4 - 0 0 -> \e[M`!!
+feed \e[?1000l\e[?9h
+down 4 - 0 0 ->
+feed \e[?9l\e[?1001h
+down 4 - 0 0 ->
+feed \e[?1001l
+down 4 - 0 0 -> \e[A
+
+# nor on the main screen, or with mode 1007 off; RIS turns it on again, DECSTR doesn't
+new
+down 4 - 0 0 ->
+feed \e[?1049h\e[?1007l
+down 4 - 0 0 ->
+ask \e[?1007$p -> \e[?1007;2$y
+feed \e[!p
+down 4 - 0 0 ->
+feed \ec\e[?1049h
+down 4 - 0 0 -> \e[A

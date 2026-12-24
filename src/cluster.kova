@@ -1,0 +1,148 @@
+import kvt::width
+import std::utf8
+
+// The most bytes of a character. The marks after them are dropped: a program could go on for ever.
+const MAX_CLUSTER: usize = 64
+
+// The most code points in as many bytes: each but the first has two or more.
+const CLUSTER_PLACES: usize = 32
+
+// Text has far fewer. More would only be slower to look through.
+const MOST_JOINED: usize = 32_768
+
+// The characters made of several code points: a cell holds the index.
+struct Clusters {
+    list: List<Cluster>,
+    // What a character, as in bits 0 to 28 of its cell, and a code point after it make: 0 if they
+    // stay apart, else the same bits of the new character, and `WIDE`. A character is made one code
+    // point at a time, so each is stored once, until this has `MOST_JOINED` and starts anew.
+    joined: Map<u64, u32>,
+}
+
+// A character and one more code point.
+struct Cluster {
+    // As in bits 0 to 28 of a cell.
+    before: u32,
+    code_point: u32,
+    // The bytes of the whole.
+    length: u32,
+}
+
+fn Clusters.new() Clusters {
+    return Clusters{ list: List<Cluster>.new(), joined: Map<u64, u32>.new() }
+}
+
+// Appends the text of a character of one or several code points, as in bits 0 to 28 of a cell.
+fn (c: Clusters).append(content: u32, out: mut String) {
+    var points: [CLUSTER_PLACES]u32 = [CLUSTER_PLACES]u32.filled(0)
+    var from: usize = CLUSTER_PLACES
+    var rest: u32 = content
+    for from > 1 && (u64(rest) & CLUSTER) != 0 {
+        let cluster: Cluster = c.list[usize(u64(rest) & CODE_POINT)]
+        from -= 1
+        points[from] = cluster.code_point
+        rest = cluster.before
+    }
+    from -= 1
+    points[from] = rest
+    for code_point in points[from..] {
+        utf8::push(mut out, code_point)
+    }
+}
+
+// The bytes of such a character.
+fn (c: Clusters).length(content: u32) usize {
+    if (u64(content) & CLUSTER) != 0 {
+        return usize(c.list[usize(u64(content) & CODE_POINT)].length)
+    }
+    return utf8_length(content)
+}
+
+fn utf8_length(code_point: u32) usize {
+    return 1 + usize(code_point >= 0x80) + usize(code_point >= 0x800) + usize(code_point >= 0x10000)
+}
+
+// Adds the code point to the character before the cursor if it belongs to it, and says whether it did.
+fn (t: mut Terminal)->join(code_point: u32, kind: u8) bool {
+    let y: usize = t.screen.y
+    var x: usize = t.screen.x
+    if !t.screen.is_wrapping {
+        if x == 0 {
+            return false
+        }
+        x -= 1
+    }
+    if x > 0 && t.screen.cell(y, x).is_second_half() {
+        x -= 1
+    }
+    let cell: Cell = t.screen.cell(y, x)
+    if cell.is_empty() || (!cell.is_cluster() && !width::can_follow(cell.code_point(), kind)) {
+        return false
+    }
+    let pair: u64 = ((cell.bits & CONTENT) << 32) | u64(code_point)
+    let known: ?u32 = t.clusters.joined.get(pair)
+    let made: u32 = known ?? t.clusters->combine(cell, code_point, kind)
+    if known == null {
+        if t.clusters.joined.len() == MOST_JOINED {
+            t.clusters.joined->clear()
+        }
+        t.clusters.joined->put(pair, made)
+    }
+    if made == 0 {
+        return false
+    }
+    let place: Place = t.screen.line
+    let changed: mut Cell = mut t.screen.pages[place.page][place.start + x]
+    changed.bits = (changed.bits & ~CONTENT) | (u64(made) & CONTENT)
+    if !cell.is_wide() && (u64(made) & WIDE) != 0 {
+        t->widen(x)
+    }
+    return true
+}
+
+// The value of `Clusters.joined` for a pair not seen before.
+fn (c: mut Clusters)->combine(cell: Cell, code_point: u32, kind: u8) u32 {
+    let before: u32 = u32(cell.bits & CONTENT)
+    if !width::joins_always(kind) {
+        var text = ""
+        c.append(before, mut text)
+        if !width::joins(text, code_point) {
+            return 0
+        }
+    }
+    let length: usize = c.length(before) + utf8_length(code_point)
+    if length > MAX_CLUSTER {
+        return before
+    }
+    let wide: u64 = WIDE * u64(cell.is_wide() || width::makes_wide(code_point, kind))
+    c.list->push(Cluster{ before: before, code_point: code_point, length: u32(length) })
+    return u32(CLUSTER | wide) | u32(c.list.len() - 1)
+}
+
+// Gives the narrow character just printed at `x` a second column, as U+FE0F makes an emoji of it.
+fn (t: mut Terminal)->widen(x: usize) {
+    let end: usize = t.right_edge()
+    if x + 1 == end {
+        // No room: it goes to the next row, as it would have if it had been wide from the start.
+        if (t.modes & AUTOWRAP) != 0 && end - t.first_column() >= 2 {
+            let content: u32 = u32(t.screen.cell(t.screen.y, x).bits & CONTENT)
+            t->skip_column()
+            t->wrap()
+            t->put(content, 2)
+        }
+        return
+    }
+    if (t.modes & INSERT) != 0 {
+        t->insert_columns(t.screen.y, x + 1, end, 1)
+    }
+    let s: mut Screen = mut t.screen
+    s->mend(s.y, x + 1, x + 2)
+    let at: Place = s.line
+    s->prepare(at, x + 1, x + 2)
+    let line: mut []Cell = mut s.pages[at.page][at.start..<(at.start + s.columns)]
+    line[x + 1].bits = line[x].emptied().bits | SECOND_HALF
+    line[x].bits |= WIDE
+    s->row(s.y).flags |= HAS_WIDE
+    s.is_wrapping = x + 2 == end
+    s.x = min(x + 2, end - 1)
+}

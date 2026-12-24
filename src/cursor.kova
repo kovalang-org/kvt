@@ -1,0 +1,268 @@
+import std
+
+pub enum CursorShape implements std::Equality {
+    // The program has not chosen.
+    Default,
+    Block,
+    Underline,
+    Bar,
+}
+
+pub struct Cursor implements std::Equality {
+    // On the last column also when the next character goes to the next line.
+    pub at: Point,
+    pub shape: CursorShape,
+    pub is_visible: bool,
+    pub is_blinking: bool,
+}
+
+pub fn (t: Terminal).cursor() Cursor {
+    let shape: CursorShape
+    match t.cursor_shape {
+        1, 2 => shape = CursorShape.Block
+        3, 4 => shape = CursorShape.Underline
+        5, 6 => shape = CursorShape.Bar
+        _ => shape = CursorShape.Default
+    }
+    return Cursor{
+        at: Point{ line: t.screen.head + t.screen.y, column: t.screen.x },
+        shape: shape,
+        is_visible: (t.modes & CURSOR_VISIBLE) != 0,
+        is_blinking: t.cursor_shape % 2 == 1 || (t.modes & CURSOR_BLINK) != 0,
+    }
+}
+
+// What DECSC keeps, for each screen.
+struct SavedCursor {
+    // Else the cursor goes to the corner, also after a resize.
+    is_set: bool = false,
+    y: usize = 0,
+    x: usize = 0,
+    is_wrapping: bool = false,
+    has_origin: bool = false,
+    pen: Style = Style{ .. },
+    charsets: Charsets = Charsets{ .. },
+}
+
+fn (t: mut Terminal)->save_cursor() {
+    t.screen.saved = SavedCursor{
+        is_set: true,
+        y: t.screen.y,
+        x: t.screen.x,
+        is_wrapping: t.screen.is_wrapping,
+        has_origin: (t.modes & ORIGIN) != 0,
+        pen: t.pen,
+        charsets: t.charsets,
+    }
+}
+
+fn (t: mut Terminal)->restore_cursor() {
+    let saved: SavedCursor = t.screen.saved
+    t.screen->move_to(saved.y, saved.x)
+    t.screen.is_wrapping = saved.is_wrapping
+    t->set_mode(ORIGIN, saved.has_origin)
+    t.charsets = saved.charsets
+    var pen: Style = saved.pen
+    pen.attrs = (pen.attrs & ~LINK) | (t.pen.attrs & LINK)
+    t->change_pen(pen)
+    t->update_plain()
+}
+
+// The cursor stops at the margins of the scrolling region, or, where it is already past them, at
+// the edges of the screen.
+fn (t: mut Terminal)->up(count: usize) {
+    let y: usize = t.screen.y
+    let first: usize
+    if y >= t.top {
+        first = t.top
+    } else {
+        first = 0
+    }
+    t.screen->move_to(y - min(count, y - first), t.screen.x)
+}
+
+fn (t: mut Terminal)->down(count: usize) {
+    var end: usize = t.screen.height
+    if t.screen.y < t.bottom {
+        end = t.bottom
+    }
+    t.screen->move_to(min(t.screen.y + count, end - 1), t.screen.x)
+}
+
+fn (t: mut Terminal)->forward(count: usize) {
+    t.screen.x = min(t.screen.x + count, t.right_edge() - 1)
+    t.screen.is_wrapping = false
+}
+
+fn (t: mut Terminal)->back(count: usize) {
+    if (t.modes & (REVERSE_WRAP | AUTOWRAP)) == (REVERSE_WRAP | AUTOWRAP) {
+        t->back_over_rows(count)
+        return
+    }
+    let x: usize = t.screen.x
+    t.screen.x = x - min(count, x - t.first_column())
+    t.screen.is_wrapping = false
+}
+
+// From the first column the cursor goes to the end of the row above, if its text goes on here.
+fn (t: mut Terminal)->back_over_rows(count: usize) {
+    var left: usize = count
+    if t.screen.is_wrapping {
+        t.screen.is_wrapping = false
+        left -= 1
+    }
+    let first: usize = t.first_column()
+    for left > 0 {
+        let step: usize = min(left, t.screen.x - first)
+        t.screen.x -= step
+        left -= step
+        let y: usize = t.screen.y
+        if left == 0 || y == t.top || y == 0 || !t.screen.row(y - 1).is_wrapped() {
+            return
+        }
+        t.screen->move_to_row(y - 1)
+        t.screen.x = max(t.right_edge(), first + 1) - 1
+        left -= 1
+    }
+}
+
+fn (t: mut Terminal)->carriage_return() {
+    t.screen.x = t.first_column()
+    t.screen.is_wrapping = false
+}
+
+fn (t: Terminal).first_column() usize {
+    if t.screen.x >= t.left {
+        return t.left
+    }
+    return 0
+}
+
+// The column where the text of the cursor's row ends.
+fn (t: Terminal).right_edge() usize {
+    var end: usize = t.screen.columns
+    if t.screen.x < t.right {
+        end = t.right
+    }
+    if t.has_double_rows && t.screen.row(t.screen.y).is_double_width() {
+        return max(1, end / 2)
+    }
+    return end
+}
+
+// Moves the cursor to a place counted from the top left corner, or from the margins' in origin
+// mode.
+fn (t: mut Terminal)->go_to(y: usize, x: usize) {
+    t->go_to_row(y)
+    t->go_to_column(x)
+}
+
+fn (t: mut Terminal)->go_to_row(y: usize) {
+    let row: usize
+    if (t.modes & ORIGIN) != 0 {
+        row = min(t.top + y, t.bottom - 1)
+    } else {
+        row = min(y, t.screen.height - 1)
+    }
+    t.screen->move_to_row(row)
+    t.screen.is_wrapping = false
+}
+
+fn (t: mut Terminal)->go_to_column(x: usize) {
+    if (t.modes & ORIGIN) != 0 {
+        t.screen.x = min(t.left + x, t.right - 1)
+    } else {
+        t.screen.x = min(x, t.screen.columns - 1)
+    }
+    if t.has_double_rows && t.screen.row(t.screen.y).is_double_width() {
+        t.screen.x = min(t.screen.x, t.right_edge() - 1)
+    }
+    t.screen.is_wrapping = false
+}
+
+// Moves the cursor down and to the right, up to the edges or in origin mode the margins.
+fn (t: mut Terminal)->go_by(rows: usize, columns: usize) {
+    if (t.modes & ORIGIN) != 0 {
+        t->go_to(
+            t.screen.y - min(t.top, t.screen.y) + rows,
+            t.screen.x - min(t.left, t.screen.x) + columns,
+        )
+    } else {
+        t->go_to(t.screen.y + rows, t.screen.x + columns)
+    }
+}
+
+fn (t: mut Terminal)->tab_forward(count: usize) {
+    let last: usize = t.right_edge() - 1
+    var left: usize = count
+    for left > 0 && t.screen.x < last {
+        t.screen.x += 1
+        if t.tabs[t.screen.x] {
+            left -= 1
+        }
+    }
+}
+
+fn (t: mut Terminal)->tab_back(count: usize) {
+    var left: usize = count
+    for left > 0 && t.screen.x > 0 {
+        t.screen.x -= 1
+        if t.tabs[t.screen.x] {
+            left -= 1
+        }
+    }
+    t.screen.is_wrapping = false
+}
+
+fn (t: mut Terminal)->clear_tabs(which: usize) {
+    if which == 0 {
+        t.tabs[t.screen.x] = false
+    } else if which == 3 {
+        for tab in mut t.tabs {
+            tab.* = false
+        }
+    }
+}
+
+// LF, VT and FF.
+fn (t: mut Terminal)->new_line() {
+    t->line_feed()
+    if (t.modes & NEWLINE) != 0 {
+        t->carriage_return()
+    }
+}
+
+fn (t: mut Terminal)->line_feed() {
+    t.screen.is_wrapping = false
+    let y: usize = t.screen.y
+    if y + 1 == t.bottom {
+        if t.top == 0 && t.is_plain {
+            // `scroll_up` without what only side margins need, as most lines end here.
+            t.screen->scroll_up(t.bottom, t->erased())
+        } else if t.is_plain || t.is_between_margins() {
+            t->scroll_up(t.top, 1)
+        }
+    } else if y + 1 < t.screen.height {
+        t.screen->move_to_row(y + 1)
+    }
+}
+
+fn (t: mut Terminal)->reverse_line_feed() {
+    t.screen.is_wrapping = false
+    let y: usize = t.screen.y
+    if y == t.top {
+        if t.is_between_margins() {
+            t->scroll_down(t.top, 1)
+        }
+    } else if y > 0 {
+        t.screen->move_to_row(y - 1)
+    }
+}
+
+fn (t: Terminal).is_between_margins() bool {
+    return t.screen.x >= t.left && t.screen.x < t.right
+}
+
+fn (t: Terminal).is_in_region() bool {
+    return t.screen.y >= t.top && t.screen.y < t.bottom && t.is_between_margins()
+}

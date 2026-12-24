@@ -1,0 +1,22 @@
+case Single width UTF-8
+input \xc3\x81\xc3\xa9
+0|Áé
+cursor 0 2
+
+case Wide char
+input 0123\e[H\xef\xbc\x90
+0|０23
+@0 2 ff10
+cursor 0 2
+
+case Combining char
+input 0123\e[He\xcc\x81
+0|é123
+@0 1 65+301
+cursor 0 1
+
+case Outputing CJK doublewidth in 80th column should wraparound to next line and not crash"
+input \e[80G\xef\xbc\x90
+1|０
+@0 2 ff10
+cursor 1 2

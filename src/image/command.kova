@@ -1,0 +1,71 @@
+// The keys of kitty's protocol: `\x1B_G`, `key=value,key=value`, `;`, a payload in base64, `\x1B\\`.
+
+const FIRST_KEY: u8 = 'A'
+
+// From `A` to `z`.
+const KEYS: usize = 58
+
+struct Command {
+    // By key: a number, the byte of a letter, or the bits of a signed number. 0 for a key that isn't
+    // there, as in the protocol.
+    values: [KEYS]u32,
+}
+
+fn (c: Command).get(key: u8) u32 {
+    return c.values[usize(key - FIRST_KEY)]
+}
+
+fn (c: mut Command)->set(key: u8, value: u32) {
+    c.values[usize(key - FIRST_KEY)] = value
+}
+
+fn (c: Command).size(key: u8) usize {
+    return usize(c.get(key))
+}
+
+// The value of a key that is a letter.
+fn (c: Command).letter(key: u8, fallback: u8) u8 {
+    let value: u32 = c.get(key)
+    if value == 0 {
+        return fallback
+    }
+    return u8.wrap(value)
+}
+
+// Null for keys that are malformed: as nothing in them can be trusted, there is no answer either.
+fn read_command(keys: String) ?Command {
+    var command = Command{ values: [KEYS]u32.filled(0) }
+    for pair in keys.split(",") {
+        if pair.len() == 0 {
+            continue
+        }
+        if pair.len() < 3 || pair[1] != '=' || pair[0] < FIRST_KEY || pair[0] > 'z' {
+            return null
+        }
+        let value: ?u32 = read_value(pair[0], pair[2..])
+        if value == null {
+            return null
+        }
+        command.values[usize(pair[0] - FIRST_KEY)] = value
+    }
+    return command
+}
+
+fn read_value(key: u8, text: String) ?u32 {
+    match key {
+        'a', 'd', 'e', 'o', 't' => {
+            if text.len() != 1 {
+                return null
+            }
+            return u32(text[0])
+        }
+        'z', 'H', 'V' => {
+            let value: ?i32 = i32.parse(text)
+            if value == null {
+                return null
+            }
+            return u32.wrap(value)
+        }
+        _ => return u32.parse(text)
+    }
+}

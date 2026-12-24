@@ -1,0 +1,361 @@
+// What programs ask of a host by OSC sequences: the number and the text of a `kvt::Event.Command`
+// as a directory, a notification, a text for the clipboard or a shell's mark.
+import std
+import std::ascii
+import std::base64
+import std::math
+import std::utf8
+
+pub enum Message implements std::Equality {
+    // OSC 7: where the shell is. `local_path` makes a path of the address, or finds that it is
+    // on another machine. An empty one takes back what was said before.
+    Directory {
+        address: String,
+    },
+    // OSC 9, 99 and 777. Either may be empty, not both, and neither has a control character.
+    Notification {
+        title: String,
+        body: String,
+    },
+    // OSC 52: a text for the clipboard, which it empties if it has none. `targets` has a letter for each
+    // that is meant: `c` for the clipboard, `p` for what is selected (X11's primary selection), and
+    // `q`, `s` and `0` to `7`, which few hosts have. None if the program didn't say.
+    Copy {
+        targets: String,
+        text: String,
+    },
+    // OSC 52 with `?`: the program wants to read the clipboard. A host that lets it answers with
+    // `\x1B]52;`, `targets`, `;`, the text in base64 and `\x1B\\`.
+    PasteRequest {
+        targets: String,
+    },
+    // OSC 133, for `shell::Marks`. `kind` is `'A'` where a prompt starts, `'B'` where what the user
+    // types starts, `'C'` where the command's output starts and `'D'` where it ends, with the
+    // exit status if it was told. `'P'` is an `'A'` that may be said again within its prompt, and
+    // `'S'` is where a further line of the prompt or of what is typed starts.
+    ShellMark {
+        kind: u8,
+        status: ?i32,
+        redraw: Redraw,
+    },
+}
+
+// What a shell says, with an `'A'` or `'P'`, that it draws again after a resize.
+pub enum Redraw implements std::Equality {
+    // It didn't say.
+    Unknown,
+    Nothing,
+    // Of a prompt of several lines only the last, as bash does.
+    LastLine,
+    All,
+}
+
+// The most text of a notification sent in several pieces.
+const MAX_NOTIFICATION: usize = 65_536
+
+// The letters of OSC 52. Any other is left out, as an answer has them again.
+const TARGETS: String = "cpqs01234567"
+
+// Linux's PATH_MAX.
+const MAX_PATH: usize = 4_096
+
+// Reads the messages of one terminal. It keeps the pieces of a notification that comes in several
+// (OSC 99), as one with a title and a body does.
+pub struct Reader {
+    id: String = "",
+    title: String = "",
+    body: String = "",
+    // A piece was malformed, or there was too much: nothing of it is shown.
+    is_broken: bool = false,
+}
+
+pub fn Reader.new() Reader {
+    return Reader{ .. }
+}
+
+// The message, or null if it is none of these, is malformed, or is not complete yet.
+pub fn (r: mut Reader)->read(number: u32, text: String) ?Message {
+    match number {
+        7 => {
+            if text.len() != 0 && read_address(text) == null {
+                return null
+            }
+            return Message.Directory{ address: text.clone() }
+        }
+        9 => {
+            if is_for_conemu(text) {
+                return null
+            }
+            return notification("", text)
+        }
+        52 => return read_clipboard(text)
+        99 => return r->read_piece(text)
+        133 => return read_mark(text)
+        777 => {
+            // As in foot the title ends at the first `;`, so that the body may have some.
+            let command: ?std::Cut = text.cut(";")
+            if command == null || command.before != "notify" {
+                return null
+            }
+            let parts: ?std::Cut = command.after.cut(";")
+            if parts == null {
+                return notification(command.after, "")
+            }
+            return notification(parts.before, parts.after)
+        }
+        _ => return null
+    }
+}
+
+// `Reader->read` for one sequence by itself: a notification in several pieces is only its last.
+pub fn read(number: u32, text: String) ?Message {
+    var reader = Reader.new()
+    return reader->read(number, text)
+}
+
+// The path of a `Directory`, or null if it is on another machine, as over ssh, or isn't known.
+// `host_name` is this machine's. The path is absolute and may hold any byte but NUL.
+pub fn local_path(address: String, host_name: String) ?String {
+    let place: ?Address = read_address(address)
+    if place == null {
+        return null
+    }
+    let is_local: bool = (
+        place.host.len() == 0
+        || ascii::equal_ignore_case(place.host, "localhost")
+        || ascii::equal_ignore_case(place.host, host_name)
+    )
+    if !is_local {
+        return null
+    }
+    return place.path.clone()
+}
+
+struct Address {
+    host: String,
+    path: String,
+}
+
+// A `?` or `#` is part of the path, as in foot: many shells send `$PWD` as it is. A `%` that is no
+// escape makes the address malformed, where foot takes it as it stands: a wrong path is worse than
+// none.
+fn read_address(address: String) ?Address {
+    // kitty's own, whose path has no escapes.
+    let is_raw: bool = address.starts_with("kitty-shell-cwd://")
+    if !is_raw && !address.starts_with("file://") {
+        return null
+    }
+    let rest: String = address[((address.index_of("://") ?? 0) + 3)..]
+    let start: ?usize = rest.index_of("/")
+    if start == null || rest.len() - start > 3 * MAX_PATH {
+        return null
+    }
+    var path = ""
+    if is_raw {
+        path->append(rest[start..])
+    } else if !append_unescaped(rest[start..], mut path) {
+        return null
+    }
+    if path.len() > MAX_PATH || path.bytes().contains(0) {
+        return null
+    }
+    return Address{ host: rest[..<start].clone(), path: own path }
+}
+
+fn append_unescaped(text: String, out: mut String) bool {
+    var i: usize = 0
+    for i < text.len() {
+        if text[i] != '%' {
+            out->push(text[i])
+            i += 1
+            continue
+        }
+        let high: ?u8 = hex_digit(text.get(i + 1) ?? 0)
+        let low: ?u8 = hex_digit(text.get(i + 2) ?? 0)
+        if high == null || low == null {
+            return false
+        }
+        out->push((high << 4) | low)
+        i += 3
+    }
+    return true
+}
+
+fn hex_digit(byte: u8) ?u8 {
+    match byte {
+        '0'..='9' => return byte - '0'
+        'A'..='F' => return byte - 'A' + 10
+        'a'..='f' => return byte - 'a' + 10
+        _ => return null
+    }
+}
+
+// ConEmu has commands 1 to 12 under the same number, such as `4;1;50` for progress. None is shown
+// as a notification, whatever follows, as in kitty and foot; Ghostty shows those it can't read.
+fn is_for_conemu(text: String) bool {
+    let end: usize = text.index_of(";") ?? text.len()
+    let command: u32 = u32.parse(text[..<end]) ?? 0
+    return command >= 1 && command <= 12
+}
+
+fn notification(title: String, body: String) ?Message {
+    let shown_title: String = without_controls(title)
+    let shown_body: String = without_controls(body)
+    if shown_title.len() == 0 && shown_body.len() == 0 {
+        return null
+    }
+    return Message.Notification{ title: own shown_title, body: own shown_body }
+}
+
+// A host may hand the text to another terminal. Text in base64 can hold any byte.
+fn without_controls(text: String) String {
+    var out = ""
+    for code_point in utf8::code_points(text) {
+        if code_point < 0x20 || (code_point >= 0x7F && code_point < 0xA0) {
+            out->push(' ')
+        } else {
+            utf8::push(mut out, code_point)
+        }
+    }
+    return out
+}
+
+// OSC 99, kitty's: `key=value:key=value;payload`. A piece with `d=0` is not the last. One
+// notification is kept at a time, as in kitty: a piece of another drops it.
+fn (r: mut Reader)->read_piece(text: String) ?Message {
+    let parts: ?std::Cut = text.cut(";")
+    if parts == null {
+        return null
+    }
+    var id = ""
+    var is_last = true
+    var is_encoded = false
+    var kind = "title"
+    for pair in parts.before.split(":") {
+        let setting: ?std::Cut = pair.cut("=")
+        if setting == null {
+            continue
+        }
+        let value: String = setting.after.trim()
+        match setting.before.trim() {
+            "i" => id = value.clone()
+            "d" => is_last = value != "0"
+            "e" => is_encoded = value == "1"
+            "p" => kind = value.clone()
+            _ => {}
+        }
+    }
+    // These are about notifications that were shown.
+    if kind == "close" || kind == "alive" || kind == "?" {
+        return null
+    }
+    if id != r.id {
+        r.* = Reader{ id: own id, .. }
+    }
+    if kind == "title" || kind == "body" {
+        if is_encoded {
+            let bytes: ?List<u8> = decode(parts.after)
+            if bytes == null {
+                r.is_broken = true
+            } else {
+                r->add_piece(kind == "title", bytes)
+            }
+        } else {
+            r->add_piece(kind == "title", parts.after)
+        }
+    }
+    if !is_last {
+        return null
+    }
+    let message: ?Message
+    if r.is_broken {
+        message = null
+    } else {
+        message = notification(r.title, r.body)
+    }
+    r.* = Reader{ .. }
+    return message
+}
+
+// The bytes of a character may be in two pieces, so the text is only looked at when it is whole.
+fn (r: mut Reader)->add_piece(is_title: bool, bytes: []u8) {
+    if r.title.len() + r.body.len() + bytes.len() > MAX_NOTIFICATION {
+        r.is_broken = true
+    } else if is_title {
+        r.title->append(String.over(bytes))
+    } else {
+        r.body->append(String.over(bytes))
+    }
+}
+
+fn decode(text: String) ?List<u8> {
+    let bytes: List<u8>!std::DecodeError = base64::decode(text)
+    if bytes.error != null {
+        return null
+    }
+    return bytes
+}
+
+// OSC 52: which clipboards, then `?` or base64. Text that is neither is no message; xterm empties
+// the clipboard.
+fn read_clipboard(text: String) ?Message {
+    let parts: ?std::Cut = text.cut(";")
+    if parts == null {
+        return null
+    }
+    var targets = ""
+    for letter in parts.before.bytes() {
+        if TARGETS.bytes().contains(letter) && !targets.bytes().contains(letter) {
+            targets->push(letter)
+        }
+    }
+    if parts.after == "?" {
+        return Message.PasteRequest{ targets: own targets }
+    }
+    let bytes: ?List<u8> = decode(parts.after)
+    if bytes == null {
+        return null
+    }
+    return Message.Copy{ targets: own targets, text: utf8::replace_invalid(bytes) }
+}
+
+// The letters are those of Per Bothner's "semantic prompts", but for `'S'`, which is `k=s` or `k=c`.
+// A prompt at the right edge (`k=r`) is no mark. `redraw` is kitty's, `redraw=last` Ghostty's.
+fn read_mark(text: String) ?Message {
+    let options: String = text[math::min(2, text.len())..]
+    if text.len() == 0 || (text.len() > 1 && text[1] != ';') {
+        return null
+    }
+    var kind: u8 = text[0]
+    var status: ?i32 = null
+    var redraw: Redraw = Redraw.Unknown
+    match kind {
+        'A', 'N', 'P' => {
+            if kind == 'N' {
+                kind = 'A'
+            }
+            for option in options.split(";") {
+                match option {
+                    "k=s", "k=c" => kind = 'S'
+                    "redraw=0" => redraw = Redraw.Nothing
+                    "redraw=1" => redraw = Redraw.All
+                    "redraw=last" => redraw = Redraw.LastLine
+                    _ => {
+                        if option.starts_with("k=") && option != "k=i" {
+                            return null
+                        }
+                    }
+                }
+            }
+        }
+        // The same, but that the input ends with the line.
+        'I' => kind = 'B'
+        'B', 'C' => {}
+        'D' => {
+            let end: usize = options.index_of(";") ?? options.len()
+            status = i32.parse(options[..<end])
+        }
+        _ => return null
+    }
+    return Message.ShellMark{ kind: kind, status: status, redraw: redraw }
+}

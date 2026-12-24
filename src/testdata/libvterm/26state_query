@@ -1,0 +1,54 @@
+case DA
+input \e[c
+cursor 0 0
+
+case DSR
+input \e[5n
+cursor 0 0
+answer \e[0n
+
+case CPR
+before \e[5n
+input \e[6n
+cursor 0 0
+answer \e[1;1R
+input \e[10;10H\e[6n
+cursor 9 9
+answer \e[10;10R
+
+case DECCPR
+before \e[5n\e[6n\e[10;10H\e[6n
+input \e[?6n
+cursor 9 9
+answer \e[?10;10R
+
+case DECRQSS on DECSCUSR
+before \e[5n\e[6n\e[10;10H\e[6n\e[?6n
+input \e[3 q\eP$q q\e\\
+cursor 9 9
+answer \eP1$r3 q\e\\
+
+case DECRQSS on SGR
+before \e[5n\e[6n\e[10;10H\e[6n\e[?6n\e[3 q\eP$q q\e\\
+input \e[1;5;7m\eP$qm\e\\
+cursor 9 9
+
+case DECRQSS on SGR ANSI colours
+before \e[5n\e[6n\e[10;10H\e[6n\e[?6n\e[3 q\eP$q q\e\\\e[1;5;7m\eP$qm\e\\
+input \e[0;31;42m\eP$qm\e\\
+cursor 9 9
+
+case DECRQSS on SGR ANSI hi-bright colours
+before \e[5n\e[6n\e[10;10H\e[6n\e[?6n\e[3 q\eP$q q\e\\\e[1;5;7m\eP$qm\e\\\e[0;31;42m\eP$qm\e\\
+input \e[0;93;104m\eP$qm\e\\
+cursor 9 9
+
+case DECRQSS on SGR 256-palette colours
+before \e[5n\e[6n\e[10;10H\e[6n\e[?6n\e[3 q\eP$q q\e\\\e[1;5;7m\eP$qm\e\\\e[0;31;42m\eP$qm\e\\\e[0;93;104m\eP$qm\e\\
+input \e[0;38:5:56;48:5:78m\eP$qm\e\\
+cursor 9 9
+
+case DECRQSS on SGR RGB8 colours
+before \e[5n\e[6n\e[10;10H\e[6n\e[?6n\e[3 q\eP$q q\e\\\e[1;5;7m\eP$qm\e\\\e[0;31;42m\eP$qm\e\\\e[0;93;104m\eP$qm\e\\\e[0;38:5:56;48:5:78m\eP$qm\e\\
+input \e[0;38:2:24:68:112;48:2:13:57:101m\eP$qm\e\\
+cursor 9 9

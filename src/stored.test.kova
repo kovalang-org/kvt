@@ -1,0 +1,243 @@
+import std
+import std::fs
+
+// The cases in testdata/libvterm, written by tools/libvterm/cases. A case is
+//
+//     case NAME
+//     size COLUMNS ROWS           else 80 25
+//     before BYTES                fed, and not looked at
+//     full                        `FULL` is fed
+//     input BYTES                 fed, and then the screen is as follows
+//     ROW|TEXT                    a row that is another than before, without the blanks at its end
+//     @COLUMN WIDTH CODE_POINTS   in it, a wide character or one of several code points
+//     :FROM-TO FG BG ATTRIBUTES   in it, columns in another style than the default
+//     cursor ROW COLUMN
+//     answer BYTES                what the terminal sends back, looked at only if it is there
+//
+// with `\e`, `\\` and `\xNN` in BYTES.
+struct Run {
+    terminal: Terminal,
+    // The rows that should be there, each with its `@` and `:` lines.
+    rows: List<String>,
+    row: usize = 0,
+    // What the terminal should send back.
+    answer: String = "",
+    is_checked: bool = false,
+    is_by_byte: bool,
+    failure: String = "",
+}
+
+fn Run.new(columns: usize, rows: usize, is_by_byte: bool) Run {
+    return Run{
+        terminal: Terminal.sized(columns, rows),
+        rows: List<String>.filled(rows, "\n"),
+        is_by_byte: is_by_byte,
+        ..
+    }
+}
+
+fn (r: mut Run)->feed(bytes: []u8) {
+    if !r.is_by_byte {
+        r.terminal->feed(bytes)
+        return
+    }
+    // What is stored may be renumbered at any time.
+    r.terminal.sweep_at = 0
+    r.terminal->sweep_when_due()
+    for byte in bytes {
+        r.terminal->step(byte)
+    }
+}
+
+// Compares the screen after an `input`, once the lines about it are read.
+fn (r: mut Run)->check() {
+    if !r.is_checked {
+        return
+    }
+    r.is_checked = false
+    if r.answer.len() > 0 && r.terminal.replies != r.answer && r.failure.len() == 0 {
+        r.failure = "the answer is ${r.terminal.replies:?} and should be ${r.answer:?}\n"
+    }
+    r.answer->clear()
+    for y in 0..<r.rows.len() {
+        let got: String = r.terminal.row_lines(y)
+        if got != r.rows[y] && r.failure.len() == 0 {
+            r.failure = "row ${y} is\n${got}and should be\n${r.rows[y]}"
+        }
+    }
+}
+
+fn (r: mut Run)->line(line: String) {
+    let word: ?std::Cut = line.cut(" ")
+    let rest: String = line[(line.index_of(" ") ?? line.len())..].trim_prefix(" ")
+    if word != null && word.before == "input" {
+        r->check()
+        r.terminal->take_replies()
+        r->feed(unescaped(rest))
+        r.is_checked = true
+        return
+    }
+    if word != null && word.before == "before" {
+        r->feed(unescaped(rest))
+        return
+    }
+    if line == "full" {
+        r->check()
+        r->fill()
+        return
+    }
+    if word != null && word.before == "cursor" {
+        let got: String = "${r.terminal.screen.y} ${r.terminal.screen.x}"
+        if got != rest && r.failure.len() == 0 {
+            r.failure = "the cursor is at ${got} and should be at ${rest}\n"
+        }
+        return
+    }
+    if word != null && word.before == "answer" {
+        r.answer = unescaped(rest)
+        return
+    }
+    if line[0] == '@' || line[0] == ':' {
+        r.rows[r.row]->append("${line}\n")
+        return
+    }
+    let row: ?std::Cut = line.cut("|")
+    if row == null {
+        panic("not a line of a case: ${line}")
+    }
+    r.row = usize.parse(row.before) ?? r.rows.len()
+    r.rows[r.row] = "${row.after}\n"
+}
+
+// Fills the screen so that every place tells its row and column, and leaves the cursor.
+fn (r: mut Run)->fill() {
+    r->feed("\x1B7")
+    for y in 0..<r.rows.len() {
+        var text = ""
+        for x in 0..<usize(80) {
+            if x % 10 == 0 {
+                text->push('A' + u8((y + x / 10) % 26))
+            } else {
+                text->push('0' + u8(x % 10))
+            }
+        }
+        r->feed("\x1B[${y + 1}H${text}")
+        r.rows[y] = "${text}\n"
+    }
+    r->feed("\x1B8")
+}
+
+fn unescaped(text: String) String {
+    var out = ""
+    var i: usize = 0
+    for i < text.len() {
+        if text[i] != '\\' {
+            out->push(text[i])
+            i += 1
+            continue
+        }
+        match text[i + 1] {
+            'e' => out->push(0x1B)
+            'x' => {
+                out->push(u8.parse_hex(text[(i + 2)..<(i + 4)]) ?? 0)
+                i += 2
+            }
+            _ => out->push(text[i + 1])
+        }
+        i += 2
+    }
+    return out
+}
+
+// A row as the cases write it. Of a blank only the background is seen, unless it is underlined,
+// struck or reversed.
+fn (t: Terminal).row_lines(y: usize) String {
+    var out: String = "${t.row_text(y)}\n"
+    var looks = ""
+    var from: usize = 0
+    var look = ""
+    var end: usize = 0
+    let cells: String = t.describe_row(y)
+    for cell in cells.lines() {
+        var fields = List<String>.new()
+        for field in cell.words() {
+            fields->push(field.clone())
+        }
+        let column: usize = usize.parse(fields[1]) ?? 0
+        if fields[2] != "1" || fields[3].contains("+") {
+            out->append("@${column} ${fields[2]} ${fields[3]}\n")
+        }
+        let is_plain: bool = (
+            !fields[6].contains("u") && !fields[6].contains("s") && !fields[6].contains("r")
+        )
+        var its = ""
+        if fields[3] == "20" && is_plain {
+            its->append("- ${fields[5]} -")
+        } else {
+            its->append("${fields[4]} ${fields[5]} ${fields[6]}")
+        }
+        if its != look {
+            if look.len() > 0 && look != "- - -" {
+                looks->append(":${from}-${end - 1} ${look}\n")
+            }
+            from = column
+            look = own its
+        }
+        end = column + (usize.parse(fields[2]) ?? 0)
+    }
+    if look != "- - -" {
+        looks->append(":${from}-${end - 1} ${look}\n")
+    }
+    out->append(looks)
+    return out
+}
+
+// What is wrong after a case, or nothing.
+fn failure_of(text: String, is_by_byte: bool) String {
+    var stored = Run.new(80, 25, is_by_byte)
+    for line in text.lines() {
+        if line.starts_with("size ") {
+            var sides = List<usize>.new()
+            for side in line[5..].words() {
+                sides->push(usize.parse(side) ?? 0)
+            }
+            stored = Run.new(sides[0], sides[1], is_by_byte)
+        } else {
+            stored->line(line)
+        }
+    }
+    stored->check()
+    return stored.failure.clone()
+}
+
+fn read(path: String, io: std::Io) String!std::IoError {
+    var file = try fs::FileReader.open(path, io)
+    return try file->read_all(1 << 24, io)
+}
+
+test "libvterm's cases, each whole and byte by byte" (io: std::Io) {
+    var report = ""
+    var total: usize = 0
+    let directory: ?List<fs::DirEntry> = try fs::readdir("testdata/libvterm", io)
+    for entry in own directory ?? List<fs::DirEntry>.new() {
+        let text: String = try read("testdata/libvterm/${entry.name}", io)
+        for case in text.split("\n\n") {
+            let head: ?std::Cut = case.cut("\n")
+            if head == null {
+                panic("${entry.name} has an empty case")
+            }
+            total += 1
+            let name: String = "${entry.name}: ${head.before.trim_prefix("case ")}"
+            var failure: String = failure_of(head.after, false)
+            if failure.len() == 0 {
+                failure = failure_of(head.after, true)
+            }
+            if failure.len() > 0 {
+                report->append("${name}\n${failure}")
+            }
+        }
+    }
+    if report.len() > 0 {
+        panic("of ${total} cases:\n${report}")
+    }
+}

@@ -1,0 +1,78 @@
+import std::utf8
+
+// For tests, and to compare terminals: one line for each cell of a line but the second halves of wide
+// characters, `ROW COLUMN WIDTH CODE_POINTS FG BG ATTRIBUTES`. Code points are in hex, joined by `+`; a colour is
+// `-`, `pN` of the palette or `#rrggbb`; the attributes are the letters of `append_attributes`.
+pub fn (t: Terminal).describe_line(line: usize) String {
+    var out = ""
+    let y: usize = line -% t.screen.head
+    let cells: []Cell = t.cells(line)
+    for x in 0..<t.screen.columns {
+        let cell: Cell = cells.get(x) ?? Cell{ bits: 0 }
+        if cell.is_second_half() {
+            continue
+        }
+        out->append("${y} ${x} ${1 + u32(cell.is_wide())} ")
+        if cell.is_cluster() {
+            var text = ""
+            t.append_text(cell, mut text)
+            for i, code_point in utf8::code_points(text) {
+                if i != 0 {
+                    out->push('+')
+                }
+                out->append("${code_point:x}")
+            }
+        } else if cell.is_empty() {
+            out->append("20")
+        } else {
+            out->append("${cell.code_point():x}")
+        }
+        let style: Style = t.style(cell)
+        append_color(style.fg, mut out)
+        append_color(style.bg, mut out)
+        style.append_attributes(mut out)
+        out->push('\n')
+    }
+    return out
+}
+
+fn append_color(color: u32, out: mut String) {
+    match color & ~0xFFFFFF {
+        PALETTE => out->append(" p${color & 0xFF}")
+        RGB => out->append(" #${color & 0xFFFFFF:06x}")
+        _ => out->append(" -")
+    }
+}
+
+// Bold, dim, italic, underline with its kind, blink, reverse, hidden, strike; `-` for none.
+fn (s: Style).append_attributes(out: mut String) {
+    out->push(' ')
+    let start: usize = out.len()
+    if s.has(BOLD) {
+        out->push('b')
+    }
+    if s.has(DIM) {
+        out->push('d')
+    }
+    if s.has(ITALIC) {
+        out->push('i')
+    }
+    if s.underline() != 0 {
+        out->append("u${s.underline()}")
+    }
+    if s.has(BLINK) {
+        out->push('k')
+    }
+    if s.has(REVERSE) {
+        out->push('r')
+    }
+    if s.has(HIDDEN) {
+        out->push('h')
+    }
+    if s.has(STRIKE) {
+        out->push('s')
+    }
+    if out.len() == start {
+        out->push('-')
+    }
+}

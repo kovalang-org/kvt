@@ -1,0 +1,211 @@
+// Finds text in the lines that are kept: the scrollback and the screen in use.
+//
+//     let hits: List<kvt::Span> = search::find_all("error", terminal)
+//
+// A line that was cut at the edge is searched as one, and a match lies within one line. Matches don't
+// overlap: in each line they are counted from the left. A match takes in whole characters, so `e`
+// doesn't find an `e` with an accent that is a code point of its own.
+//
+// Upper and lower case are the same, by Unicode's case folding, unless the text to find has an upper
+// case letter: then each letter has to be as it is written. foot does so, and vim's `smartcase`;
+// Ghostty always takes the letters of ASCII as the same.
+import kvt
+import std::unicode
+import std::utf8
+
+struct Finder {
+    // What to find, folded if `is_folding`.
+    wanted: String,
+    is_folding: bool,
+    // The matches of the line that was searched last.
+    hits: List<kvt::Span>,
+    // For the text of a line, and of a cell.
+    line_text: String,
+    cell_text: String,
+}
+
+// All matches, the oldest first.
+pub fn find_all(text: String, terminal: kvt::Terminal) List<kvt::Span> {
+    var finder = Finder.new(text)
+    let end: usize = terminal.top_line() + terminal.rows()
+    var line: usize = terminal.oldest_line()
+    for text.len() != 0 && line < end {
+        line = finder->search(line, terminal)
+    }
+    return finder.hits
+}
+
+// The first match that starts at a point or after it: give the `to` of a match to get the next.
+pub fn find_after(text: String, from: kvt::Point, terminal: kvt::Terminal) ?kvt::Span {
+    var finder = Finder.new(text)
+    let end: usize = terminal.top_line() + terminal.rows()
+    var line: usize = from.line
+    if line < terminal.oldest_line() {
+        line = terminal.oldest_line()
+    }
+    if line < end {
+        line = first_row(line, terminal)
+    }
+    for text.len() != 0 && line < end {
+        finder.hits->clear()
+        line = finder->search(line, terminal)
+        for hit in finder.hits {
+            if hit.from >= from {
+                return hit
+            }
+        }
+    }
+    return null
+}
+
+// The last match that starts before a point: give the `from` of a match to get the one before.
+pub fn find_before(text: String, to: kvt::Point, terminal: kvt::Terminal) ?kvt::Span {
+    var finder = Finder.new(text)
+    let end: usize = terminal.top_line() + terminal.rows()
+    // One more than the line to search.
+    var above: usize = end
+    if to.line < end {
+        above = to.line + 1
+    }
+    for text.len() != 0 && above > terminal.oldest_line() {
+        let line: usize = first_row(above - 1, terminal)
+        finder.hits->clear()
+        finder->search(line, terminal)
+        for hit in finder.hits.reversed() {
+            if hit.from < to {
+                return hit
+            }
+        }
+        above = line
+    }
+    return null
+}
+
+fn Finder.new(text: String) Finder {
+    var is_folding: bool = true
+    for code_point in utf8::code_points(text) {
+        if unicode::is_upper(code_point) {
+            is_folding = false
+        }
+    }
+    let wanted: String
+    if is_folding {
+        wanted = unicode::case_fold(text)
+    } else {
+        wanted = text.clone()
+    }
+    return Finder{
+        wanted: own wanted,
+        is_folding: is_folding,
+        hits: List<kvt::Span>.new(),
+        line_text: "",
+        cell_text: "",
+    }
+}
+
+// Adds the matches in the line that starts at row `first`, and returns the row after the line.
+fn (f: mut Finder)->search(first: usize, terminal: kvt::Terminal) usize {
+    f.line_text->clear()
+    var row: usize = first
+    for {
+        let cells: []kvt::Cell = terminal.cells(row)
+        for cell in cells {
+            terminal.append_text(cell, mut f.line_text)
+        }
+        row += 1
+        if !terminal.is_wrapped(row - 1) {
+            break
+        }
+        for _ in cells.len()..<terminal.columns() {
+            f.line_text->push(' ')
+        }
+    }
+    // Blanks at the end of a line are none of its text.
+    for f.line_text.get_last() == ' ' {
+        f.line_text->pop()
+    }
+    if f.is_folding {
+        f.line_text = unicode::case_fold(f.line_text)
+    }
+    var walk = Walk{ at: kvt::Point{ line: first, column: 0 }, .. }
+    for walk.offset < f.line_text.len() {
+        let found: ?usize = f.line_text[walk.offset..].index_of(f.wanted)
+        if found == null {
+            break
+        }
+        let start: usize = walk.offset + found
+        f->walk_to_start(mut walk, start, terminal)
+        if walk.offset != start {
+            // It starts within a character.
+            continue
+        }
+        var end: Walk = walk
+        f->walk_to_end(mut end, start + f.wanted.len(), terminal)
+        if end.offset == start + f.wanted.len() {
+            f.hits->push(kvt::Span{ from: walk.at, to: end.at, .. })
+            walk = end
+        } else {
+            f->walk_to_end(mut walk, start + 1, terminal)
+        }
+    }
+    return row
+}
+
+// A place in the text of a line, in bytes, and the cell where it is.
+struct Walk {
+    offset: usize = 0,
+    at: kvt::Point,
+}
+
+// Goes on to the first character that starts at `offset` or after it. There has to be one.
+fn (f: mut Finder)->walk_to_start(walk: mut Walk, offset: usize, terminal: kvt::Terminal) {
+    for {
+        if walk.at.column == terminal.columns() {
+            walk.at = kvt::Point{ line: walk.at.line + 1, column: 0 }
+        }
+        let length: usize = f->length_at(walk.at, terminal)
+        if length != 0 && walk.offset >= offset {
+            return
+        }
+        walk.offset += length
+        walk.at.column += 1
+    }
+}
+
+// Goes on to behind the first character that ends at `offset` or after it. There has to be one.
+fn (f: mut Finder)->walk_to_end(walk: mut Walk, offset: usize, terminal: kvt::Terminal) {
+    for walk.offset < offset {
+        if walk.at.column == terminal.columns() {
+            walk.at = kvt::Point{ line: walk.at.line + 1, column: 0 }
+        }
+        walk.offset += f->length_at(walk.at, terminal)
+        walk.at.column += 1
+    }
+    let cells: []kvt::Cell = terminal.cells(walk.at.line)
+    if walk.at.column < cells.len() && cells[walk.at.column].columns() == 0 {
+        walk.at.column += 1
+    }
+}
+
+// The bytes a cell gave to `line_text`.
+fn (f: mut Finder)->length_at(at: kvt::Point, terminal: kvt::Terminal) usize {
+    let cells: []kvt::Cell = terminal.cells(at.line)
+    if at.column >= cells.len() {
+        return 1
+    }
+    f.cell_text->clear()
+    terminal.append_text(cells[at.column], mut f.cell_text)
+    if f.is_folding && f.cell_text.len() > 1 {
+        return unicode::case_fold(f.cell_text).len()
+    }
+    return f.cell_text.len()
+}
+
+// The first row of the line that a row belongs to.
+fn first_row(row: usize, terminal: kvt::Terminal) usize {
+    var first: usize = row
+    for first > 0 && terminal.is_wrapped(first - 1) {
+        first -= 1
+    }
+    return first
+}

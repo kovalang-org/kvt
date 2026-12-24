@@ -1,0 +1,61 @@
+import kvt
+import std::testing
+
+// Shows `output` piece by piece, and checks that what is on the glass is what the terminal has.
+fn expect_same(output: String) {
+    for size in [_]usize([1, 7, 4_096]) {
+        var window = Window.new()
+        var glass = kvt::Terminal.new(kvt::Options{ .. })
+        for piece in output.bytes().chunks(size) {
+            glass->feed(window->show(piece))
+            if window.terminal.has_mode(2026) {
+                continue
+            }
+            let is_same: bool = looks(glass) == looks(window.terminal)
+            testing::expect(is_same)
+            let shown: kvt::Cursor = glass.cursor()
+            let cursor: kvt::Cursor = window.terminal.cursor()
+            testing::expect(shown.is_visible == cursor.is_visible)
+            if cursor.is_visible {
+                testing::expect(shown.at.column == cursor.at.column)
+            }
+        }
+        testing::expect(glass.title() == window.terminal.title())
+    }
+}
+
+// The screen's characters with their colours.
+fn looks(terminal: kvt::Terminal) String {
+    var out = ""
+    for y in 0..<terminal.rows() {
+        for x in 0..<terminal.columns() {
+            let cells: []kvt::Cell = terminal.cells(terminal.top_line() + y)
+            if x >= cells.len() {
+                let colors: kvt::Colors = terminal.colors(kvt::Style{ .. })
+                out->append(" ${colors.background:x}|")
+                continue
+            }
+            if cells[x].columns() == 0 {
+                continue
+            }
+            let style: kvt::Style = terminal.style(cells[x])
+            let colors: kvt::Colors = terminal.colors(style)
+            var text = ""
+            terminal.append_text(cells[x], mut text)
+            if text != " " || style.underline() != 0 {
+                out->append("${text}${colors.text:x} ${style.underline()}")
+            }
+            out->append(" ${colors.background:x}|")
+        }
+        out->push('\n')
+    }
+    return out
+}
+
+test "the glass shows the screen" {
+    expect_same("one\r\ntwo\x1B[31;1m red\x1B[m\x1B]2;title\x07 一二 e\u{301}")
+    expect_same("\x1B[?1049h\x1B[44m\x1B[2J\x1B[5;5Hmenu\x1B[7m item\x1B[?25l\x1B[?1049lback")
+    expect_same("${"line\r\n".repeat(60)}\x1B[3;20r\x1B[3H\x1B[2M\x1BM\x1B[4:3mx")
+    expect_same("text\x1B]11;#203040\x07 more\x1B[?5h reversed\x1B]4;1;#abcdef\x07\x1B[31mx")
+    expect_same("a\x1B[?2026hb\x1B[2Jc\x1B[?2026ld")
+}

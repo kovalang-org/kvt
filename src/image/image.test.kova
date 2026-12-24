@@ -1,0 +1,596 @@
+import kvt
+import std
+import std::base64
+import std::fs
+import std::testing
+
+// A terminal with cells of 10 by 20 pixels, and its images.
+struct Host {
+    terminal: kvt::Terminal,
+    images: Images,
+}
+
+fn Host.new(columns: usize, rows: usize, scrollback: usize, most_bytes: usize) Host {
+    var terminal = kvt::Terminal.new(
+        kvt::Options{ columns: columns, rows: rows, scrollback_lines: scrollback, .. },
+    )
+    terminal->set_cell_size(kvt::CellSize{ width: 10, height: 20 })
+    return Host{ terminal: own terminal, images: Images.new(most_bytes) }
+}
+
+fn (h: mut Host)->feed(text: String) {
+    h.images->feed(mut h.terminal, text)
+}
+
+// Sends a command with a payload, and returns the answer without what is around it.
+fn (h: mut Host)->ask(keys: String, data: []u8) String {
+    h->feed("\x1B_G${keys};${base64::encode(data)}\x1B\\")
+    let reply: String = h.terminal->take_replies()
+    return reply.trim_prefix("\x1B_G").trim_suffix("\x1B\\").clone()
+}
+
+fn (h: mut Host)->resize(columns: usize, rows: usize) {
+    h.images->resize(mut h.terminal, columns, rows, null)
+}
+
+fn (r: Rectangle).words() String {
+    return "${r.x},${r.y} ${r.width}x${r.height}"
+}
+
+// Each picture on the screen: its image's `i`, where it is to be drawn, and what of it if that isn't all.
+fn (h: Host).shown() String {
+    var out = ""
+    for picture in h.images.pictures(h.terminal.top_line(), h.terminal.rows(), h.terminal) {
+        let image: ?Image = h.images.get(picture.image)
+        testing::expect(image != null)
+        if image != null {
+            let whole = Rectangle{
+                x: 0,
+                y: 0,
+                width: isize(image.width),
+                height: isize(image.height),
+            }
+            out->append("${image.id} ${picture.to.words()}")
+            if picture.source != whole {
+                out->append(" of ${picture.source.words()}")
+            }
+            if picture.clip != picture.to {
+                out->append(" in ${picture.clip.words()}")
+            }
+            out->push('\n')
+        }
+    }
+    return out
+}
+
+fn (h: Host).cursor() String {
+    let at: kvt::Point = h.terminal.cursor().at
+    return "${at.line - h.terminal.top_line()},${at.column}"
+}
+
+fn pixels(count: usize) List<u8> {
+    return List<u8>.filled(count, 7)
+}
+
+const PNG: String = "\x89PNG\r\n\x1A\n\0\0\0\rIHDR\0\0\0\x1E\0\0\0\x28\x08\x02\0\0\0abcdefgh"
+
+test "what a program is told" {
+    var h = Host.new(80, 24, 100, 100_000)
+    let four: List<u8> = pixels(4)
+    let three: List<u8> = pixels(3)
+    // From kitty's page.
+    testing::expect(h->ask("i=31,s=1,v=1,a=q,t=d,f=24", three) == "i=31;OK")
+    testing::expect(h.images.list.len() == 0)
+    testing::expect(h->ask("i=1,s=1,v=1", four) == "i=1;OK")
+    testing::expect(h->ask("a=p,i=1,p=7", "") == "i=1,p=7;OK")
+    testing::expect(h->ask("a=T,i=2,p=3,s=1,v=1", four) == "i=2,p=3;OK")
+    testing::expect(h->ask("a=T,i=3,f=100", PNG) == "i=3;OK")
+    // Only what has a name is answered.
+    testing::expect(h->ask("a=T,s=1,v=1", four) == "")
+    testing::expect(h->ask("a=T,s=1,v=2", four) == "")
+    testing::expect(h->ask("a=T,i=2,s=1,v=1,q=1", four) == "")
+    testing::expect(h->ask("i=2,s=1,v=2,q=1", four) == "i=2;ENODATA:too little data")
+    testing::expect(h->ask("i=2,s=1,v=2,q=2", four) == "")
+    let cases: [_][2]String = [
+        ["a=p,i=9", "i=9;ENOENT:no such image"],
+        ["a=p,I=9", "I=9;ENOENT:no such image"],
+        ["i=9,I=9,s=1,v=1", "i=9,I=9;EINVAL:both i and I"],
+        ["i=9", "i=9;EINVAL:no width or height"],
+        ["i=9,s=10001,v=1", "i=9;EINVAL:too large"],
+        ["i=9,s=4294967295,v=4294967295", "i=9;EINVAL:too large"],
+        ["i=9,s=10000,v=10000", "i=9;ENOSPC:too large"],
+        ["i=9,s=1,v=1,f=8", "i=9;EINVAL:format not supported"],
+        ["i=9,s=1,v=1,o=x", "i=9;EINVAL:unknown compression"],
+        ["i=9,s=1,v=1,t=x", "i=9;EINVAL:unknown medium"],
+        ["i=9,s=1,v=1,o=z", "i=9;EINVAL:not zlib, or too much data"],
+        ["i=9,s=1,v=1,f=24", "i=9;EINVAL:too much data"],
+        ["i=9,s=1,v=1,t=f", "i=9;EBADF:the file can't be read"],
+        ["i=9,s=1,v=1,t=s,a=q", "i=9;EBADF:the file can't be read"],
+        ["i=9,f=100", "i=9;EBADPNG:not PNG, or too large"],
+        ["i=9,a=q,e=T,U=1", "i=9;EINVAL:not supported"],
+        ["i=1,a=f,s=1,v=1", "i=1;EINVAL:not supported"],
+        ["i=1,a=p,P=1", "i=1;EINVAL:not supported"],
+        ["i=1,a=p,x=1", "i=1;EINVAL:nothing of the image is there"],
+        ["i=1,a=p,r=1001", "i=1;EINVAL:too large"],
+        ["i=1,a=p,c=4294967295", "i=1;EINVAL:too large"],
+        ["i=1,a=p,c=10000", "i=1;EINVAL:too large"],
+        // Malformed.
+        ["i=9,a=TT", ""],
+        ["i=9,s=-1", ""],
+        ["i=4294967296,s=1,v=1", ""],
+        ["i", ""],
+        ["i=9,1=2", ""],
+        ["i=9,s=1,v=1,z=4000000000", ""],
+        // Nothing to answer.
+        ["a=d,i=9", ""],
+        ["a=d,d=k", ""],
+    ]
+    for case in cases {
+        let reply: String = h->ask(case[0], four)
+        if reply != case[1] {
+            panic("${case[0]}: ${reply}")
+        }
+    }
+    h->feed("\x1B_Gi=9,s=1,v=1;?\x1B\\\x1B_Gi=9\x1B\\\x1B_Hi=9,s=1,v=1;AAAAAA\x1B\\\x1B_\x1B\\")
+    testing::expect(
+        h.terminal->take_replies()
+        == "\x1B_Gi=9;EINVAL:not base64\x1B\\\x1B_Gi=9;EINVAL:no width or height\x1B\\",
+    )
+}
+
+test "an image without a number of its own gets one" {
+    var h = Host.new(80, 24, 100, 100_000)
+    let four: List<u8> = pixels(4)
+    testing::expect(h->ask("I=13,s=1,v=1", four) == "i=2147483647,I=13;OK")
+    testing::expect(h->ask("i=2147483646,s=1,v=1", four) == "i=2147483646;OK")
+    testing::expect(h->ask("I=13,s=1,v=1", four) == "i=2147483645,I=13;OK")
+    // The newest is meant.
+    testing::expect(h->ask("a=p,I=13,p=4", "") == "i=2147483645,I=13,p=4;OK")
+    h->feed("\x1B_Ga=d,d=N,I=13\x1B\\")
+    testing::expect(h->ask("a=p,I=13", "") == "i=2147483647,I=13;OK")
+}
+
+test "data in pieces" {
+    var h = Host.new(80, 24, 100, 100_000)
+    let bytes: List<u8> = pixels(30 * 40 * 3)
+    var from: usize = 0
+    for from < bytes.len() {
+        let end: usize = min(from + 999, bytes.len())
+        var keys = "m=${u32(end != bytes.len())}"
+        if from == 0 {
+            keys = "a=T,i=5,f=24,s=30,v=40,m=1"
+        }
+        let want: String
+        if end == bytes.len() {
+            want = "i=5;OK"
+        } else {
+            want = ""
+        }
+        testing::expect(h->ask(keys, bytes[from..<end]) == want)
+        testing::expect((h.shown() == "") == (want == ""))
+        from = end
+    }
+    testing::expect(h.shown() == "5 0,0 30x40\n")
+    // The place is where the cursor is at the end, and the first piece says whether to answer.
+    testing::expect(h->ask("a=T,i=5,s=1,v=1,m=1,q=2", pixels(1)) == "")
+    h->feed("\x1B[3;4H")
+    testing::expect(h->ask("m=0", pixels(3)) == "")
+    testing::expect(h.shown() == "5 30,40 1x1\n")
+    // Too much ends it, a delete too, and either leaves the old image.
+    testing::expect(h->ask("i=5,s=1,v=1,m=1", pixels(3)) == "")
+    testing::expect(h->ask("m=1", pixels(3)) == "i=5;EINVAL:too much data")
+    testing::expect(h->ask("i=5,s=1,v=1,m=1", pixels(3)) == "")
+    testing::expect(h->ask("a=d,d=i,i=77", "") == "")
+    testing::expect(h->ask("m=0", pixels(1)) == "")
+    testing::expect(h.shown() == "5 30,40 1x1\n")
+    // Whoever asks doesn't go on with what a program before it left.
+    testing::expect(h->ask("i=5,s=9,v=9,m=1", pixels(3)) == "")
+    testing::expect(h->ask("i=31,a=q,s=1,v=1", pixels(4)) == "i=31;OK")
+}
+
+test "files are the host's" {
+    var h = Host.new(80, 24, 100, 100_000)
+    let input: String = "a\x1B_Ga=T,i=1,t=t,f=24,s=2,v=1,S=9,O=5;L3RtcC94\x1B\\b\x1B_Gi=2,t=s,s=1,v=1;L3g\x1B\\c"
+    var taken: usize = 0
+    var asked = ""
+    for taken < input.len() {
+        let fed: Fed = h.images->feed_to_file(mut h.terminal, input.bytes()[taken..])
+        taken += fed.length
+        if fed.file != null {
+            let file: File = fed.file.clone()
+            asked->append("${file.name} ${file.offset} ${file.most}\n")
+            let data: ?List<u8>
+            if file.medium == Medium.TemporaryFile {
+                // More than was asked for.
+                data = pixels(4096)
+            } else {
+                data = null
+            }
+            h.images->answer(file, own data, mut h.terminal)
+        }
+    }
+    testing::expect(asked == "/tmp/x 5 6\n/x 0 4\n")
+    testing::expect(
+        h.terminal->take_replies()
+        == "\x1B_Gi=1;OK\x1B\\\x1B_Gi=2;EBADF:the file can't be read\x1B\\",
+    )
+    testing::expect(h.shown() == "1 10,0 2x1\n" && h.terminal.line_text(0) == "a bc")
+}
+
+test "a file that is no image can't be told from one that isn't there" {
+    var h = Host.new(80, 24, 100, 100_000)
+    for keys in ["f=100", "s=2,v=2", "s=2,v=2,o=z"] {
+        let input: String = "\x1B_Ga=q,i=1,t=f,${keys};L3g=\x1B\\"
+        let fed: Fed = h.images->feed_to_file(mut h.terminal, input)
+        testing::expect(fed.file != null)
+        if fed.file != null {
+            h.images->answer(fed.file, pixels(3), mut h.terminal)
+        }
+        testing::expect(
+            h.terminal->take_replies() == "\x1B_Gi=1;EBADF:the file can't be read\x1B\\",
+        )
+    }
+}
+
+test "the pixels of a PNG take its place" {
+    var h = Host.new(80, 24, 100, 10_000)
+    h->ask("a=T,i=1,f=100", PNG.bytes())
+    let number: u64 = h.images.pictures(0, 24, h.terminal)[0].image
+    let version: u64 = h.images.version()
+    testing::expect(!h.images->set_pixels(number, pixels(4799)) && h.images.version() == version)
+    testing::expect(h.images->set_pixels(number, pixels(4800)) && h.images.version() != version)
+    let image: ?Image = h.images.get(number)
+    testing::expect(image != null)
+    if image != null {
+        testing::expect(image.format == Format.Rgba && image.bytes == pixels(4800))
+    }
+    testing::expect(h.images.used == 4800 && h.shown() == "1 0,0 30x40\n")
+    testing::expect(!h.images->set_pixels(number, null))
+
+    // One that can't be decoded.
+    h->ask("a=T,i=1,f=100", PNG.bytes())
+    testing::expect(h.images->set_pixels(number + 1, null))
+    testing::expect(h.shown() == "" && h.images.used == 0)
+}
+
+test "a sequence is an APC that is ended" {
+    var h = Host.new(80, 24, 100, 100_000)
+    let question: String = "\x1B_Ga=q,i=1,s=1,v=1;AAAAAA==\x1B"
+    h->feed("${question}[m${question}(\\${question}${question}\\")
+    testing::expect(h.terminal->take_replies() == "\x1B_Gi=1;OK\x1B\\")
+}
+
+test "where an image goes, and the cursor after it" {
+    let cases: [_][3]String = [
+        // Keys, the picture, the cursor.
+        ["", "1 20,20 30x40", "2,5"],
+        ["C=1", "1 20,20 30x40", "1,2"],
+        ["X=5,Y=6", "1 25,26 30x40", "3,6"],
+        ["X=99,Y=99", "1 29,39 30x40", "3,6"],
+        ["c=6", "1 20,20 60x80", "4,8"],
+        ["r=1", "1 20,20 15x20", "1,4"],
+        ["c=2,r=3", "1 20,20 20x60", "3,4"],
+        ["c=2,r=3,X=1,Y=2", "1 21,22 19x58", "3,4"],
+        ["x=10,y=20,w=5,h=6", "1 20,20 5x6 of 10,20 5x6", "1,3"],
+        ["x=10,y=20,w=500,h=600", "1 20,20 20x20 of 10,20 20x20", "1,4"],
+        ["w=3,h=6,r=3", "1 20,20 30x60 of 0,0 3x6", "3,5"],
+        // Past the edge the cursor goes to the next line.
+        ["c=18", "1 20,0 180x240", "12,0"],
+        ["c=17", "1 20,20 170x226", "12,19"],
+        ["c=18,r=1", "1 20,20 180x20", "2,0"],
+        // And the screen scrolls under it.
+        ["c=2,r=14", "1 20,-20 20x280", "12,4"],
+    ]
+    for case in cases {
+        var h = Host.new(20, 13, 100, 100_000)
+        h->feed("\x1B[2;3H")
+        testing::expect(h->ask("a=T,i=1,f=100,${case[0]}", PNG) == "i=1;OK")
+        if h.shown() != "${case[1]}\n" || h.cursor() != case[2] {
+            panic("${case[0]}: ${h.shown()} ${h.cursor()}")
+        }
+    }
+}
+
+test "which image lies above" {
+    var h = Host.new(20, 13, 100, 100_000)
+    for keys in ["i=3", "i=2", "i=4,z=-1", "i=5,z=1", "i=1,z=1"] {
+        h->ask("a=T,C=1,s=1,v=1,${keys}", pixels(4))
+    }
+    h->ask("a=p,C=1,i=2,c=1,r=1", "")
+    let want: String = "4 0,0 1x1\n2 0,0 1x1\n2 0,0 10x20\n3 0,0 1x1\n1 0,0 1x1\n5 0,0 1x1\n"
+    testing::expect(h.shown() == want)
+}
+
+test "a second image or placement of the same name takes the place of the first" {
+    var h = Host.new(20, 13, 100, 100_000)
+    h->ask("i=1,s=1,v=1", pixels(4))
+    h->ask("a=p,i=1,p=1", "")
+    let version: u64 = h.images.version()
+    h->ask("a=p,i=1,p=1,c=2,r=2", "")
+    testing::expect(h.shown() == "1 10,0 20x40\n" && h.images.version() != version)
+    h->ask("a=p,i=1", "")
+    h->ask("a=p,i=1", "")
+    testing::expect(h.images.placements.len() == 3)
+    let number: u64 = h.images.list[0].number
+    h->ask("i=1,s=2,v=1", pixels(8))
+    testing::expect(h.shown() == "" && h.images.get(number) == null && h.images.list.len() == 1)
+}
+
+// Images 1 to 3, one cell each, at the start of three lines, and 4 over the first two columns and lines.
+fn four_images() Host {
+    var h = Host.new(20, 5, 100, 100_000)
+    for i in 1..=3 {
+        h->feed("\x1B[${i};1H")
+        h->ask("a=T,i=${i},p=${i + 10},s=10,v=20,z=${i}", pixels(800))
+    }
+    h->feed("\x1B[1;2H")
+    h->ask("a=T,i=4,s=1,v=1,c=2,r=2,z=2", pixels(4))
+    h->feed("\x1B[2;1H")
+    return h
+}
+
+test "deleting" {
+    // Keys, the images that are still shown, those that are kept.
+    let cases: [_][3]String = [
+        ["", "", "1234"],
+        ["d=a", "", "1234"],
+        ["d=A", "", ""],
+        ["d=i,i=2", "134", "1234"],
+        ["d=I,i=2", "134", "134"],
+        ["d=i,i=2,p=12", "134", "1234"],
+        ["d=I,i=2,p=13", "1234", "1234"],
+        ["d=I", "1234", "1234"],
+        ["d=c", "134", "1234"],
+        ["d=C", "134", "134"],
+        ["d=p,x=2,y=1", "123", "1234"],
+        ["d=p,x=1,y=3", "124", "1234"],
+        ["d=p", "1234", "1234"],
+        ["d=q,x=2,y=2,z=1", "1234", "1234"],
+        ["d=q,x=2,y=2,z=2", "123", "1234"],
+        ["d=r,x=2,y=3", "14", "1234"],
+        ["d=R,x=2,y=3", "14", "14"],
+        ["d=x,x=1", "4", "1234"],
+        ["d=y,y=2", "13", "1234"],
+        ["d=Z,z=2", "13", "13"],
+        ["d=f,i=1", "1234", "1234"],
+    ]
+    for case in cases {
+        var h: Host = four_images()
+        testing::expect(h->ask("a=d,${case[0]}", "") == "")
+        var shown = ""
+        for i in 1..=4 {
+            if h.shown().contains("${i} ") && "\n${h.shown()}".contains("\n${i} ") {
+                shown->append("${i}")
+            }
+        }
+        var kept = ""
+        for image in h.images.list {
+            kept->append("${image.id}")
+        }
+        if shown != case[1] || kept != case[2] {
+            panic("${case[0]}: ${shown} ${kept}")
+        }
+    }
+    // One that isn't shown is freed by its name too.
+    var h = Host.new(20, 5, 100, 100_000)
+    for keys in ["i=1", "i=2", "i=3", "I=9"] {
+        h->ask("s=1,v=1,${keys}", pixels(4))
+    }
+    for keys in ["d=A", "d=i,i=1", "d=I,i=1", "d=R,x=2,y=8", "d=N,I=9"] {
+        testing::expect(h.images.list.len() != 0)
+        h->ask("a=d,${keys}", "")
+    }
+    testing::expect(h.images.list.len() == 0 && h.images.used == 0)
+}
+
+test "an image goes where its text goes" {
+    let image: String = "\x1B_Ga=T,i=1,C=1,s=1,v=1,c=1,r=2;AAAAAA==\x1B\\"
+    // What comes after it on line 2 of 5, and where it is then.
+    let cases: [_][2]String = [
+        ["\x1B[5H\n", "1 0,0 10x40"],
+        ["\x1B[5H\n\n", "1 0,-20 10x40"],
+        ["\x1B[5H\n\n\n", ""],
+        ["\x1B[1H\x1B[L", "1 0,40 10x40"],
+        ["\x1B[1H\x1B[M", "1 0,0 10x40"],
+        ["\x1B[2H\x1B[M", ""],
+        ["\x1B[1H\x1BM\x1BM", "1 0,60 10x40"],
+        ["\x1B[1;4r\x1B[4H\n", "1 0,0 10x40"],
+        ["\x1B[1;4r\x1B[2T", "1 0,60 10x40"],
+        ["\x1B[2;4r\x1B[S", ""],
+        ["\x1B[3;4r\x1B[S", "1 0,20 10x40"],
+        // Below the lines that scroll it stays on the screen.
+        ["\x1B[1;1r\x1B[1;1H\n", "1 0,20 10x40"],
+        ["\x1B[1;2r\x1B[2;1H\x1BD", "1 0,0 10x40"],
+        // Only a cleared screen loses it.
+        ["\x1B[2K\x1B[J\x1B[1J\x1B[H\x1B[J", "1 0,20 10x40"],
+        ["\x1B[2J", ""],
+        ["\x1B[5H\n\n\x1B[2J", ""],
+        ["\x1B[5H\n\n\x1B[3J", "1 0,-20 10x40"],
+        ["\x1Bc", ""],
+        ["\x1B[!p", "1 0,20 10x40"],
+        ["\x1B[?1049h", ""],
+        ["\x1B[?1049h\x1B[2J\n\n\n\n\n\n\x1B[?1049l", "1 0,20 10x40"],
+    ]
+    for case in cases {
+        for is_whole in [true, false] {
+            var h = Host.new(20, 5, 100, 100_000)
+            let input: String = "\x1B[2H${image}${case[0]}"
+            if is_whole {
+                h->feed(input)
+            } else {
+                for i in 0..<input.len() {
+                    h->feed(input[i..=i])
+                }
+            }
+            if h.shown().trim_end() != case[1] {
+                panic("${case[0]:?}: ${h.shown()}")
+            }
+        }
+    }
+}
+
+test "each screen has images of its own" {
+    var h = Host.new(20, 5, 100, 100_000)
+    h->ask("a=T,C=1,i=1,s=1,v=1", pixels(4))
+    h->feed("\x1B[?1049h")
+    testing::expect(h->ask("a=p,i=1", "") == "i=1;ENOENT:no such image")
+    h->ask("a=T,C=1,i=1,s=2,v=1", pixels(8))
+    testing::expect(h.shown() == "1 0,0 2x1\n")
+    // It has no scrollback, but a part of an image may be above its top.
+    h->ask("a=T,C=1,i=2,s=2,v=1,c=2,r=3", pixels(8))
+    h->feed("\x1B[5H\n\n")
+    testing::expect(h.shown() == "2 0,-40 20x60\n")
+    h->feed("\n")
+    testing::expect(h.shown() == "")
+    h->ask("a=d,d=A", "")
+    h->feed("\x1B[?1049l")
+    testing::expect(h.shown() == "1 0,0 1x1\n")
+    h->feed("\x1B[?1049h")
+    testing::expect(h.images.list.len() == 1)
+}
+
+test "the view can be scrolled back" {
+    var h = Host.new(20, 5, 100, 100_000)
+    h->feed("a\n")
+    h->ask("a=T,i=1,s=1,v=1,c=1,r=3", pixels(4))
+    h->feed("\n".repeat(50))
+    testing::expect(h.shown() == "")
+    let pictures: List<Picture> = h.images.pictures(2, 5, h.terminal)
+    testing::expect(
+        pictures.len() == 1 && pictures[0].to == Rectangle{ x: 10, y: -20, width: 10, height: 60 },
+    )
+    // Any lines may be asked for.
+    testing::expect(h.images.pictures(0, usize.MAX, h.terminal).len() == 1)
+    testing::expect(h.images.pictures(usize.MAX, usize.MAX, h.terminal).len() == 0)
+    testing::expect(h.images.pictures(kvt::ALTERNATE, usize.MAX, h.terminal).len() == 0)
+    h->feed("\n".repeat(100))
+    testing::expect(h.images.placements.len() == 0)
+}
+
+test "images in a resize" {
+    var h = Host.new(10, 5, 100, 100_000)
+    h->feed("0123456789abcdef\r\n")
+    h->ask("a=T,C=1,i=1,s=1,v=1,c=2,r=2", pixels(4))
+    h->feed("text\r\n\n\n\n")
+    testing::expect(h.shown() == "1 0,0 20x40\n")
+    h->resize(20, 5)
+    testing::expect(h.shown() == "1 0,0 20x40\n")
+    h->resize(4, 5)
+    testing::expect(h.terminal.line_text(h.images.placements[0].at.line) == "text")
+    h->resize(20, 12)
+    testing::expect(h.shown() == "1 0,20 20x40\n")
+    // It has a tag again.
+    h->feed("\x1B[H\x1B[L")
+    testing::expect(h.shown() == "1 0,40 20x40\n")
+    h.terminal->set_cell_size(kvt::CellSize{ width: 5, height: 5 })
+    testing::expect(h.shown() == "1 0,10 10x10\n")
+}
+
+// Images may be lost then, but no more than that.
+test "a host that forgets the images in a resize" {
+    for size in [_][2]usize([[40, 3], [3, 9], [10, 1], [10, 12]]) {
+        var h = Host.new(10, 5, 100, 100_000)
+        h->feed("0123456789abcdef\r\n".repeat(9))
+        h->ask("a=T,i=1,s=1,v=1", pixels(4))
+        h.terminal->resize(size[0], size[1])
+        h->ask("a=T,i=2,s=1,v=1", pixels(4))
+        testing::expect(h.shown().contains("2 "))
+        h.images.expect_sound()
+    }
+}
+
+const PLACE: String = "\u{10EEEE}"
+
+test "placeholders" {
+    // Text, and the pieces of a picture of 3 by 2 cells.
+    let cases: [_][2]String = [
+        // Kitty's three ways to say the same.
+        ["${PLACE}\u{305}\u{305}${PLACE}\u{305}\u{30D}${PLACE}\u{305}\u{30E}", "0,0 30x20"],
+        ["${PLACE}\u{305}${PLACE}\u{305}${PLACE}\u{305}", "0,0 30x20"],
+        ["${PLACE}\u{305}${PLACE}${PLACE}", "0,0 30x20"],
+        ["${PLACE}${PLACE}${PLACE}${PLACE}", "0,0 30x20"],
+        ["a${PLACE}\u{30D}\u{30D}${PLACE}b", "10,0 20x20"],
+        ["${PLACE}\u{30D}${PLACE}\u{305}", "0,0 10x20 10,0 10x20"],
+        ["${PLACE} ${PLACE}", "0,0 10x20 20,0 10x20"],
+        ["${PLACE}\u{30E}", ""],
+        ["${PLACE}\u{305}\u{310}", ""],
+        // A mark that is no number is as none.
+        ["${PLACE}\u{301}", "0,0 10x20"],
+        ["\x1B[38;5;8m${PLACE}", ""],
+        ["${PLACE}\u{305}\u{305}\u{30D}", ""],
+        ["${PLACE}\x1B[58;5;9m${PLACE}", "0,0 10x20 10,0 10x20"],
+        ["${PLACE}\x1B[58;5;8m${PLACE}", "0,0 10x20"],
+        ["\x1B[1;7m${PLACE}", "0,0 10x20"],
+    ]
+    for case in cases {
+        var h = Host.new(20, 5, 100, 100_000)
+        h->ask("a=T,U=1,i=7,p=9,s=3,v=4,c=3,r=2", pixels(48))
+        testing::expect(h.cursor() == "0,0" && h.shown() == "")
+        h->feed("\x1B[38;5;7m${case[0]}")
+        var out = ""
+        for picture in h.images.pictures(0, 5, h.terminal) {
+            out->append("${picture.clip.words()} ")
+        }
+        if out.trim_end() != case[1] {
+            panic("${case[0]:?}: ${out}")
+        }
+    }
+    // Two rows of an image that is less high than its cells, in the middle of them; its number has 32 bits.
+    var h = Host.new(20, 5, 100, 100_000)
+    h->ask("a=T,U=1,i=33620483,s=3,v=1,c=3,r=2", pixels(12))
+    let first: String = "\x1B[38;2;1;2;3m\n ${PLACE}\u{305}\u{305}\u{30E}${PLACE}${PLACE}"
+    h->feed("${first}\r\n ${PLACE}\u{30D}\u{305}\u{30E}${PLACE}${PLACE}")
+    testing::expect(
+        h.shown() == "33620483 10,35 30x10 in 10,35 30x5\n33620483 10,35 30x10 in 10,40 30x5\n",
+    )
+    // They are text: they go with it, and a command that deletes by place doesn't mean them.
+    h->feed("\x1B[H\x1B[M\x1B_Ga=d\x1B\\")
+    testing::expect(h.shown().contains("10,15 30x10 in 10,15 30x5"))
+    h->feed("\x1B[2K")
+    testing::expect(h.shown() == "33620483 10,15 30x10 in 10,20 30x5\n")
+    h->ask("a=d,d=I,i=33620483", "")
+    testing::expect(h.shown() == "" && h.images.list.len() == 0)
+}
+
+test "the table of marks is kitty's" {
+    testing::expect(
+        mark_number(0x305) == 0 && mark_number(0x30D) == 1 && mark_number(0x1D244) == 296,
+    )
+    testing::expect(
+        mark_number(0) == null && mark_number(0x306) == null && mark_number(u32.MAX) == null,
+    )
+    for i in 1..<MARKS.len() {
+        testing::expect(MARKS[i - 1] < MARKS[i])
+    }
+}
+
+// What kitty 0.51's icat writes for a picture of 120 by 90 pixels.
+test "icat" (io: std::Io) {
+    let cases: [_][3]String = [
+        ["png", "0 340,0 120x90\n", "5,0"],
+        ["rgb", "0 0,-160 800x600\n", "23,0"],
+        ["place", "0 340,100 120x90\n", "5,34"],
+        ["live", "0 340,0 120x90\n", "5,0"],
+        ["uni", """
+            42 0,5 120x90 in 0,5 120x15
+            42 0,5 120x90 in 0,20 120x20
+            42 0,5 120x90 in 0,40 120x20
+            42 0,5 120x90 in 0,60 120x20
+            42 0,5 120x90 in 0,80 120x15
+
+            """, "5,0"],
+    ]
+    for case in cases {
+        var file = try fs::FileReader.open("testdata/icat_${case[0]}.bin", io)
+        let input: String = try file->read_all(1 << 24, io)
+        for size in [1, 7, 4096, input.len()] {
+            var h = Host.new(80, 24, 100, 10_000_000)
+            for piece in input.bytes().chunks(size) {
+                h.images->feed(mut h.terminal, piece)
+            }
+            if h.shown() != case[1] || h.cursor() != case[2] {
+                panic("${case[0]} by ${size}: ${h.shown()} ${h.cursor()}")
+            }
+        }
+    }
+}

@@ -1,0 +1,126 @@
+case RIS homes cursor
+full
+input \e[5;5H
+cursor 4 4
+input \ec
+0|
+1|
+2|
+3|
+4|
+5|
+6|
+7|
+8|
+9|
+10|
+11|
+12|
+13|
+14|
+15|
+16|
+17|
+18|
+19|
+20|
+21|
+22|
+23|
+24|
+cursor 0 0
+
+case RIS cancels scrolling region
+before \e[5;5H\ec
+full
+input \e[5;10r\ec\e[25H\x0a
+0|
+1|
+2|
+3|
+4|
+5|
+6|
+7|
+8|
+9|
+10|
+11|
+12|
+13|
+14|
+15|
+16|
+17|
+18|
+19|
+20|
+21|
+22|
+23|
+24|
+cursor 24 0
+
+case RIS erases screen
+before \e[5;5H\ec\e[5;10r\ec\e[25H\x0a
+full
+input ABCDE\ec
+0|
+1|
+2|
+3|
+4|
+5|
+6|
+7|
+8|
+9|
+10|
+11|
+12|
+13|
+14|
+15|
+16|
+17|
+18|
+19|
+20|
+21|
+22|
+23|
+24|
+cursor 0 0
+
+case RIS clears tabstops
+before \e[5;5H\ec\e[5;10r\ec\e[25H\x0aABCDE\ec
+full
+input \e[5G\eH\e[G\x09
+cursor 0 4
+input \ec\x09
+0|
+1|
+2|
+3|
+4|
+5|
+6|
+7|
+8|
+9|
+10|
+11|
+12|
+13|
+14|
+15|
+16|
+17|
+18|
+19|
+20|
+21|
+22|
+23|
+24|
+cursor 0 8

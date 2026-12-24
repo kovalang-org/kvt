@@ -1,0 +1,33 @@
+case REP no argument
+input a\e[b
+0|aa
+cursor 0 2
+
+case REP zero (zero should be interpreted as one)
+input a\e[0b
+0|aa
+cursor 0 2
+
+case REP lowercase a times two
+input a\e[2b
+0|aaa
+cursor 0 3
+
+case REP with UTF-8 1 char
+input \xc3\xa9\e[b
+0|éé
+cursor 0 2
+
+case REP with UTF-8 wide char
+input \xef\xbc\x90\e[b
+0|００
+@0 2 ff10
+@2 2 ff10
+cursor 0 4
+
+case REP with UTF-8 combining character
+input e\xcc\x81\e[b
+0|éé
+@0 1 65+301
+@1 1 65+301
+cursor 0 2

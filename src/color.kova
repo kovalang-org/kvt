@@ -1,0 +1,210 @@
+import std
+
+// The places of the default colours, after the 256 numbered ones: of text, of what is behind it, and
+// of the cursor.
+pub const FOREGROUND: usize = 256
+
+pub const BACKGROUND: usize = 257
+
+pub const CURSOR: usize = 258
+
+const PALETTE_SIZE: usize = 259
+
+// What a style's colours come to, each 0xRRGGBB.
+pub struct Colors implements std::Equality {
+    pub text: u32,
+    pub background: u32,
+    pub underline: u32,
+}
+
+// OSC 4: pairs of a number and a colour.
+fn (t: mut Terminal)->change_palette(pairs: String) {
+    var number: usize = PALETTE_SIZE
+    for i, part in pairs.split(";") {
+        if i % 2 == 0 {
+            number = usize.parse(part) ?? PALETTE_SIZE
+        } else if number < FOREGROUND {
+            t->change_color(number, "4;${number}", part)
+        }
+    }
+}
+
+// Sets a colour, or answers what it is where `value` is `?`.
+fn (t: mut Terminal)->change_color(place: usize, command: String, value: String) {
+    if value == "?" {
+        let rgb: u32 = t.color(place)
+        let red: u32 = (rgb >> 16) * 0x101
+        let green: u32 = ((rgb >> 8) & 0xFF) * 0x101
+        let blue: u32 = (rgb & 0xFF) * 0x101
+        t->reply("\x1B]${command};rgb:${red:04x}/${green:04x}/${blue:04x}\x1B\\")
+        return
+    }
+    let rgb: ?u32 = parse_color(value)
+    if rgb != null {
+        if t.palette.len() == 0 {
+            t.palette = List<u32>.filled(PALETTE_SIZE, 0)
+        }
+        t.palette[place] = RGB | rgb
+        t->note(Event.Colors)
+    }
+}
+
+// Goes back to the user's colour.
+fn (t: mut Terminal)->reset_color(place: usize) {
+    if place < t.palette.len() && t.palette[place] != 0 {
+        t.palette[place] = 0
+        t->note(Event.Colors)
+    }
+}
+
+// Sets the user's colour at a place, as `color` counts them. What the program sets lies over it.
+pub fn (t: mut Terminal)->set_color(place: usize, rgb: u32) {
+    if place >= PALETTE_SIZE {
+        return
+    }
+    if t.user_palette.len() == 0 {
+        t.user_palette = List<u32>.filled(PALETTE_SIZE, 0)
+    }
+    let was_dark: bool = t.is_dark()
+    t.user_palette[place] = RGB | (rgb & 0xFFFFFF)
+    t->note(Event.Colors)
+    if t.has_mode(2031) && t.is_dark() != was_dark {
+        t->report_brightness()
+    }
+}
+
+// Whether the user's background is a dark one.
+fn (t: Terminal).is_dark() bool {
+    let rgb: u32 = t.user_palette.get(BACKGROUND) ?? 0
+    let red: u32 = (rgb >> 16) & 0xFF
+    let green: u32 = (rgb >> 8) & 0xFF
+    return red * 299 + green * 587 + (rgb & 0xFF) * 114 < 128_000
+}
+
+// The answer to `CSI ? 996 n`, and with mode 2031 also sent when it is another:
+// https://contour-terminal.org/vt-extensions/color-palette-update-notifications/
+fn (t: mut Terminal)->report_brightness() {
+    t->reply("\x1B[?997;${2 - u32(t.is_dark())}n")
+}
+
+// The colours to draw a cell with: those of the style, or the default ones, and changed over where
+// the style or the whole screen is reversed.
+pub fn (t: Terminal).colors(style: Style) Colors {
+    var text: u32 = t.resolved(style.fg, FOREGROUND)
+    var background: u32 = t.resolved(style.bg, BACKGROUND)
+    if style.has(REVERSE) != ((t.modes & REVERSE_SCREEN) != 0) {
+        let before: u32 = text
+        text = background
+        background = before
+    }
+    let underline: u32
+    if style.line == 0 {
+        underline = text
+    } else {
+        underline = t.resolved(style.line, FOREGROUND)
+    }
+    return Colors{ text: text, background: background, underline: underline }
+}
+
+// The colour of a style's number.
+fn (t: Terminal).resolved(color: u32, default_place: usize) u32 {
+    match color & ~0xFFFFFF {
+        PALETTE => return t.color(usize(color & 0xFF))
+        RGB => return color & 0xFFFFFF
+        _ => return t.color(default_place)
+    }
+}
+
+// The colour at a place from 0 to `CURSOR`, as 0xRRGGBB.
+pub fn (t: Terminal).color(place: usize) u32 {
+    var set: u32 = t.palette.get(place) ?? 0
+    if set == 0 {
+        set = t.user_palette.get(place) ?? 0
+    }
+    if set != 0 {
+        return set & 0xFFFFFF
+    }
+    if place < 16 {
+        return FIRST_COLORS[place]
+    }
+    if place == CURSOR {
+        return t.color(FOREGROUND)
+    }
+    if place >= BACKGROUND {
+        return 0
+    }
+    let n: u32 = u32(place)
+    if n < 232 {
+        let cube: u32 = n - 16
+        return (level(cube / 36) << 16) | (level((cube / 6) % 6) << 8) | level(cube % 6)
+    }
+    if n < 256 {
+        return ((n - 232) * 10 + 8) * 0x010101
+    }
+    return 0xE5E5E5
+}
+
+// xterm's.
+const FIRST_COLORS: [16]u32 = [
+    0x000000,
+    0xCD0000,
+    0x00CD00,
+    0xCDCD00,
+    0x0000EE,
+    0xCD00CD,
+    0x00CDCD,
+    0xE5E5E5,
+    0x7F7F7F,
+    0xFF0000,
+    0x00FF00,
+    0xFFFF00,
+    0x5C5CFF,
+    0xFF00FF,
+    0x00FFFF,
+    0xFFFFFF,
+]
+
+fn level(step: u32) u32 {
+    if step == 0 {
+        return 0
+    }
+    return step * 40 + 55
+}
+
+// `#rgb`, `#rrggbb` and longer, where fewer digits are the upper ones, so that `#fff` is 0xF0F0F0; or
+// `rgb:r/g/b` with 1 to 4 digits each, where `f` is the most. Both as X reads them.
+fn parse_color(text: String) ?u32 {
+    var rgb: u32 = 0
+    if text.starts_with("#") {
+        let digits: String = text[1..]
+        let size: usize = digits.len() / 3
+        if size == 0 || size > 4 || digits.len() % 3 != 0 {
+            return null
+        }
+        for i in 0..<3 {
+            let value: ?u32 = u32.parse_hex(digits[(i * size)..<((i + 1) * size)])
+            if value == null {
+                return null
+            }
+            rgb = (rgb << 8) | ((value << u32(16 - 4 * size)) >> 8)
+        }
+        return rgb
+    }
+    if !text.starts_with("rgb:") {
+        return null
+    }
+    var count: usize = 0
+    for part in text[4..].split("/") {
+        let value: ?u32 = u32.parse_hex(part)
+        if value == null || part.len() > 4 {
+            return null
+        }
+        let most: u32 = (u32(1) << u32(4 * part.len())) - 1
+        rgb = ((rgb & 0xFFFF) << 8) | (value * 0xFF / most)
+        count += 1
+    }
+    if count != 3 {
+        return null
+    }
+    return rgb
+}

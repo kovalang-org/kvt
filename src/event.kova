@@ -1,0 +1,56 @@
+import std::mem
+
+// What happened in the terminal that a host may want to act on.
+pub enum Event {
+    Bell,
+    // `title` is another.
+    Title,
+    // `color` and `colors` give others: the whole screen is to be drawn again.
+    Colors,
+    // An OSC sequence the terminal has no use for itself, its text after the first `;`, and where
+    // the next character would go, past the last column of a full line. `kvt::message` reads those
+    // of a notification, the clipboard, the directory and a shell's marks. What a program asks with
+    // it is for the host to answer, or not.
+    Command {
+        number: u32,
+        text: String,
+        at: Point,
+    },
+}
+
+// What an event counts for besides its text.
+const EVENT_BYTES: usize = 32
+
+const BELL_NOTED: u8 = 1
+
+const TITLE_NOTED: u8 = 2
+
+const COLORS_NOTED: u8 = 4
+
+// Takes out what happened since the last call, oldest first. `Bell`, `Title` and `Colors` are there
+// once at most.
+pub fn (t: mut Terminal)->take_events() List<Event> {
+    t.noted = 0
+    t.event_bytes = 0
+    return mem::replace(mut t.events, List<Event>.new())
+}
+
+fn (t: mut Terminal)->note(event: own Event) {
+    var bytes: usize = EVENT_BYTES
+    var bit: u8 = 0
+    match event {
+        Event.Bell => bit = BELL_NOTED
+        Event.Title => bit = TITLE_NOTED
+        Event.Colors => bit = COLORS_NOTED
+        Event.Command => bytes += event.text.len()
+    }
+    if (t.noted & bit) != 0 {
+        return
+    }
+    if bit == 0 && t.event_bytes + bytes > t.options.sequence_bytes + EVENT_BYTES {
+        return
+    }
+    t.noted |= bit
+    t.event_bytes += bytes
+    t.events->push(own event)
+}

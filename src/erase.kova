@@ -1,0 +1,75 @@
+// A selective erase leaves the characters DECSCA protects.
+fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
+    let y: usize = t.screen.y
+    let x: usize = t.screen.x
+    // From the first place, or up to the last, it is the whole screen, and rows lose their double
+    // width.
+    let is_whole: bool = (
+        (part == 0 && y == 0 && x == 0)
+        || (part == 1 && y + 1 == t.screen.height && x + 1 == t.screen.columns)
+    )
+    if is_whole {
+        t->erase_rows(0, t.screen.height, is_selective)
+        return
+    }
+    match part {
+        0 => {
+            t->erase_line(0, is_selective)
+            t->erase_rows(y + 1, t.screen.height, is_selective)
+        }
+        1 => {
+            t->erase_rows(0, y, is_selective)
+            t->erase_columns(y, 0, x + 1, is_selective)
+        }
+        2 => {
+            t->erase_rows(0, t.screen.height, is_selective)
+            t.screen.cleared = min(t.screen.cleared, t.screen.head)
+        }
+        3 => t.screen.history = 0
+        _ => {}
+    }
+}
+
+fn (t: mut Terminal)->erase_line(part: usize, is_selective: bool) {
+    let y: usize = t.screen.y
+    let end: usize = t.screen.columns
+    match part {
+        0 => t->erase_columns(y, t.screen.x, end, is_selective)
+        1 => t->erase_columns(y, 0, t.screen.x + 1, is_selective)
+        2 => t->erase_columns(y, 0, end, is_selective)
+        _ => {}
+    }
+}
+
+fn (t: mut Terminal)->erase_characters(count: usize) {
+    let x: usize = t.screen.x
+    t->erase_columns(t.screen.y, x, min(x + count, t.screen.columns), false)
+}
+
+fn (t: mut Terminal)->erase_rows(from: usize, to: usize, is_selective: bool) {
+    let fill: Cell = t->erased()
+    for y in from..<to {
+        if is_selective {
+            t->erase_columns(y, 0, t.screen.columns, true)
+        } else {
+            let tag: u16 = t.screen.row(y).flags & TAG
+            t.screen->blank(y, fill)
+            t.screen->row(y).flags |= tag
+        }
+    }
+    t.screen.is_wrapping = false
+}
+
+fn (t: mut Terminal)->erase_columns(y: usize, from: usize, to: usize, is_selective: bool) {
+    let fill: Cell = t->erased()
+    t.screen.is_wrapping = false
+    if !is_selective {
+        t.screen->erase(y, from, to, fill)
+        return
+    }
+    for x in from..<to {
+        if !t.style(t.screen.cell(y, x)).has(PROTECTED) {
+            t.screen->erase(y, x, x + 1, fill)
+        }
+    }
+}

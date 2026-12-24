@@ -1,0 +1,57 @@
+case Default
+input #
+0|#
+cursor 0 1
+
+case Designate G0=UK
+input \e(A#
+0|£
+cursor 0 1
+
+case Designate G0=DEC drawing
+input \e(0a
+0|▒
+cursor 0 1
+
+case Designate G1 + LS1
+input \e)0a
+0|a
+cursor 0 1
+input \x0ea
+0|a▒
+cursor 0 2
+
+case LS0
+before \e)0a\x0ea
+input \x0fa
+0|a▒a
+cursor 0 3
+
+case Designate G2 + LS2
+before \e)0a\x0ea\x0fa
+input \e*0a
+0|a▒aa
+cursor 0 4
+input \ena
+0|a▒aa▒
+cursor 0 5
+input \x0fa
+0|a▒aa▒a
+cursor 0 6
+
+case Designate G3 + LS3
+before \e)0a\x0ea\x0fa\e*0a\ena\x0fa
+input \e+0a
+0|a▒aa▒aa
+cursor 0 7
+input \eoa
+0|a▒aa▒aa▒
+cursor 0 8
+input \x0fa
+0|a▒aa▒aa▒a
+cursor 0 9
+
+case Mixed US-ASCII and UTF-8
+input \e(BAB\xc4\x88D
+0|ABĈD
+cursor 0 4

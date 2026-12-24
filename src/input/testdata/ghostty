@@ -1,0 +1,393 @@
+# From the tests of ghostty's src/input/key_encode.zig, mouse_encode.zig and paste.zig (MIT, LICENSE).
+# Format: src/input/input.test.kova. After `--` is what ghostty sends, where kvt sends what xterm or
+# kitty's page say.
+
+# kitty: plain text
+new \e[>1u
+press a - abcd -> abcd
+
+# kitty: repeat with just disambiguate
+repeat a - a -> a
+
+# kitty: enter, backspace, tab
+press enter - - -> \x0D
+press backspace - - -> \x7F
+new \e[>1u\e[?67h
+press backspace - - -> \x7F
+new \e[>1u
+press tab - - -> \x09
+new \e[>3u
+release enter - - ->
+release backspace - - ->
+release tab - - ->
+new \e[>11u
+release enter - - -> \e[13;1:3u
+release backspace - - -> \e[127;1:3u
+release tab - - -> \e[9;1:3u
+
+# kitty: shift+backspace emits CSI u
+new \e[>1u
+press backspace shift - -> \e[127;2u
+
+# kitty: alt+backspace emits CSI u
+press backspace alt - -> \e[127;3u
+
+# kitty: shift+enter emits CSI u
+press enter shift - -> \e[13;2u
+
+# kitty: shift+tab emits CSI u
+press tab shift - -> \e[9;2u
+
+# kitty: enter with all flags
+new \e[>31u
+press enter - - -> \e[13u
+
+# kitty: ctrl with all flags
+press left_ctrl ctrl - -> \e[57442;5u
+
+# kitty: ctrl release with ctrl mod set
+release left_ctrl ctrl - -> \e[57442;5:3u
+
+# kitty: delete
+new \e[>1u
+press delete - \x7F -> \e[3~
+
+# kitty: composed text with report all
+new \e[>31u
+press none - \xC3\xBB -> \e[0;;251u -- \xC3\xBB
+
+# kitty: text fallback on release
+release none shift ! ->
+
+# kitty: text fallback on repeat
+new \e[>23u
+repeat none shift ! -> !
+
+# kitty: shift+a on US keyboard
+new \e[>5u
+press a/a shift A -> A -- \e[97:65;2u
+
+# kitty: matching unshifted codepoint
+press A/a shift A -> A -- \e[65::97;2u
+
+# kitty: report alternates with caps
+new \e[>29u
+press j/j caps_lock J -> \e[106;65;74u
+
+# kitty: report alternates colon (shift+';')
+press ;/; shift : -> \e[59:58;2;58u
+
+# kitty: report alternates with ru layout
+press U+0447/; - \xD1\x87 -> \e[1095::59;;1095u
+
+# kitty: report alternates with ru layout shifted
+press U+0447/; shift \xD0\xA7 -> \e[1095:1063:59;2;1063u
+
+# kitty: report alternates with ru layout caps lock
+press U+0447/; caps_lock \xD0\xA7 -> \e[1095::59;65;1063u
+
+# kitty: report alternates with hu layout release
+new \e[>31u
+release U+0151/[ ctrl - -> \e[337::91;5:3u
+
+# kitty: up arrow with utf8
+new \e[>1u
+press up - \x1E -> \e[A
+
+# kitty: shift+tab
+new \e[>5u
+press tab shift - -> \e[9;2u
+
+# kitty: left shift
+press left_shift - - ->
+
+# kitty: left shift with report all
+new \e[>9u
+press left_shift - - -> \e[57441u
+
+# kitty: report associated with modifiers
+new \e[>29u
+press j/j ctrl j -> \e[106;5u
+
+# kitty: report associated
+press j/j shift J -> \e[106:74;2;74u
+
+# kitty: report associated on release
+new \e[>31u
+release j/j shift J -> \e[106:74;2:3u
+
+# kitty: alternates omit control characters
+new \e[>13u
+press delete - \x7F -> \e[3~
+
+# kitty: keypad number
+new \e[>31u
+press keypad_1 - 1 -> \e[57400;;49u
+
+# kitty: backspace (DECBKM reset) (report_all: true)
+press backspace - - -> \e[127u
+
+# kitty: backspace (DECBKM set) (report_all: true)
+new \e[>31u\e[?67h
+press backspace - - -> \e[127u
+
+# legacy: alt+escape with modify other state 2
+new
+press escape alt - -> \e\e
+new \e[>4;2m
+press escape alt - -> \e[27;3;27~
+
+# legacy: ctrl+shift+minus (underscore on US)
+new
+press - shift+ctrl _ -> \x1F
+
+# legacy: ctrl+alt+c
+press c alt+ctrl c -> \e\x03
+
+# legacy: alt+c
+press c alt c -> \ec
+
+# legacy: alt+e only unshifted
+press e/e alt - -> \ee
+
+# legacy: alt+unicode
+press none alt \xC3\xA9 -> \e\xC3\xA9
+press none alt \xC5\x91 -> \e\xC5\x91
+press none alt \xE7\x95\x8C -> \e\xE7\x95\x8C
+press none alt \xF0\x9F\x98\x80 -> \e\xF0\x9F\x98\x80
+
+# legacy: alt+unicode only unshifted
+press U+754C alt - -> \e\xE7\x95\x8C
+
+# legacy: alt+unicode without unshifted
+press none alt \xF0\x9F\x98\x80 -> \e\xF0\x9F\x98\x80
+
+# legacy: alt+ф
+press f alt \xD1\x84 -> \e\xD1\x84
+
+# legacy: ctrl+c
+press c ctrl c -> \x03
+
+# legacy: ctrl+space
+press U+0020 ctrl \x20 -> \x00
+
+# legacy: ctrl+shift+backspace
+press backspace shift+ctrl - -> \x08
+
+# legacy: ctrl+alt+shift+backspace
+press backspace shift+alt+ctrl - -> \e\x08
+new \e[>4;2m
+press backspace shift+alt+ctrl - -> \e[27;8;127~
+
+# legacy: backspace (DECBKM reset)
+new
+press backspace - - -> \x7F
+
+# legacy: backspace (DECBKM reset, with ctrl)
+press backspace ctrl - -> \x08
+
+# legacy: backspace (DECBKM set)
+new \e[?67h
+press backspace - - -> \x08
+
+# legacy: backspace (DECBKM set, with ctrl)
+press backspace ctrl - -> \x7F
+
+# legacy: ctrl+shift+char with modify other state 2
+new \e[>4;2m
+press h shift+ctrl H -> \e[27;6;72~
+
+# legacy: ctrl+char with modify other state 2
+press p ctrl p -> \e[27;5;112~
+
+# legacy: ctrl+char without modify other state 2
+new
+press p ctrl p -> \x10
+
+# legacy: ctrl+shift+char with modify other state 2 and consumed mods
+new \e[>4;2m
+press h shift+ctrl H -> \e[27;6;72~
+
+# legacy: alt+digit with modify other state 2
+press 8 alt 8 -> \e[27;3;56~
+
+# legacy: fixterm awkward letters
+new
+press i ctrl i -> \x09 -- \e[105;5u
+press m ctrl m -> \x0D -- \e[109;5u
+press [ ctrl [ -> \e -- \e[91;5u
+press 2/2 shift+ctrl @ -> \x00 -- \e[64;5u
+
+# legacy: ctrl+shift+letter ascii
+press m/m shift+ctrl M -> \x0D -- \e[109;6u
+
+# legacy: shift+function key should use all mods
+press up shift - -> \e[1;2A
+
+# legacy: keypad enter
+press keypad_enter - - -> \x0D
+
+# legacy: keypad 1
+press keypad_1 - 1 -> 1
+
+# legacy: keypad 1 with modify other state 2
+new \e[>4;2m
+press keypad_1 ctrl 1 -> 1
+new \e=\e[>4;2m\e[?1035l
+press keypad_1 ctrl 1 -> \eO5q
+
+# legacy: keypad 1 with application keypad
+new \e=\e[?1035l
+press keypad_1 - 1 -> \eOq
+
+# legacy: keypad 1 with application keypad and numlock
+press keypad_1 num_lock 1 -> \eOq
+
+# legacy: keypad 1 with application keypad and numlock ignore
+new \e=
+press keypad_1 - 1 -> \eOq -- 1
+
+# legacy: f1
+new
+press f1 ctrl - -> \e[1;5P
+press f2 ctrl - -> \e[1;5Q
+press f3 ctrl - -> \e[1;5R -- \e[13;5~
+press f4 ctrl - -> \e[1;5S
+press f5 ctrl - -> \e[15;5~
+
+# legacy: f13 through f25
+press f13 - - -> \e[25~
+press f14 - - -> \e[26~
+press f15 - - -> \e[28~
+press f16 - - -> \e[29~
+press f17 - - -> \e[31~
+press f18 - - -> \e[32~
+press f19 - - -> \e[33~
+press f20 - - -> \e[34~
+press f21 - - -> \e[42~
+press f22 - - -> \e[43~
+press f23 - - -> \e[44~
+press f24 - - -> \e[45~
+press f25 - - -> \e[46~
+new \e[>4;2m
+press f13 ctrl - -> \e[25;5~
+press f14 ctrl - -> \e[26;5~
+press f15 ctrl - -> \e[28;5~
+press f16 ctrl - -> \e[29;5~
+press f17 ctrl - -> \e[31;5~
+press f18 ctrl - -> \e[32;5~
+press f19 ctrl - -> \e[33;5~
+press f20 ctrl - -> \e[34;5~
+press f21 ctrl - -> \e[42;5~
+press f22 ctrl - -> \e[43;5~
+press f23 ctrl - -> \e[44;5~
+press f24 ctrl - -> \e[45;5~
+press f25 ctrl - -> \e[46;5~
+
+# legacy: context menu
+new
+press menu - - -> \e[29~
+new \e[>4;2m
+press menu ctrl - -> \e[29;5~
+
+# legacy: left_shift+tab
+new
+press tab shift - -> \e[Z
+
+# legacy: right_shift+tab
+press tab shift - -> \e[Z
+
+# legacy: hu layout ctrl+ő sends proper codepoint
+press U+0151/[ ctrl \xC5\x91 -> ő -- \e[337;5u
+
+# legacy: backspace with DEL utf8 (DECBKM reset)
+press backspace - \x7F -> \x7F
+
+# legacy: backspace with DEL utf8 (DECBKM set)
+new \e[?67h
+press backspace - \x7F -> \x08
+
+# ctrlseq: caps ascii letter
+new
+press c ctrl+caps_lock C -> \x03
+
+# ctrlseq: shift does not generate ctrl seq
+press c shift+ctrl C -> \x03 -- \e[99;6u
+
+# ctrlseq: russian ctrl c, shifted, alt
+press U+0441/c ctrl \xD1\x81 -> \x03
+press U+0441/c shift+ctrl \xD1\x81 -> \x03 -- \e[1089;6u
+press U+0441/c alt+ctrl \xD1\x81 -> \e\x03
+
+# x10 press left
+new \e[?9h
+down 1 shift+alt+ctrl 0 0 -> \e[M\x20\x21\x21
+
+# x10 ignores release, and other buttons
+up 1 - 0 0 ->
+down 4 - 0 0 ->
+move 1 - 0 0 ->
+
+# x10 coordinate limit
+down 1 - 0 223 -> \e[M\x20\x00! -- nothing
+
+# normal ignores motion
+new \e[?1000;1006h
+move 1 - 0 0 ->
+
+# button mode requires button
+new \e[?1002;1006h
+move 0 - 0 0 ->
+
+# sgr release keeps button identity
+new \e[?1003;1006h
+up 3 - 5 4 -> \e[<2;5;6m
+
+# sgr motion with no button
+move 0 - 2 1 -> \e[<35;2;3M
+
+# sgr wheel button mappings
+down 4 - 0 0 -> \e[<64;1;1M
+down 5 - 0 0 -> \e[<65;1;1M
+down 6 - 0 0 -> \e[<66;1;1M
+down 7 - 0 0 -> \e[<67;1;1M
+
+# unsupported button is ignored
+down 10 - 1 1 -> \e[<130;2;2M -- nothing
+
+# motion is deduped by last cell except sgr pixels
+move 1 - 6 5 -> \e[<32;6;7M
+same move 1 - 6 5 ->
+feed \e[?1016h
+same move 1 - 6 5 -> \e[<32;53;124M
+
+# sgr pixels release keeps button identity
+up 3 - 6 5 -> \e[<2;53;124m
+
+# urxvt with modifiers
+new \e[?1003;1015h
+down 1 shift+alt+ctrl 3 2 -> \e[60;3;4M
+
+# urxvt release uses legacy button 3 encoding
+up 3 - 3 2 -> \e[35;3;4M
+
+# utf8 encodes large coordinates
+new \e[?1003;1005h
+down 1 - 400 300 -> \e[M\x20\xC5\x8D\xC6\xB1
+
+# utf8 encodes extended mouse buttons
+down 8 - 3 2 -> \e[M\xC2\xA0#$
+
+# paste: bracketed
+new \e[?2004h
+paste hel\elo\x0Aworld -> \e[200~hel\x20lo\x0Aworld\e[201~
+paste hel\elo\x00world -> \e[200~hel\x20lo\x20world\e[201~
+paste \x00\x08\x7F -> \e[200~\x20\x20\x20\e[201~
+paste - -> \e[200~\e[201~
+
+# paste: not bracketed
+new
+paste hello -> hello
+paste hello\x0Aworld -> hello\x0Dworld
+paste hel\x00lo\x0D\x0Aworld -> hel\x20lo\x0D\x0Dworld
+paste hel\x03lo -> hel\x20lo

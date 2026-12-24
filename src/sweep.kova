@@ -1,0 +1,164 @@
+// Whether a cell still uses a style, a link or a cluster isn't known until all cells are looked at.
+// So they are only added while a program writes, and what is no longer used is forgotten here, each
+// time there are twice as many as were left the last time. The work is then shared by what was
+// added, and memory follows what the rows hold.
+import std::mem
+
+// Looking at every cell for less than this costs more than the memory is worth.
+const MIN_SWEEP: usize = 2_621_440
+
+// What one takes in the lists and maps, about: they have room for up to twice what they hold.
+const STYLE_BYTES: usize = 32
+
+// And if it can be found by its content, as those from before a sweep can't.
+const STYLE_NUMBER_BYTES: usize = 48
+
+const CLUSTER_BYTES: usize = 24
+
+const LINK_BYTES: usize = 128
+
+// For each old number the new one, 0 if it has none yet, and the tables before and after.
+struct Sweep {
+    style_numbers: List<u32>,
+    link_numbers: List<u32>,
+    // One more than the index.
+    cluster_numbers: List<u32>,
+    old_styles: Styles,
+    old_clusters: Clusters,
+    styles: Styles,
+    clusters: Clusters,
+}
+
+// The memory of all that cells hold a number of.
+fn (t: Terminal).table_bytes() usize {
+    return t.styles.table_bytes(t.clusters)
+}
+
+fn (s: Styles).table_bytes(clusters: Clusters) usize {
+    return (
+        STYLE_BYTES * s.list.len()
+        + STYLE_NUMBER_BYTES * s.numbers.len()
+        + CLUSTER_BYTES * clusters.list.len()
+        + s.link_bytes
+    )
+}
+
+// Lines of the scrollback go, the oldest first, if what the others need takes half of what is allowed:
+// so it never takes more than all of that before the next sweep.
+//
+// To be called between two pieces of input: the numbers a caller holds are wrong afterwards.
+fn (t: mut Terminal)->sweep_when_due() {
+    if t.table_bytes() < t.sweep_at {
+        return
+    }
+    var sweep = Sweep{
+        style_numbers: List<u32>.filled(t.styles.list.len(), 0),
+        link_numbers: List<u32>.filled(t.styles.links.len() + 1, 0),
+        cluster_numbers: List<u32>.filled(t.clusters.list.len(), 0),
+        old_styles: mem::replace(mut t.styles, Styles.new()),
+        old_clusters: mem::replace(mut t.clusters, Clusters.new()),
+        styles: Styles.new(),
+        clusters: Clusters.new(),
+    }
+    sweep->renumber(mut t.screen)
+    if t.other != null {
+        sweep->renumber(mut t.other)
+    }
+    let most: usize = t.options.scrollback_bytes / 2
+    sweep->renumber_history(mut t.screen, most)
+    if t.other != null {
+        sweep->renumber_history(mut t.other, most)
+    }
+    t->change_pen(sweep->renewed(t.pen))
+    mem::swap(mut t.styles, mut sweep.styles)
+    mem::swap(mut t.clusters, mut sweep.clusters)
+    t.sweep_at = max(MIN_SWEEP, 2 * t.table_bytes())
+}
+
+// Cells that no row counts as its own keep numbers that mean nothing any more. What the last look saw
+// is renumbered too, or a changed line could be taken for the one before.
+fn (w: mut Sweep)->renumber(screen: mut Screen) {
+    for y in 0..<screen.height {
+        w->renumber_row(mut screen, y)
+    }
+    for i, row in screen.seen.rows {
+        let start: usize = i * screen.columns
+        w->renumber_cells(mut screen.seen.cells[start..<(start + usize(row.used))])
+    }
+    screen.saved.pen = w->renewed(screen.saved.pen)
+}
+
+// The same for the scrollback, from the newest line on. Those that no memory is left for go.
+fn (w: mut Sweep)->renumber_history(screen: mut Screen, most: usize) {
+    for i in 0..<screen.history {
+        w->renumber_row(mut screen, 0 -% (i + 1))
+        if w.styles.table_bytes(w.clusters) > most {
+            screen.history = i
+            return
+        }
+    }
+}
+
+fn (w: mut Sweep)->renumber_row(screen: mut Screen, y: usize) {
+    let place: Place = screen.place(y)
+    let end: usize = place.start + usize(screen.rows[place.row].used)
+    w->renumber_cells(mut screen.pages[place.page][place.start..<end])
+}
+
+fn (w: mut Sweep)->renumber_cells(cells: mut []Cell) {
+    for cell in mut cells {
+        if cell.bits == 0 {
+            continue
+        }
+        let style: u32 = w->style(cell.style())
+        var low: u64 = cell.bits & 0xFFFF_FFFF
+        if cell.is_cluster() {
+            low = (low & ~CODE_POINT) | u64(w->cluster(usize(cell.code_point())))
+        }
+        cell.bits = (u64(style) << 32) | low
+    }
+}
+
+// The new style can't be found by `Styles.number`, nor a link by its address: finding a place for each
+// there costs more than the second number it gets if it is asked for again.
+fn (w: mut Sweep)->style(old: u32) u32 {
+    if old == 0 {
+        return 0
+    }
+    let at: usize = usize(old)
+    if w.style_numbers[at] == 0 {
+        let before: Style = w.old_styles.list[at]
+        let style: Style = w->renewed(before)
+        w.style_numbers[at] = u32(w.styles.list.len())
+        w.styles.list->push(style)
+    }
+    return w.style_numbers[at]
+}
+
+// The style with the new number of its link.
+fn (w: mut Sweep)->renewed(style: Style) Style {
+    let old: usize = usize(style.attrs >> LINK_SHIFT)
+    if old == 0 {
+        return style
+    }
+    if w.link_numbers[old] == 0 {
+        // Moved, as a copy of all would take as much memory again.
+        w.link_numbers[old] = w.styles->add_link(mem::replace(mut w.old_styles.links[old - 1], ""))
+    }
+    var renewed: Style = style
+    renewed.attrs = (style.attrs & ~LINK) | w.link_numbers[old]
+    return renewed
+}
+
+fn (w: mut Sweep)->cluster(old: usize) u32 {
+    if w.cluster_numbers[old] == 0 {
+        var cluster: Cluster = w.old_clusters.list[old]
+        if (u64(cluster.before) & CLUSTER) != 0 {
+            // At most as deep as a character has code points.
+            cluster.before = u32(CLUSTER) | w->cluster(usize(u64(cluster.before) & CODE_POINT))
+        }
+        w.clusters.list->push(cluster)
+        w.cluster_numbers[old] = u32(w.clusters.list.len())
+    }
+    return w.cluster_numbers[old] - 1
+}

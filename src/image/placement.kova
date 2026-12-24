@@ -1,0 +1,528 @@
+// Where images are. A placement knows the line of its first row, and as long as that is on the screen the
+// row has a tag, by which `follow` finds it again if a program moved the lines.
+import kvt
+import std
+
+// The cursor goes down by the rows, so there can't be any number of them.
+const MAX_ROWS: usize = 1_000
+
+const MAX_COLUMNS: usize = 10_000
+
+// A window that doesn't tell the size of its cells gets images as if they had this one.
+const USUAL_CELL: kvt::CellSize = kvt::CellSize{ width: 10, height: 20 }
+
+pub struct Rectangle implements std::Equality {
+    pub x: isize,
+    pub y: isize,
+    pub width: isize,
+    pub height: isize,
+}
+
+// An image, or for placeholders a piece of one, and where it is to be drawn.
+pub struct Picture implements std::Equality {
+    // For `Images.get`.
+    pub image: u64,
+    // Below 0 it lies under the text, and below -1,073,741,824 under the background of the cells too,
+    // where that isn't the default one.
+    pub z: i32,
+    // The part of the image, in its pixels.
+    pub source: Rectangle,
+    // Where that part goes, scaled to this size: in the window's pixels, from the top left corner of the
+    // first line asked for.
+    pub to: Rectangle,
+    // What to draw of it.
+    pub clip: Rectangle,
+}
+
+struct Placement {
+    // An `Image.number`.
+    image: u64,
+    // The program's `p`, 0 for none.
+    id: u32,
+    is_alternate: bool,
+    // It is shown where placeholders are, and has no place of its own.
+    is_virtual: bool,
+    at: kvt::Point,
+    // Of the row, 0 once the line can't move any more.
+    tag: u16 = 0,
+    // What was asked for, 0 for what is to be worked out.
+    asked_columns: usize,
+    asked_rows: usize,
+    // From the top left corner of the cell.
+    x: usize,
+    y: usize,
+    z: i32,
+    source: Rectangle,
+    // Worked out by `measure`: the cells it covers, and its size in pixels.
+    columns: usize = 0,
+    rows: usize = 0,
+    width: usize = 0,
+    height: usize = 0,
+    is_gone: bool = false,
+}
+
+fn known_cell(terminal: kvt::Terminal) kvt::CellSize {
+    let cell: kvt::CellSize = terminal.cell_size()
+    if cell.width == 0 || cell.height == 0 {
+        return USUAL_CELL
+    }
+    return cell
+}
+
+fn divide_up(a: usize, b: usize) usize {
+    return (a + b - 1) / b
+}
+
+fn (p: mut Placement)->measure(cell: kvt::CellSize) {
+    let x: usize = min(p.x, cell.width - 1)
+    let y: usize = min(p.y, cell.height - 1)
+    let wide: usize = usize(p.source.width)
+    let high: usize = usize(p.source.height)
+    p.width = wide
+    p.height = high
+    if p.asked_columns != 0 {
+        p.width = max(1, p.asked_columns * cell.width - x)
+        p.height = max(1, p.width * high / wide)
+    }
+    if p.asked_rows != 0 {
+        p.height = max(1, p.asked_rows * cell.height - y)
+        if p.asked_columns == 0 {
+            p.width = max(1, p.height * wide / high)
+        }
+    }
+    p.columns = divide_up(p.width + x, cell.width)
+    p.rows = divide_up(p.height + y, cell.height)
+}
+
+// Shows the image at the cursor, or where its placeholders are, and returns what the program is told.
+fn (m: mut Images)->place(at: usize, command: Command, terminal: mut kvt::Terminal) String {
+    if command.get('P') != 0 {
+        return "EINVAL:not supported"
+    }
+    let cell: kvt::CellSize = known_cell(terminal)
+    let image: Image = m.list[at]
+    let is_virtual: bool = command.get('U') == 1
+    let x: usize = min(command.size('x'), image.width)
+    let y: usize = min(command.size('y'), image.height)
+    var width: usize = image.width - x
+    if command.get('w') != 0 {
+        width = min(width, command.size('w'))
+    }
+    var height: usize = image.height - y
+    if command.get('h') != 0 {
+        height = min(height, command.size('h'))
+    }
+    if width == 0 || height == 0 {
+        return "EINVAL:nothing of the image is there"
+    }
+    if command.size('c') > MAX_COLUMNS || command.size('r') > MAX_ROWS {
+        return "EINVAL:too large"
+    }
+    var placement = Placement{
+        image: image.number,
+        id: command.get('p'),
+        is_alternate: image.is_alternate,
+        is_virtual: is_virtual,
+        at: terminal.cursor().at,
+        asked_columns: command.size('c'),
+        asked_rows: command.size('r'),
+        x: command.size('X'),
+        y: command.size('Y'),
+        z: i32.wrap(command.get('z')),
+        source: Rectangle{ x: isize(x), y: isize(y), width: isize(width), height: isize(height) },
+        ..
+    }
+    if image.id == 0 {
+        placement.id = 0
+    }
+    placement->measure(cell)
+    if placement.columns > MAX_COLUMNS || placement.rows > MAX_ROWS {
+        return "EINVAL:too large"
+    }
+    if !is_virtual {
+        placement.tag = m->tag_row(placement.at.line, mut terminal)
+        if placement.tag == 0 {
+            return "ENOSPC:too many images"
+        }
+    }
+    let columns: usize = placement.columns
+    let rows: usize = placement.rows
+    m->add(placement)
+    if !is_virtual && command.get('C') != 1 {
+        move_behind(columns, rows, mut terminal)
+    }
+    return "OK"
+}
+
+fn (m: mut Images)->add(placement: Placement) {
+    m.changes += 1
+    let at: ?usize = m.index_of(placement.image)
+    if at == null {
+        return
+    }
+    // yazi shows an image as a placement for each cell, thousands: they are only looked through for a `p` that
+    // may be there.
+    if placement.id > m.list[at].highest {
+        m.list[at].highest = placement.id
+    } else if placement.id != 0 {
+        for old in mut m.placements {
+            if old.image == placement.image && old.id == placement.id {
+                old.* = placement
+                return
+            }
+        }
+    }
+    m.list[at].placed += 1
+    m.placements->push(placement)
+    if m.placements.len() > MAX_PLACEMENTS {
+        // Several, as each time all that are left have to move.
+        for old in mut m.placements[..<(MAX_PLACEMENTS / 8)] {
+            old.is_gone = true
+        }
+        m->sweep(false)
+    }
+}
+
+// Moves the cursor to the right of an image's last row, or, as kitty and Ghostty do, to the start of the
+// next one if that is past the edge.
+fn move_behind(columns: usize, rows: usize, terminal: mut kvt::Terminal) {
+    let is_past: bool = terminal.cursor().at.column + columns >= terminal.columns()
+    // Not `feed`, which most programs that show images don't have otherwise.
+    for _ in 1..<(rows + usize(is_past)) {
+        terminal->feed_to_sequence("\x1BD")
+    }
+    if is_past {
+        terminal->feed_to_sequence("\r")
+    } else {
+        terminal->feed_to_sequence("\x1B[${columns}C")
+    }
+}
+
+// The tag of the row a line of the screen is on, which gets one if it has none; 0 if there is none left.
+// `follow` has to come first.
+fn (m: mut Images)->tag_row(line: usize, terminal: mut kvt::Terminal) u16 {
+    let screen: usize = usize(line >= kvt::ALTERNATE)
+    let old: u16 = m.rows[screen].tags[line - m.rows[screen].first]
+    if old != 0 {
+        return old
+    }
+    var is_used: [TAGS]bool = [TAGS]bool.filled(false)
+    for rows in m.rows {
+        for tag in rows.tags {
+            is_used[usize(tag)] = true
+        }
+    }
+    var free: u16 = kvt::MAX_TAG
+    for free != 0 && is_used[usize(free)] {
+        free -= 1
+    }
+    terminal->set_tag(line, free)
+    m.rows[screen].tags[line - m.rows[screen].first] = free
+    return free
+}
+
+const TAGS: usize = 1024
+
+// The tags of a screen's rows when they were last looked at, from the line that was at the top then.
+struct Rows {
+    first: usize,
+    oldest: usize = 0,
+    tags: List<u16> = List<u16>.new(),
+}
+
+fn Rows.new(is_alternate: bool, first: usize, terminal: kvt::Terminal) Rows {
+    let lines: kvt::Lines = terminal.kept_lines(is_alternate)
+    if (lines.top >= kvt::ALTERNATE) != is_alternate {
+        // There is no alternate screen yet.
+        return Rows{ first: first, .. }
+    }
+    // The top is above `first` only if the host forgot `Images->resize`.
+    var rows = Rows{ first: min(lines.top, max(first, lines.oldest)), oldest: lines.oldest, .. }
+    for line in rows.first..<lines.end {
+        rows.tags->push(terminal.tag(line))
+    }
+    return rows
+}
+
+// Finds out where the images have gone since the last time, and which were cleared or left the terminal.
+fn (m: mut Images)->follow(terminal: mut kvt::Terminal) {
+    let cleared: [2]usize = terminal->take_cleared()
+    let cell: kvt::CellSize = known_cell(terminal)
+    if cell != m.cell {
+        m.cell = cell
+        m.changes += 1
+        for placement in mut m.placements {
+            placement->measure(cell)
+        }
+    }
+    for i in 0..<2 {
+        if cleared[i] != usize.MAX {
+            m->clear(i == 1, cleared[i])
+        }
+        m->follow_on(i == 1, terminal)
+    }
+}
+
+// As in kitty an image that isn't shown is gone too, so that a full-screen program leaves nothing.
+fn (m: mut Images)->clear(is_alternate: bool, top: usize) {
+    if m.list.len() == 0 {
+        return
+    }
+    for placement in mut m.placements {
+        if (
+            placement.is_alternate == is_alternate
+            && !placement.is_virtual
+            && placement.at.line + placement.rows > top
+        ) {
+            placement.is_gone = true
+        }
+    }
+    for image in mut m.list {
+        if image.is_alternate == is_alternate && image.placed == 0 {
+            image.is_gone = true
+        }
+    }
+    m->sweep(true)
+}
+
+fn (m: mut Images)->follow_on(is_alternate: bool, terminal: kvt::Terminal) {
+    let screen: usize = usize(is_alternate)
+    let rows: Rows = Rows.new(is_alternate, m.rows[screen].first, terminal)
+    let top: usize = max(rows.first, terminal.kept_lines(is_alternate).top)
+    if (
+        top == m.rows[screen].first
+        && rows.oldest == m.rows[screen].oldest
+        && rows.tags == m.rows[screen].tags
+    ) {
+        return
+    }
+    var lines: [TAGS]usize = [TAGS]usize.filled(usize.MAX)
+    for i, tag in rows.tags {
+        lines[usize(tag)] = rows.first + i
+    }
+    var is_any_gone: bool = false
+    for placement in mut m.placements {
+        if placement.is_alternate != is_alternate || placement.is_virtual {
+            continue
+        }
+        if placement.tag != 0 {
+            let line: usize = lines[usize(placement.tag)]
+            if line == usize.MAX {
+                // It left the lines a program scrolls, or the top of a screen without scrollback: then what is
+                // below its first row may still be there.
+                placement.is_gone = placement.at.line >= rows.oldest
+                placement.tag = 0
+            } else if line != placement.at.line {
+                placement.at.line = line
+                m.changes += 1
+            }
+            if placement.at.line < top {
+                placement.tag = 0
+            }
+        }
+        if placement.at.line + placement.rows <= rows.oldest {
+            placement.is_gone = true
+        }
+        is_any_gone = is_any_gone || placement.is_gone
+    }
+    m.rows[screen] = Rows.new(is_alternate, top, terminal)
+    if is_any_gone {
+        m->sweep(false)
+    }
+}
+
+// Changes the size of the terminal, in place of `kvt::Terminal->resize_keeping` and just as that does, and
+// takes the images along.
+pub fn (m: mut Images)->resize(
+    terminal: mut kvt::Terminal,
+    columns: usize,
+    rows: usize,
+    redrawn_from: ?kvt::Point,
+) kvt::Moves {
+    m->follow(mut terminal)
+    let moves: kvt::Moves = terminal->resize_keeping(columns, rows, redrawn_from)
+    let screens: [2]kvt::Lines = [terminal.kept_lines(false), terminal.kept_lines(true)]
+    for i in 0..<2 {
+        let first: usize = max(screens[i].top, kvt::ALTERNATE * i)
+        for line in first..<max(first, screens[i].end) {
+            terminal->set_tag(line, 0)
+        }
+        m.rows[i] = Rows.new(i == 1, first, terminal)
+    }
+    m.changes += 1
+    for i in 0..<m.placements.len() {
+        if m.placements[i].is_virtual {
+            continue
+        }
+        let at: kvt::Point = moves.point(m.placements[i].at)
+        let screen: kvt::Lines = screens[usize(m.placements[i].is_alternate)]
+        let tag: u16
+        if at.line >= screen.top && at.line < screen.end {
+            tag = m->tag_row(at.line, mut terminal)
+        } else {
+            tag = 0
+        }
+        let is_above: bool = at.line + m.placements[i].rows <= screen.oldest
+        m.placements[i].is_gone = is_above || at.line >= screen.end
+        m.placements[i].at = at
+        m.placements[i].tag = tag
+    }
+    m->sweep(false)
+    return moves
+}
+
+// `a=d`. A capital letter frees the images too that are left without a placement.
+fn (m: mut Images)->delete(command: Command, terminal: kvt::Terminal) {
+    let letter: u8 = command.letter('d', 'a')
+    let is_alternate: bool = terminal.is_alternate()
+    let frees: bool = letter < 'a'
+    let what: u8 = letter | 0x20
+    // By their images, else by their place.
+    var first: u32 = 0
+    var last: u32 = 0
+    match what {
+        'i' => {
+            first = command.get('i')
+            last = first
+        }
+        'n' => {
+            let named: ?usize = m.find(command, is_alternate)
+            if named != null && command.get('i') == 0 {
+                first = m.list[named].id
+                last = first
+            }
+        }
+        'r' => {
+            first = command.get('x')
+            last = command.get('y')
+        }
+        'a', 'c', 'p', 'q', 'x', 'y', 'z' => {}
+        _ => return
+    }
+    let is_by_image: bool = what == 'i' || what == 'n' || what == 'r'
+    let id: u32 = command.get('p') * u32(what != 'r')
+    let top: usize = terminal.top_line()
+    var cell: kvt::Point = terminal.cursor().at
+    if what != 'c' {
+        cell = kvt::Point{ line: top +% command.size('y') -% 1, column: command.size('x') -% 1 }
+    }
+    for image in mut m.list {
+        if (
+            !is_by_image
+            || image.id == 0
+            || image.id < first
+            || image.id > last
+            || image.is_alternate != is_alternate
+        ) {
+            continue
+        }
+        if image.placed == 0 {
+            image.is_gone = frees
+            continue
+        }
+        for placement in mut m.placements {
+            if placement.image == image.number && (id == 0 || placement.id == id) {
+                placement.is_gone = true
+            }
+        }
+    }
+    if is_by_image {
+        m->sweep(frees)
+        return
+    }
+    for placement in mut m.placements {
+        if placement.is_virtual || placement.is_alternate != is_alternate {
+            continue
+        }
+        let is_in_row: bool = (
+            cell.line >= placement.at.line && cell.line < placement.at.line + placement.rows
+        )
+        let is_in_column: bool = (
+            cell.column >= placement.at.column
+            && cell.column < placement.at.column + placement.columns
+        )
+        let has_z: bool = placement.z == i32.wrap(command.get('z'))
+        match what {
+            'a' => placement.is_gone = placement.at.line + placement.rows > top
+            'q' => placement.is_gone = is_in_row && is_in_column && has_z
+            'x' => placement.is_gone = is_in_column
+            'y' => placement.is_gone = is_in_row
+            'z' => placement.is_gone = has_z
+            _ => placement.is_gone = is_in_row && is_in_column
+        }
+    }
+    m->sweep(frees)
+}
+
+// What to draw on `count` lines from `first` on, lowest first: the lines of the screen, or others if the
+// view is scrolled back. Look at `Images.version`, and at the lines themselves, for whether it is the same
+// as the last time. The character `PLACEHOLDER` is not to be drawn. Lines that aren't kept show nothing.
+pub fn (m: Images).pictures(first: usize, count: usize, terminal: kvt::Terminal) List<Picture> {
+    var out = List<Picture>.new()
+    let cell: kvt::CellSize = known_cell(terminal)
+    let is_alternate: bool = first >= kvt::ALTERNATE
+    let kept_lines: kvt::Lines = terminal.kept_lines(is_alternate)
+    if first >= kept_lines.end {
+        return out
+    }
+    let end: usize = first + min(count, kept_lines.end - first)
+    var has_virtual: bool = false
+    for kept in m.placements {
+        var placement: Placement = kept
+        if cell != m.cell {
+            placement->measure(cell)
+        }
+        if placement.is_alternate != is_alternate {
+            continue
+        }
+        if placement.is_virtual {
+            has_virtual = true
+            continue
+        }
+        if placement.at.line >= end || placement.at.line + placement.rows <= first {
+            continue
+        }
+        let x: usize = placement.at.column * cell.width + min(placement.x, cell.width - 1)
+        let y: usize = min(placement.y, cell.height - 1)
+        let to = Rectangle{
+            x: isize(x),
+            y: (isize(placement.at.line) - isize(first)) * isize(cell.height) + isize(y),
+            width: isize(placement.width),
+            height: isize(placement.height),
+        }
+        out->push(
+            Picture{
+                image: placement.image,
+                z: placement.z,
+                source: placement.source,
+                to: to,
+                clip: to,
+            },
+        )
+    }
+    if has_virtual {
+        for line in max(first, kept_lines.oldest)..<max(end, kept_lines.oldest) {
+            m.append_placeholders(line, first, terminal, mut out)
+        }
+    }
+    // By `z`, then by the program's name for the image, then as they were made.
+    var order = List<Order>.new()
+    for i, picture in out {
+        let at: usize = m.index_of(picture.image) ?? 0
+        let key: i64 = i64(picture.z) * (1 << 32) + i64(m.list[at].id)
+        let place: usize = order.binary_search(fn(other: Order) bool {
+            return other.key > key
+        })
+        order->insert_at(place, Order{ key: key, place: i })
+    }
+    var sorted = List<Picture>.new()
+    for next in order {
+        sorted->push(out[next.place])
+    }
+    return sorted
+}
+
+struct Order {
+    key: i64,
+    place: usize,
+}

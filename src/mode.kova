@@ -1,0 +1,285 @@
+import std::mem
+
+const INSERT: u32 = 1 << 0
+
+const NEWLINE: u32 = 1 << 1
+
+const AUTOWRAP: u32 = 1 << 2
+
+const ORIGIN: u32 = 1 << 3
+
+const REVERSE_WRAP: u32 = 1 << 4
+
+const SIDE_MARGINS: u32 = 1 << 5
+
+const KEYPAD: u32 = 1 << 6
+
+const CURSOR_VISIBLE: u32 = 1 << 7
+
+const REVERSE_SCREEN: u32 = 1 << 9
+
+const CURSOR_BLINK: u32 = 1 << 10
+
+const SYNCHRONIZED: u32 = 1 << 20
+
+// The wheel sends arrow keys on the alternate screen.
+const WHEEL_KEYS: u32 = 1 << 24
+
+// NumLock turns the application keypad off.
+const NUM_LOCK: u32 = 1 << 26
+
+const ON_AFTER_RESET: u32 = AUTOWRAP | CURSOR_VISIBLE | NUM_LOCK
+
+// The modes DECSTR puts back; it leaves those of mouse, focus and paste.
+const SOFT_RESET: u32 = 0x1FF
+
+// Of these five only one is on, and of the four that say how a mouse's place is sent.
+const MOUSE: u32 = (0xF << 11) | (1 << 22)
+
+const MOUSE_FORMAT: u32 = (7 << 16) | (1 << 25)
+
+// The number of the alternate screen's first line: those of the main screen are all below.
+pub const ALTERNATE: usize = 1 << 48
+
+// The bit of a mode in `modes`, 0 for one that isn't known. The modes from bit 8 on change
+// nothing here: they are for whoever draws the screen and sends the keys.
+fn mode_bit(number: usize, is_private: bool) u32 {
+    if !is_private {
+        match number {
+            4 => return INSERT
+            20 => return NEWLINE
+            _ => return 0
+        }
+    }
+    match number {
+        1 => return 1 << 8
+        5 => return REVERSE_SCREEN
+        6 => return ORIGIN
+        7 => return AUTOWRAP
+        9 => return 1 << 22
+        12 => return CURSOR_BLINK
+        25 => return CURSOR_VISIBLE
+        45 => return REVERSE_WRAP
+        66 => return KEYPAD
+        67 => return 1 << 23
+        69 => return SIDE_MARGINS
+        1000..=1006 => return u32(1) << u32(number - 989)
+        1007 => return WHEEL_KEYS
+        1015 => return 1 << 18
+        1016 => return 1 << 25
+        1035 => return NUM_LOCK
+        2004 => return 1 << 19
+        2026 => return SYNCHRONIZED
+        2031 => return 1 << 21
+        _ => return 0
+    }
+}
+
+// Whether a DEC private mode is on, one of `CSI ? number h`. 2026 is the one a window has to know: it
+// doesn't draw while that is on, as the program is in the middle of an update.
+pub fn (t: Terminal).has_mode(number: usize) bool {
+    return t.is_on(number, true)
+}
+
+// Whether Enter sends a line feed after the carriage return: mode 20 without the `?`.
+pub fn (t: Terminal).has_newline_mode() bool {
+    return (t.modes & NEWLINE) != 0
+}
+
+pub fn (t: Terminal).is_alternate() bool {
+    return t.on_alternate
+}
+
+fn (t: Terminal).is_on(number: usize, is_private: bool) bool {
+    if is_private && (number == 47 || number == 1047 || number == 1049) {
+        return t.on_alternate
+    }
+    return (t.modes & mode_bit(number, is_private)) != 0
+}
+
+fn (t: mut Terminal)->set_mode(bit: u32, is_on: bool) {
+    if is_on {
+        t.modes |= bit
+    } else {
+        t.modes &= ~bit
+    }
+}
+
+fn (t: mut Terminal)->change_modes(is_on: bool, is_private: bool) {
+    for i in 0..<min(t.parser.count, MAX_PARAMETERS) {
+        let number: usize = t.parser.number(i, 0)
+        let bit: u32 = mode_bit(number, is_private)
+        if (bit & MOUSE) != 0 {
+            t.modes &= ~MOUSE
+        } else if (bit & MOUSE_FORMAT) != 0 {
+            t.modes &= ~MOUSE_FORMAT
+        }
+        t->set_mode(bit, is_on)
+        if !is_private {
+            continue
+        }
+        match number {
+            5 => t->note(Event.Colors)
+            6 => t->go_to(0, 0)
+            69 => {
+                if is_on {
+                    for y in 0..<t.screen.height {
+                        t.screen->row(y).flags &= ~DOUBLE
+                    }
+                } else {
+                    t.left = 0
+                    t.right = t.screen.columns
+                }
+            }
+            47 => t->show_screen(is_on)
+            1047 => {
+                if !is_on && t.on_alternate {
+                    t->erase_display(2, false)
+                }
+                t->show_screen(is_on)
+            }
+            1048 => {
+                if is_on {
+                    t->save_cursor()
+                } else {
+                    t->restore_cursor()
+                }
+            }
+            1049 => {
+                if is_on {
+                    t->save_cursor()
+                    t->show_screen(true)
+                    t->erase_display(2, false)
+                } else {
+                    t->show_screen(false)
+                    t->restore_cursor()
+                }
+            }
+            _ => {}
+        }
+    }
+    t->update_plain()
+}
+
+// Puts the alternate or the main screen in use. The cursor stays where it is.
+fn (t: mut Terminal)->show_screen(is_alternate: bool) {
+    if t.on_alternate == is_alternate {
+        return
+    }
+    t.on_alternate = is_alternate
+    if t.other == null {
+        t.other = Screen.new(t.screen.columns, t.screen.height, 0, ALTERNATE)
+    }
+    mem::swap(mut t.screen, mut t.other)
+    t.screen->move_to(t.other.y, t.other.x)
+    t.screen.is_wrapping = t.other.is_wrapping
+}
+
+// DECSTBM.
+fn (t: mut Terminal)->set_region() {
+    let height: usize = t.screen.height
+    let top: usize = t.parser.number(0, 1)
+    let bottom: usize = min(t.parser.number(1, height), height)
+    if bottom > top {
+        t.top = top - 1
+        t.bottom = bottom
+        t->go_to(0, 0)
+    }
+}
+
+// DECSLRM.
+fn (t: mut Terminal)->set_side_margins() {
+    let columns: usize = t.screen.columns
+    let left: usize = t.parser.number(0, 1)
+    let right: usize = min(t.parser.number(1, columns), columns)
+    if right > left {
+        t.left = left - 1
+        t.right = right
+        t->go_to(0, 0)
+        t->update_plain()
+    }
+}
+
+// The escape sequences with `#`: the size of the row's characters, and DECALN.
+fn (t: mut Terminal)->change_line_size(byte: u8) {
+    let size: u16
+    match byte {
+        '3' => size = DOUBLE_TOP
+        '4' => size = DOUBLE_BOTTOM
+        '5' => size = 0
+        '6' => size = DOUBLE_WIDTH
+        '8' => {
+            t->fill_with_e()
+            return
+        }
+        _ => return
+    }
+    if (t.modes & SIDE_MARGINS) != 0 {
+        return
+    }
+    let row: mut Row = mut t.screen->row(t.screen.y)
+    row.flags = (row.flags & ~DOUBLE) | size
+    if size != 0 {
+        t.has_double_rows = true
+        t.screen.x = min(t.screen.x, t.right_edge() - 1)
+    }
+}
+
+fn (t: mut Terminal)->fill_with_e() {
+    t->reset_margins()
+    t.modes &= ~ORIGIN
+    var pen: Style = t.pen
+    // The colours stay.
+    pen.attrs &= NOT_SGR
+    t->change_pen(pen)
+    for y in 0..<t.screen.height {
+        t.screen->blank(y, Cell{ bits: u64('E') })
+    }
+    t.screen->move_to(0, 0)
+}
+
+fn (t: mut Terminal)->reset_margins() {
+    t.top = 0
+    t.bottom = t.screen.height
+    t.left = 0
+    t.right = t.screen.columns
+}
+
+// DECSTR.
+fn (t: mut Terminal)->reset_softly() {
+    t.modes = (t.modes & ~SOFT_RESET) | ON_AFTER_RESET
+    t->reset_margins()
+    t.charsets = Charsets{ .. }
+    t->change_pen(Style{ .. })
+    t.screen.saved = SavedCursor{ .. }
+    t.key_level = 0
+    t->update_plain()
+}
+
+// RIS.
+fn (t: mut Terminal)->reset() {
+    t->show_screen(false)
+    t->reset_softly()
+    // The alternate screen stays, emptied, so that its lines are still counted on.
+    if t.other != null {
+        t->show_screen(true)
+        t->erase_display(2, false)
+        t.screen.saved = SavedCursor{ .. }
+        t.screen.keyboard = 0
+        t->show_screen(false)
+    }
+    t.modes = t.options.modes_after_reset()
+    t.screen.keyboard = 0
+    t.has_double_rows = false
+    t->erase_display(2, false)
+    t->erase_display(3, false)
+    t.screen->move_to(0, 0)
+    t->reset_tabs()
+    t.cursor_shape = 0
+    if t.title_text.len() != 0 {
+        t.title_text->clear()
+        t->note(Event.Title)
+    }
+    t.palette->clear()
+    t->note(Event.Colors)
+}

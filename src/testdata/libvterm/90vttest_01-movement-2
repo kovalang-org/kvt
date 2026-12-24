@@ -1,0 +1,21 @@
+case Output
+input \e[3;21r\e[?6h\e[19;1HA\e[19;80Ha\x0a\e[18;80HaB\e[19;80HB\x08 b\x0a\e[19;80HC\x08\x08\x09\x09c\e[19;2H\x08C\x0a\e[19;80H\x0a\e[18;1HD\e[18;80Hd\e[19;1HE\e[19;80He\x0a\e[18;80HeF\e[19;80HF\x08 f\x0a\e[19;80HG\x08\x08\x09\x09g\e[19;2H\x08G\x0a\e[19;80H\x0a\e[18;1HH\e[18;80Hh\e[19;1HI\e[19;80Hi\x0a\e[18;80HiJ\e[19;80HJ\x08 j\x0a\e[19;80HK\x08\x08\x09\x09k\e[19;2H\x08K\x0a\e[19;80H\x0a\e[18;1HL\e[18;80Hl\e[19;1HM\e[19;80Hm\x0a\e[18;80HmN\e[19;80HN\x08 n\x0a\e[19;80HO\x08\x08\x09\x09o\e[19;2H\x08O\x0a\e[19;80H\x0a\e[18;1HP\e[18;80Hp\e[19;1HQ\e[19;80Hq\x0a\e[18;80HqR\e[19;80HR\x08 r\x0a\e[19;80HS\x08\x08\x09\x09s\e[19;2H\x08S\x0a\e[19;80H\x0a\e[18;1HT\e[18;80Ht\e[19;1HU\e[19;80Hu\x0a\e[18;80HuV\e[19;80HV\x08 v\x0a\e[19;80HW\x08\x08\x09\x09w\e[19;2H\x08W\x0a\e[19;80H\x0a\e[18;1HX\e[18;80Hx\e[19;1HY\e[19;80Hy\x0a\e[18;80HyZ\e[19;80HZ\x08 z\x0a
+2|I                                                                              i
+3|J                                                                              j
+4|K                                                                              k
+5|L                                                                              l
+6|M                                                                              m
+7|N                                                                              n
+8|O                                                                              o
+9|P                                                                              p
+10|Q                                                                              q
+11|R                                                                              r
+12|S                                                                              s
+13|T                                                                              t
+14|U                                                                              u
+15|V                                                                              v
+16|W                                                                              w
+17|X                                                                              x
+18|Y                                                                              y
+19|Z                                                                              z
+cursor 20 79

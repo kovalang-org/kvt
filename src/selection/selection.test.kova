@@ -1,0 +1,156 @@
+import kvt
+import std::random
+import std::testing
+
+fn terminal_with(width: usize, rows: usize, input: String) kvt::Terminal {
+    var t = kvt::Terminal.new(kvt::Options{ columns: width, rows: rows, scrollback_lines: 4, .. })
+    t->feed(input)
+    return t
+}
+
+fn point(line: usize, column: usize) kvt::Point {
+    return kvt::Point{ line: line, column: column }
+}
+
+// The text selected between two places, in either order.
+fn selected(ends: [2]kvt::Point, unit: Unit, t: kvt::Terminal) ?String {
+    let found: ?kvt::Span = span(ends, unit, t)
+    testing::expect(found == span([ends[1], ends[0]], unit, t))
+    if found == null {
+        return null
+    }
+    return t.text(found)
+}
+
+fn word(line: usize, column: usize, t: kvt::Terminal) ?String {
+    return selected([point(line, column), point(line, column)], Unit.Word, t)
+}
+
+test "by character" {
+    let t: kvt::Terminal = terminal_with(8, 4, "ab一cde\u{301}f  \r\nx  \r\nlast")
+    // Both ends are in it, and each half of a wide character is all of it.
+    testing::expect(selected([point(0, 1), point(0, 2)], Unit.Character, t) == "b一")
+    testing::expect(selected([point(0, 3), point(0, 4)], Unit.Character, t) == "一c")
+    testing::expect(selected([point(0, 6), point(0, 6)], Unit.Character, t) == "e\u{301}")
+    // The blanks at the end of a line are left out, a line that was cut is one.
+    testing::expect(selected([point(0, 7), point(2, 1)], Unit.Character, t) == "f\nx")
+    testing::expect(selected([point(0, 7), point(3, 1)], Unit.Character, t) == "f\nx\nla")
+    // Behind a full line and far off.
+    testing::expect(selected([point(0, 8), point(2, 0)], Unit.Character, t) == "\nx")
+    let far = kvt::Point{ line: 100, column: usize.MAX }
+    testing::expect(selected([point(2, 0), far], Unit.Character, t) == "x\nlast")
+}
+
+test "by word" {
+    let t: kvt::Terminal = terminal_with(10, 6, "cp ~/a-b.txt /usr/lib; \"q一\"  \r\n\r\n(x)")
+    testing::expect(word(0, 0, t) == "cp" && word(0, 2, t) == " ")
+    // Cut at the edge, on both sides of it.
+    testing::expect(word(0, 9, t) == "~/a-b.txt" && word(1, 0, t) == "~/a-b.txt")
+    testing::expect(word(1, 5, t) == "/usr/lib;" && word(2, 1, t) == "/usr/lib;")
+    testing::expect(word(2, 3, t) == "\"" && word(2, 4, t) == "q一")
+    testing::expect(word(2, 5, t) == "q一" && word(2, 6, t) == "q一")
+    testing::expect(word(4, 0, t) == "(" && word(4, 1, t) == "x")
+    // From one word to another both are whole.
+    testing::expect(
+        selected([point(0, 4), point(2, 5)], Unit.Word, t) == "~/a-b.txt /usr/lib; \"q一",
+    )
+    // A wide character that didn't fit leaves a gap that is none.
+    let gap: kvt::Terminal = terminal_with(4, 3, "abc一d e")
+    for at in [point(0, 0), point(0, 3), point(1, 1), point(1, 2)] {
+        testing::expect(word(at.line, at.column, gap) == "abc一d")
+    }
+}
+
+test "by line and by block" {
+    let t: kvt::Terminal = terminal_with(6, 5, "one two\r\nthree \r\n一二三\r\nab")
+    testing::expect(selected([point(1, 0), point(1, 0)], Unit.Line, t) == "one two")
+    testing::expect(selected([point(1, 0), point(2, 5)], Unit.Line, t) == "one two\nthree")
+    // The corners may be any two; characters that lie across a side are there whole.
+    testing::expect(selected([point(0, 3), point(4, 1)], Unit.Block, t) == "ne\n\nhre\n一二\nb")
+    let block: kvt::Span = kvt::Span{ from: point(3, 1), to: point(4, 3), is_block: true }
+    testing::expect(columns(block, 3, t) == Columns{ from: 0, to: 4 })
+    testing::expect(columns(block, 4, t) == Columns{ from: 1, to: 3 })
+    testing::expect(columns(block, 2, t) == Columns{ from: 0, to: 0 })
+}
+
+test "it stays on its text, until that is gone" {
+    var t: kvt::Terminal = terminal_with(6, 2, "first\r\nsecond third")
+    var ends: [2]kvt::Point = [point(0, 2), point(2, 1)]
+    testing::expect(selected(ends, Unit.Character, t) == "rst\nsecond t")
+    t->feed("\r\n\r\n")
+    testing::expect(selected(ends, Unit.Character, t) == "rst\nsecond t")
+    for wide in [_]usize([20, 5, 9, 6]) {
+        let moves: kvt::Moves = t->resize_keeping(wide, 2, null)
+        ends = [moves.point(ends[0]), moves.point(ends[1])]
+        testing::expect(selected(ends, Unit.Character, t) == "rst\nsecond t")
+        testing::expect(selected(ends, Unit.Word, t) == "first\nsecond third")
+    }
+    // The first line goes, then all.
+    t->feed("\r\n\r\n")
+    testing::expect(selected(ends, Unit.Character, t) == "second t")
+    // It can still be read while a full-screen program runs.
+    t->feed("\x1B[?1049h")
+    testing::expect(selected(ends, Unit.Character, t) == "second t")
+    testing::expect(selected([point(1, 0), t.cursor().at], Unit.Character, t) == null)
+    t->feed("\x1B[?1049l\r\n\r\n\r\n")
+    testing::expect(selected(ends, Unit.Character, t) == null)
+    // A block keeps its columns when its first line goes.
+    var block: kvt::Terminal = terminal_with(4, 1, "abcd\r\nefgh\r\nijkl")
+    let corners: [2]kvt::Point = [point(0, 1), point(2, 2)]
+    testing::expect(selected(corners, Unit.Block, block) == "bc\nfg\njk")
+    block->feed("\r\n\r\n\r\n")
+    testing::expect(selected(corners, Unit.Block, block) == "fg\njk")
+}
+
+// The text of the cells `columns` tells is `Terminal.text`'s, in each line.
+test "what is drawn is what is copied" {
+    let pieces: [_]String = [
+        "ab ",
+        "一",
+        "\r\n",
+        "e\u{301}",
+        "\u{1F600}",
+        "\x1B[3D",
+        "\x1B[2X",
+        "\x1B[A",
+        " ",
+        "x-y,z",
+        "\x1B[2P",
+        "\x1B[@",
+        "\t",
+    ]
+    var rng = random::PredictableGenerator.new(1)
+    for _ in 0..<usize(3_000) {
+        var input = ""
+        for _ in 0..<rng->below(usize(40)) {
+            input->append(pieces[rng->below(pieces.len())])
+        }
+        let t: kvt::Terminal = terminal_with(1 + rng->below(usize(9)), 4, input)
+        let ends: [2]kvt::Point = [
+            point(rng->below(usize(9)), rng->below(usize(11))),
+            point(rng->below(usize(9)), rng->below(usize(11))),
+        ]
+        for unit in [Unit.Character, Unit.Word, Unit.Line, Unit.Block] {
+            let found: ?kvt::Span = span(ends, unit, t)
+            if found == null {
+                continue
+            }
+            let copied: String = t.text(found).replace_all("\n", "").replace_all(" ", "")
+            var drawn = ""
+            for line in found.from.line..=found.to.line {
+                let part: Columns = columns(found, line, t)
+                let cells: []kvt::Cell = t.cells(line)
+                for x in part.from..<part.to {
+                    if x < cells.len() {
+                        t.append_text(cells[x], mut drawn)
+                    }
+                }
+            }
+            testing::expect(drawn.replace_all(" ", "") == copied)
+            // Words and lines are the same from any place in them.
+            if unit == Unit.Line {
+                testing::expect(span([found.from, found.to], unit, t) == found)
+            }
+        }
+    }
+}

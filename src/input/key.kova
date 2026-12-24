@@ -1,0 +1,330 @@
+// Keys, the mouse, focus and pasted text as the bytes the program in a terminal expects, by the
+// modes it has set there. What is held between events is the caller's.
+//
+//     let event = input::KeyEvent{ key: u32('c'), modifiers: input::CTRL, .. }
+//     event.append("c", terminal, mut bytes)
+import kvt
+import std
+import std::utf8
+
+pub const SHIFT: u8 = 1
+
+pub const ALT: u8 = 2
+
+pub const CTRL: u8 = 4
+
+pub const SUPER: u8 = 8
+
+pub const HYPER: u8 = 16
+
+pub const META: u8 = 32
+
+pub const CAPS_LOCK: u8 = 64
+
+pub const NUM_LOCK: u8 = 128
+
+const LOCKS: u8 = CAPS_LOCK | NUM_LOCK
+
+pub enum KeyAction implements std::Equality {
+    Press,
+    Repeat,
+    Release,
+}
+
+pub struct KeyEvent {
+    // What the key types without modifiers in the layout in use, or a constant such as `ENTER`.
+    // 0 if no key is known, as for text from an input method.
+    pub key: u32,
+    // What the same key types without modifiers on a US keyboard, 0 if not known.
+    pub us_key: u32 = 0,
+    // Those held, and the locks that are on. The event of a modifier's own key counts: pressed it
+    // is held, released it isn't. Leave out what the layout used up to choose the text, except
+    // Shift: AltGr, or Option on a Mac.
+    pub modifiers: u8 = 0,
+    pub action: KeyAction = KeyAction.Press,
+}
+
+// kitty's flags.
+const DISAMBIGUATE: u8 = 1
+
+const EVENT_TYPES: u8 = 2
+
+const ALTERNATES: u8 = 4
+
+const ALL_KEYS: u8 = 8
+
+const TEXT: u8 = 16
+
+// Appends what the terminal sends for the event, which can be nothing. `text` is what the key
+// types with Shift and the locks but as if Ctrl, Alt and Super were not held, and empty if it
+// types nothing. While an input method composes, its keys are not to be sent.
+pub fn (e: KeyEvent).append(text: String, terminal: kvt::Terminal, out: mut String) {
+    let flags: u8 = terminal.keyboard_flags()
+    let typed: String = e.typed(text)
+    let is_press: bool = e.action == KeyAction.Press || (flags & EVENT_TYPES) == 0
+    if (flags & (DISAMBIGUATE | ALL_KEYS)) == 0 && is_press {
+        e.append_plain(typed, terminal, mut out)
+    } else {
+        e.append_kitty(typed, flags, mut out)
+    }
+}
+
+fn (e: KeyEvent).has(modifiers: u8) bool {
+    return (e.modifiers & modifiers) != 0
+}
+
+// The text without the control characters some systems give. Where a modifier kept the system from
+// giving any, it is the key's own.
+fn (e: KeyEvent).typed(text: String) String {
+    if text.len() > 0 && text[0] >= ' ' && text[0] != 0x7F {
+        return text.clone()
+    }
+    var typed = ""
+    if e.key >= KEYPAD_0 && e.key <= KEYPAD_SEPARATOR && e.key != KEYPAD_ENTER {
+        typed->push(KEYPAD_TEXT[usize(e.key - KEYPAD_0)])
+    } else if is_character(e.key) && e.has(CTRL | ALT | SUPER) {
+        let is_letter: bool = e.key >= u32('a') && e.key <= u32('z')
+        if is_letter && e.has(SHIFT) != e.has(CAPS_LOCK) {
+            typed->push(u8(e.key) - 32)
+        } else {
+            utf8::push(mut typed, e.key)
+        }
+    }
+    return typed
+}
+
+// The only code point of a text, 0 if it has none or several.
+fn only_code_point(text: String) u32 {
+    let first: ?utf8::Decoded = utf8::get(text, 0)
+    if first == null || first.encoded_length != text.len() {
+        return 0
+    }
+    return first.code_point
+}
+
+// As xterm does it, without kitty's protocol.
+fn (e: KeyEvent).append_plain(typed: String, terminal: kvt::Terminal, out: mut String) {
+    if e.action == KeyAction.Release {
+        return
+    }
+    let modifiers: u8 = e.modifiers & (SHIFT | ALT | CTRL | SUPER)
+    var key: u32 = e.key
+    if key >= KEYPAD_0 && key <= KEYPAD_SEPARATOR {
+        let is_numeric: bool = e.has(NUM_LOCK) && terminal.has_mode(1035)
+        if terminal.has_mode(66) && !is_numeric {
+            out->append("\x1BO")
+            if modifiers != 0 {
+                out->append("${modifiers + 1}")
+            }
+            out->push(KEYPAD_FINALS[usize(key - KEYPAD_0)])
+            return
+        }
+        if key != KEYPAD_ENTER {
+            out->append(typed)
+            return
+        }
+        key = ENTER
+    }
+    let function: Function = function_of(without_keypad(key), true)
+    if function.last != 0 {
+        let is_short: bool = modifiers == 0 && function.number == 1
+        if is_short && (function.last >= 'P' || terminal.has_mode(1)) {
+            out->append("\x1BO")
+            out->push(function.last)
+        } else {
+            function.append(modifiers, "", "", "", mut out)
+        }
+        return
+    }
+    let is_named: bool = key == ENTER || key == TAB || key == BACKSPACE || key == ESCAPE
+    var code_point: u32 = key
+    if !is_named {
+        if typed.len() == 0 {
+            return
+        }
+        code_point = only_code_point(typed)
+    }
+    if is_other_key(code_point, is_named, modifiers, terminal.other_keys()) {
+        out->append("\x1B[27;${modifiers + 1};${code_point}~")
+        return
+    }
+    if e.has(ALT) {
+        out->push(ESC)
+    }
+    match key {
+        ENTER => {
+            out->push('\r')
+            if terminal.has_newline_mode() {
+                out->push('\n')
+            }
+        }
+        TAB => {
+            if e.has(SHIFT) {
+                out->append("\x1B[Z")
+            } else {
+                out->push('\t')
+            }
+        }
+        BACKSPACE => {
+            if e.has(CTRL) != terminal.has_mode(67) {
+                out->push('\x08')
+            } else {
+                out->push(0x7F)
+            }
+        }
+        ESCAPE => out->push(ESC)
+        _ => {
+            if e.has(CTRL) {
+                // In a layout of other letters Ctrl acts on the letter a US keyboard has there.
+                if code_point >= 0x80 && e.us_key >= u32('a') && e.us_key <= u32('z') {
+                    code_point = e.us_key
+                }
+                let control: ?u8 = control_of(code_point)
+                if control != null {
+                    out->push(control)
+                    return
+                }
+            }
+            out->append(typed)
+        }
+    }
+}
+
+// Whether modifyOtherKeys at `amount` has the key sent as a number. At 1 only those are that would
+// lose a modifier, as xterm has it where Alt sends an ESC.
+fn is_other_key(code_point: u32, is_named: bool, modifiers: u8, amount: u8) bool {
+    if amount == 0 || modifiers == 0 || code_point == 0 {
+        return false
+    }
+    if amount == 1 {
+        let left: u8 = modifiers & ~ALT
+        if code_point == BACKSPACE || (code_point == TAB && left == SHIFT) {
+            return false
+        }
+        if is_named {
+            return left != 0
+        }
+        return (left & SUPER) != 0 || ((left & CTRL) != 0 && control_of(code_point) == null)
+    }
+    if code_point == BACKSPACE {
+        return (modifiers & ~CTRL) != 0
+    }
+    // Shift alone already shows in the other characters.
+    let shows_shift: bool = !is_named && code_point != 32 && (code_point < 64 || code_point > 126)
+    return !shows_shift || (modifiers & ~SHIFT) != 0
+}
+
+// What Ctrl makes of a character, as X11 has it, and Ctrl+? as DEL.
+fn control_of(code_point: u32) ?u8 {
+    if code_point > 126 {
+        return null
+    }
+    let byte: u8 = u8(code_point)
+    match byte {
+        '@'..='~' => return byte & 0x1F
+        ' ', '2' => return 0
+        '3'..='7' => return byte - '3' + ESC
+        '/' => return 0x1F
+        '8', '?' => return 0x7F
+        _ => return null
+    }
+}
+
+// By kitty's keyboard protocol.
+fn (e: KeyEvent).append_kitty(typed: String, flags: u8, out: mut String) {
+    let is_release: bool = e.action == KeyAction.Release
+    let is_all: bool = (flags & ALL_KEYS) != 0
+    // Those a shell must understand after a program that set the flags has crashed.
+    let is_basic: bool = e.key == ENTER || e.key == TAB || e.key == BACKSPACE
+    if is_release && ((flags & EVENT_TYPES) == 0 || (is_basic && !is_all) || e.key == 0) {
+        return
+    }
+    let is_text: bool = typed.len() > 0 && !e.has(CTRL | ALT | SUPER | HYPER | META)
+    if !is_all && !is_release && is_text {
+        out->append(typed)
+        return
+    }
+    if !is_all && is_basic && (e.modifiers & ~LOCKS) == 0 {
+        out->push(u8(e.key))
+        return
+    }
+    let is_modifier: bool = (
+        e.key == CAPS_LOCK_KEY
+        || e.key == NUM_LOCK_KEY
+        || (e.key >= LEFT_SHIFT && e.key <= LEVEL_5_SHIFT)
+    )
+    if is_modifier && !is_all {
+        return
+    }
+    var numbers = ""
+    if is_all && (flags & TEXT) != 0 && is_text && !is_release {
+        for code_point in utf8::code_points(typed) {
+            if code_point >= 32 && (code_point < 0x7F || code_point > 0x9F) {
+                if numbers.len() > 0 {
+                    numbers->push(':')
+                }
+                numbers->append("${code_point}")
+            }
+        }
+    }
+    if e.key == 0 && numbers.len() == 0 {
+        out->append(typed)
+        return
+    }
+    var modifiers: u8 = e.modifiers
+    // The locks are left out for keys with text, for programs that don't know them.
+    if !is_all && (is_basic || typed.len() > 0) {
+        modifiers &= ~LOCKS
+    }
+    var more = ""
+    if is_character(e.key) && (flags & ALTERNATES) != 0 {
+        let shifted: u32 = only_code_point(typed)
+        if e.has(SHIFT) && shifted != 0 && shifted != e.key {
+            more->append(":${shifted}")
+        }
+        if e.us_key != 0 && e.us_key != e.key {
+            if more.len() == 0 {
+                more->push(':')
+            }
+            more->append(":${e.us_key}")
+        }
+    }
+    var suffix = ""
+    if (flags & EVENT_TYPES) != 0 {
+        match e.action {
+            KeyAction.Press => {}
+            KeyAction.Repeat => suffix->append(":2")
+            KeyAction.Release => suffix->append(":3")
+        }
+    }
+    var function: Function = function_of(e.key, false)
+    if function.last == 0 {
+        function = Function{ number: e.key, last: 'u' }
+    }
+    function.append(modifiers, more, suffix, numbers, mut out)
+}
+
+// `CSI number more ; modifiers suffix ; text last`. What nothing needs is left out, as is a number
+// that is 1 with nothing after it.
+fn (f: Function).append(
+    modifiers: u8,
+    more: String,
+    suffix: String,
+    text: String,
+    out: mut String,
+) {
+    out->append("\x1B[")
+    let has_modifiers: bool = modifiers != 0 || suffix.len() > 0
+    if has_modifiers || text.len() > 0 || f.number != 1 {
+        out->append("${f.number}${more}")
+    }
+    if has_modifiers {
+        out->append(";${u32(modifiers) + 1}${suffix}")
+    } else if text.len() > 0 {
+        out->push(';')
+    }
+    if text.len() > 0 {
+        out->append(";${text}")
+    }
+    out->push(f.last)
+}

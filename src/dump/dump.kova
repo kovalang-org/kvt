@@ -1,0 +1,5 @@
+// The screen and the scrollback as escape codes, or as HTML. As text they are `Terminal.text`'s.
+
+// The most that the addresses of links take. A program can give every second character a link with an
+// address of 2,083 bytes, by a few bytes each: the text after so many has none.
+const MAX_LINK_BYTES: usize = 16_777_216

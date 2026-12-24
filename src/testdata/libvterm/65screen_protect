@@ -1,0 +1,15 @@
+case Selective erase
+input A\e[1"qB\e["qC
+0|ABC
+cursor 0 3
+input \e[G\e[?J
+0| B
+cursor 0 0
+
+case Non-selective erase
+input A\e[1"qB\e["qC
+0|ABC
+cursor 0 3
+input \e[G\e[J
+0|
+cursor 0 0

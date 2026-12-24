@@ -1,0 +1,84 @@
+import std::testing
+
+test "a sweep forgets only what no cell uses" {
+    var t = Terminal.sized(80, 4)
+    t->feed("\x1B[?1049h\x1B[32mother\x1B[?1049l")
+    t->feed("\x1B[31mr\x1B]8;;http://a.b\x1B\\l\x1B]8;;\x1B\\\x1B[0me\u{301}\x1B[44m\x1B7\r\n")
+    let before: String = t.describe_row(0)
+    var most: usize = 0
+    for i in 0..<usize(100_000) {
+        let mark: String = "a${"\u{301}".repeat(i % 7)}${"\u{302}".repeat(i / 7 % 7)}"
+        t->feed("\r\x1B[38;2;${i % 256};${i / 256 % 256};${i / 65_536}m${mark}")
+        if i % 16 == 0 {
+            t->feed("\x1B]8;;http://${i}\x1B\\x\x1B]8;;\x1B\\")
+        }
+        most = max(most, t.table_bytes())
+    }
+    testing::expect(most < MIN_SWEEP + 2_000)
+    testing::expect(t.describe_row(0) == before)
+    testing::expect(t.link(t.screen.cells(0)[1]) == "http://a.b")
+    t->feed("\x1B8x")
+    testing::expect(t.describe_row(0).contains("0 3 1 78 - p4 -\n"))
+    t->feed("\x1B[?47h")
+    testing::expect(t.describe_row(0).starts_with("0 0 1 6f p2 - -\n"))
+}
+
+test "links that find no number are plain text, until old ones are gone" {
+    var t = Terminal.new(
+        Options{ columns: 80, rows: 4, scrollback_lines: 20_000, scrollback_bytes: 1 << 34, .. },
+    )
+    for i in 0..<usize(MAX_LINKS + 5_000) {
+        t->feed("\x1B]8;;http://${i}\x07x")
+    }
+    testing::expect(t.link(t.screen.cell(3, 0)) == null)
+    testing::expect(t.link(t.screen.cell(0 -% t.screen.history, 7)) == "http://7")
+    t->feed("\x1Bc")
+    for i in 0..<usize(2 * MAX_LINKS) {
+        t->feed("\r\x1B]8;;http://a/${i}\x07x")
+    }
+    testing::expect(t.link(t.screen.cell(0, 0)) == "http://a/${2 * MAX_LINKS - 1}")
+}
+
+test "links, styles and marks take no more than is allowed, and the oldest lines go" {
+    var t = Terminal.new(
+        Options{ columns: 20, rows: 4, scrollback_lines: 9_000, scrollback_bytes: 6_000_000, .. },
+    )
+    let long: String = "x".repeat(2_000)
+    t->feed("\x1B[?47h\x1B[H\x1B]8;;http://other\x07o\x1B]8;;\x07\x1B[H\x1B[?47l")
+    var least: usize = usize.MAX
+    for i in 0..<usize(20_000) {
+        match i % 3 {
+            0 => t->feed("\x1B]8;;http://${long}/${i}\x07link ${i}\x1B]8;;\x07\r\n")
+            1 => t->feed("\x1B[38;2;${i % 256};${i / 256};7mstyle ${i}\x1B[m\r\n")
+            _ => {
+                let marks: String = "${"\u{301}".repeat(i % 31)}${"\u{302}".repeat(i / 31 % 31)}"
+                t->feed("e${marks} ${i}\r\n")
+            }
+        }
+        testing::expect(t.table_bytes() < 6_000_000 + 10_000)
+        if i > 9_000 && t.screen.history < least {
+            least = t.screen.history
+        }
+    }
+    // Half of 6 MB is some 1,400 links, on 4,200 lines.
+    testing::expect(least > 4_000 && least < 5_000)
+    t.screen.expect_sound()
+    let top: usize = t.top_line()
+    for line in t.oldest_line()..<(top + 3) {
+        let cell: Cell = t.cells(line)[0]
+        match line % 3 {
+            0 => {
+                testing::expect(t.line_text(line) == "link ${line}")
+                testing::expect(t.link(cell) == "http://${long}/${line}")
+            }
+            1 => {
+                let fg: u32 = RGB | (u32(line % 256) << 16) | (u32(line / 256) << 8) | 7
+                testing::expect(t.style(cell).fg == fg)
+            }
+            _ => testing::expect(t.line_text(line).ends_with(" ${line}"))
+        }
+    }
+    testing::expect(t.line_text(t.oldest_line() - 1) == "")
+    t->feed("\x1B[?47h")
+    testing::expect(t.link(t.cells(t.top_line())[0]) == "http://other")
+}

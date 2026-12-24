@@ -1,0 +1,85 @@
+case Plain
+input A
+0|A
+cursor 0 1
+
+case Bold
+before A
+input \e[1mB
+0|AB
+:1-1 - - b
+cursor 0 2
+
+case Italic
+before A\e[1mB
+input \e[3mC
+0|ABC
+:1-1 - - b
+:2-2 - - bi
+cursor 0 3
+
+case Underline
+before A\e[1mB\e[3mC
+input \e[4mD
+0|ABCD
+:1-1 - - b
+:2-2 - - bi
+:3-3 - - biu1
+cursor 0 4
+
+case Reset
+before A\e[1mB\e[3mC\e[4mD
+input \e[mE
+0|ABCDE
+:1-1 - - b
+:2-2 - - bi
+:3-3 - - biu1
+cursor 0 5
+
+case Font
+before A\e[1mB\e[3mC\e[4mD\e[mE
+input \e[11mF\e[m
+0|ABCDEF
+:1-1 - - b
+:2-2 - - bi
+:3-3 - - biu1
+cursor 0 6
+
+case Foreground
+before A\e[1mB\e[3mC\e[4mD\e[mE\e[11mF\e[m
+input \e[31mG\e[m
+0|ABCDEFG
+:1-1 - - b
+:2-2 - - bi
+:3-3 - - biu1
+:6-6 p1 - -
+cursor 0 7
+
+case Background
+before A\e[1mB\e[3mC\e[4mD\e[mE\e[11mF\e[m\e[31mG\e[m
+input \e[42mH\e[m
+0|ABCDEFGH
+:1-1 - - b
+:2-2 - - bi
+:3-3 - - biu1
+:6-6 p1 - -
+:7-7 - p2 -
+cursor 0 8
+
+case Super/subscript
+before A\e[1mB\e[3mC\e[4mD\e[mE\e[11mF\e[m\e[31mG\e[m\e[42mH\e[m
+input x\e[74m0\e[73m2\e[m
+0|ABCDEFGHx02
+:1-1 - - b
+:2-2 - - bi
+:3-3 - - biu1
+:6-6 p1 - -
+:7-7 - p2 -
+cursor 0 11
+
+case EL sets only colours to end of line, not other attrs
+before A\e[1mB\e[3mC\e[4mD\e[mE\e[11mF\e[m\e[31mG\e[m\e[42mH\e[mx\e[74m0\e[73m2\e[m
+input \e[H\e[7;33;44m\e[K
+0|
+:0-79 - p4 -
+cursor 0 0
