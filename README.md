@@ -83,18 +83,18 @@ Further right means faster to build and higher means faster to run, both relativ
 
 Each core reads the 12 [vtebench](https://github.com/alacritty/vtebench) inputs in 64 KiB chunks. The timings don't include drawing. The screen is 80 × 24 with 10,000 lines of scrollback. The Unicode input omits 316 characters for which the cores disagree on width or joining.
 
-Run speed is the geometric mean over the 12 inputs. A wrong screen costs at least as much CPU time as the slowest correct one. That affects cvt on one input.
+Run time is the geometric mean over the 12 inputs. A wrong screen costs at least as much CPU time as the slowest correct one. That affects cvt on one input.
 
-| Program | Language | Compile time | Run speed | Compile memory | Right / 12 |
+| Program | Language | Compile time | Run time | Compile memory | Right / 12 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **kvt** | Kova | **0.076 s** (1×) | **2.98×** | **60 MB** (1×) | 12 |
-| [blood-vt](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/vt) | Blood | 9.54 s (126×) | 2.32× | 309 MB (5.12×) | 12 |
-| [libghostty-vt](https://github.com/ghostty-org/ghostty) | Zig | 53.5 s (709×) | 1.80× | 796 MB (13×) | 12 |
-| [foot](https://codeberg.org/dnkl/foot) | C | 2.68 s (35×) | 1.00× | 86 MB (1.43×) | 12 |
-| [alacritty_terminal](https://github.com/alacritty/alacritty) | Rust | 23.0 s (304×) | 0.85× | 399 MB (6.62×) | 12 |
-| [cvt](https://github.com/charmbracelet/cvt) | Go | 3.35 s (44×) | 0.24× | 134 MB (2.22×) | 11 |
+| **kvt** | Kova | **0.076 s** (1×) | **0.080 s** (1×) | **60 MB** (1×) | 12 |
+| [blood-vt](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/vt) | Blood | 9.54 s (126×) | 0.104 s (1.29×) | 309 MB (5.12×) | 12 |
+| [libghostty-vt](https://github.com/ghostty-org/ghostty) | Zig | 53.5 s (709×) | 0.134 s (1.66×) | 796 MB (13×) | 12 |
+| [foot](https://codeberg.org/dnkl/foot) | C | 2.68 s (35×) | 0.240 s (2.98×) | 86 MB (1.43×) | 12 |
+| [alacritty_terminal](https://github.com/alacritty/alacritty) | Rust | 23.0 s (304×) | 0.284 s (3.53×) | 399 MB (6.62×) | 12 |
+| [cvt](https://github.com/charmbracelet/cvt) | Go | 3.35 s (44×) | 0.991 s (12×) | 134 MB (2.22×) | 11 |
 
-Compile time is the CPU time of a clean release build, and compile memory the peak of its largest process; in brackets, how many times kvt's. Run speed is foot's CPU time divided by the program's, so higher is faster. Each build is the terminal core and a command that feeds it the input, not a GUI.
+Times are CPU time, and lower is better; in brackets, how many times kvt's. Compile time is a clean release build, and compile memory the peak of its largest process. Each build is the terminal core and a command that feeds it the input, not a GUI.
 
 The CPU time of each input, in milliseconds:
 
