@@ -5,23 +5,23 @@ import std::mem
 import std::ptr
 
 // For the `image_bytes` of a KvtOptions: what kitty allows.
-export const KVT_IMAGE_BYTES: u64 = u64(image::DEFAULT_BYTES)
+export c const KVT_IMAGE_BYTES: u64 = u64(image::DEFAULT_BYTES)
 
 // What the bytes of an image are: 3 for each pixel, or 4 with the opacity last, by which the others are not
 // multiplied, row by row from the top left without gaps.
-export const KVT_IMAGE_RGB: u32 = 0
-export const KVT_IMAGE_RGBA: u32 = 1
+export c const KVT_IMAGE_RGB: u32 = 0
+export c const KVT_IMAGE_RGBA: u32 = 1
 // A PNG file, for the host to decode: `kvt_set_image_pixels`.
-export const KVT_IMAGE_PNG: u32 = 2
+export c const KVT_IMAGE_PNG: u32 = 2
 
-export struct KvtRectangle {
+export c struct KvtRectangle {
     x: i64,
     y: i64,
     width: i64,
     height: i64,
 }
 
-export struct KvtPicture {
+export c struct KvtPicture {
     image: u64,
     source: KvtRectangle,
     to: KvtRectangle,
@@ -29,7 +29,7 @@ export struct KvtPicture {
     z: i64,
 }
 
-export struct KvtImage {
+export c struct KvtImage {
     bytes_count: u64,
     width: u32,
     height: u32,
@@ -41,7 +41,7 @@ const IMAGE_WORDS: usize = 5
 // Tells how many pixels the window gives a cell; again when the font changes. Programs ask for it to know how
 // large an image has to be, and a picture takes up cells by it. Until then programs get no answer, and
 // pictures are laid out for cells of 10 by 20. A side counts as 32,767 at most.
-export fn kvt_set_cell_size(t: mut Kvt, width: u32, height: u32) {
+export c fn kvt_set_cell_size(t: mut Kvt, width: u32, height: u32) {
     t.terminal->set_cell_size(kvt::CellSize{ width: usize(width), height: usize(height) })
     if t.images != null {
         // Nothing is fed: the images are measured anew, and `images_version` tells.
@@ -61,7 +61,7 @@ export fn kvt_set_cell_size(t: mut Kvt, width: u32, height: u32) {
 // - clip: draw only what is inside, in the same pixels.
 // - z: below 0 it lies under the text, and below -1,073,741,824 under the background of the cells
 //   too, where that isn't the default one.
-export fn kvt_pictures(
+export c fn kvt_pictures(
     t: Kvt,
     first_line: u64,
     lines_count: usize,
@@ -101,7 +101,7 @@ fn from_rectangle(r: image::Rectangle) KvtRectangle {
 // - format: one of KVT_IMAGE_...
 // The bytes are the library's own, not a copy: only read them, and only until the next call that is given
 // this terminal as a `Kvt *` that isn't const, such as `kvt_feed`.
-export fn kvt_image(
+export c fn kvt_image(
     t: Kvt,
     number: u64,
     image: Ptr<KvtImage>,
@@ -141,7 +141,7 @@ export fn kvt_image(
 // times 4 bytes. They are copied and kept in place of the file, and count for no more than it did. If it
 // can't be decoded give a `pixels_len` of 0, and the image is gone. False, and nothing changes, if it is gone
 // already or is no PNG, or for another length. A host that keeps a texture of each image needn't call it.
-export fn kvt_set_image_pixels(t: mut Kvt, number: u64, pixels: []u8) bool {
+export c fn kvt_set_image_pixels(t: mut Kvt, number: u64, pixels: []u8) bool {
     if t.images == null {
         return false
     }
@@ -155,7 +155,7 @@ export fn kvt_set_image_pixels(t: mut Kvt, number: u64, pixels: []u8) bool {
 // copied, or refuses it with a `bytes_len` of 0. Then reads on in what the program had printed, so there may
 // be more output and events. The program is told the same if the file can't be read, isn't allowed or is no
 // image, or it could find out what files there are. False if there is no such event, or not any more.
-export fn kvt_answer_file(t: mut Kvt, bytes: []u8) bool {
+export c fn kvt_answer_file(t: mut Kvt, bytes: []u8) bool {
     if t.current == null || t.current.kind != KVT_EVENT_IMAGE_FILE {
         return false
     }

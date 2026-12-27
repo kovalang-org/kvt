@@ -6,18 +6,18 @@ import kvt::shell
 import std::math
 import std::ptr
 
-export struct KvtSpan {
+export c struct KvtSpan {
     from: KvtPoint,
     to: KvtPoint,
     is_block: u64,
 }
 
-export struct KvtColumns {
+export c struct KvtColumns {
     from: u32,
     to: u32,
 }
 
-export struct KvtCommand {
+export c struct KvtCommand {
     prompt: KvtPoint,
     input: KvtPoint,
     output: KvtSpan,
@@ -29,30 +29,30 @@ export struct KvtCommand {
 const COMMAND_WORDS: usize = 21
 
 // What `kvt_select` takes at least.
-export const KVT_UNIT_CHARACTER: u32 = 0
+export c const KVT_UNIT_CHARACTER: u32 = 0
 // A run of characters without blanks and separators, so that a path or an option is one word.
-export const KVT_UNIT_WORD: u32 = 1
+export c const KVT_UNIT_WORD: u32 = 1
 // With all the lines it was cut into at the edge.
-export const KVT_UNIT_LINE: u32 = 2
+export c const KVT_UNIT_LINE: u32 = 2
 // The columns between both ends, in each line.
-export const KVT_UNIT_BLOCK: u32 = 3
+export c const KVT_UNIT_BLOCK: u32 = 3
 
 // What `kvt_dump` makes of a span.
 // Text as it was written: a line that was cut at the edge is one, and blanks at the end are left out.
-export const KVT_DUMP_TEXT: u32 = 0
+export c const KVT_DUMP_TEXT: u32 = 0
 // A `pre` element in the terminal's colours. What programs print is escaped, and only links to http,
 // https, ftp and mailto can be clicked.
-export const KVT_DUMP_HTML: u32 = 1
+export c const KVT_DUMP_HTML: u32 = 1
 // A page with it.
-export const KVT_DUMP_HTML_PAGE: u32 = 2
+export c const KVT_DUMP_HTML_PAGE: u32 = 2
 // Bytes that show the same in a new terminal of the same size: the screen, its cursor and its modes,
 // with the lines above it from the span's first on. The rest of the span counts for nothing.
-export const KVT_DUMP_ESCAPES: u32 = 3
+export c const KVT_DUMP_ESCAPES: u32 = 3
 
 // The span of the whole screen in use. A KvtSpan goes from a point up to another, which is not part
 // of it; with `is_block` 1 it is the columns from `from.column` up to `to.column` of each line. From
 // line 0 to KVT_NO_LINE is all of the main screen and its scrollback.
-export fn kvt_screen(t: Kvt) KvtSpan {
+export c fn kvt_screen(t: Kvt) KvtSpan {
     let top: u64 = u64(t.terminal.top_line())
     return KvtSpan{
         from: KvtPoint{ line: top, column: 0 },
@@ -63,7 +63,7 @@ export fn kvt_screen(t: Kvt) KvtSpan {
 
 // Makes a text of a span and keeps it in `t`, in place of the last. Returns its length, or
 // KVT_ERROR_VALUE for a `form` that is none of KVT_DUMP_...
-export fn kvt_dump(t: mut Kvt, span: KvtSpan, form: u32) i64 {
+export c fn kvt_dump(t: mut Kvt, span: KvtSpan, form: u32) i64 {
     let wanted: kvt::Span = span.to_span()
     t.text = ""
     match form {
@@ -78,7 +78,7 @@ export fn kvt_dump(t: mut Kvt, span: KvtSpan, form: u32) i64 {
 
 // Copies the text `kvt_dump` made, as much of it as `buf_size` bytes hold, without a NUL at the end.
 // Returns the length of the whole. `buf` may be NULL if `buf_size` is 0.
-export fn kvt_text(t: Kvt, buf: ?AnyPtr, buf_size: usize) usize {
+export c fn kvt_text(t: Kvt, buf: ?AnyPtr, buf_size: usize) usize {
     return copy_out(t.text, buf, buf_size)
 }
 
@@ -86,7 +86,7 @@ export fn kvt_text(t: Kvt, buf: ?AnyPtr, buf_size: usize) usize {
 // both; `unit` is one of KVT_UNIT_... Keep the two places, not the span: they stay on their text as it
 // scrolls. False, and the span is as it was, once all its lines are gone, if the places are on two
 // screens, or for another `unit`.
-export fn kvt_select(t: Kvt, start: KvtPoint, end: KvtPoint, unit: u32, span: mut KvtSpan) bool {
+export c fn kvt_select(t: Kvt, start: KvtPoint, end: KvtPoint, unit: u32, span: mut KvtSpan) bool {
     let wanted: selection::Unit
     match unit {
         KVT_UNIT_CHARACTER => wanted = selection::Unit.Character
@@ -103,7 +103,7 @@ export fn kvt_select(t: Kvt, start: KvtPoint, end: KvtPoint, unit: u32, span: mu
 
 // The columns of a line that a span takes in, to draw them as selected: from `from` up to `to`, both 0 if
 // there are none.
-export fn kvt_span_columns(t: Kvt, span: KvtSpan, line: u64) KvtColumns {
+export c fn kvt_span_columns(t: Kvt, span: KvtSpan, line: u64) KvtColumns {
     let part: selection::Columns = selection::columns(span.to_span(), usize(line), t.terminal)
     return KvtColumns{ from: u32(part.from), to: u32(part.to) }
 }
@@ -111,18 +111,18 @@ export fn kvt_span_columns(t: Kvt, span: KvtSpan, line: u64) KvtColumns {
 // Finds text in the scrollback and the screen in use, also where a line was cut at the edge: the first
 // match that starts at a place or after it. Give the `to` of a match to get the next. Upper and lower
 // case are the same unless the text has an upper case letter. False if there is none.
-export fn kvt_find_after(t: Kvt, text: String, from: KvtPoint, span: mut KvtSpan) bool {
+export c fn kvt_find_after(t: Kvt, text: String, from: KvtPoint, span: mut KvtSpan) bool {
     return give_span(search::find_after(text, from.to_point(), t.terminal), mut span)
 }
 
 // The last match that starts before a place. Give the `from` of a match to get the one before.
-export fn kvt_find_before(t: Kvt, text: String, to: KvtPoint, span: mut KvtSpan) bool {
+export c fn kvt_find_before(t: Kvt, text: String, to: KvtPoint, span: mut KvtSpan) bool {
     return give_span(search::find_before(text, to.to_point(), t.terminal), mut span)
 }
 
 // Writes the first `spans_count` of all matches to `spans`, the oldest first, and returns how many there
 // are. `spans` may be NULL if `spans_count` is 0.
-export fn kvt_find_all(t: Kvt, text: String, spans: ?Ptr<KvtSpan>, spans_count: usize) usize {
+export c fn kvt_find_all(t: Kvt, text: String, spans: ?Ptr<KvtSpan>, spans_count: usize) usize {
     let hits: List<kvt::Span> = search::find_all(text, t.terminal)
     if spans != null {
         for i in 0..<math::min(hits.len(), spans_count) {
@@ -133,12 +133,12 @@ export fn kvt_find_all(t: Kvt, text: String, spans: ?Ptr<KvtSpan>, spans_count: 
 }
 
 // The line of the last prompt above a line, or KVT_NO_LINE.
-export fn kvt_prompt_before(t: Kvt, line: u64) u64 {
+export c fn kvt_prompt_before(t: Kvt, line: u64) u64 {
     return line_or_none(t.marks.prompt_before(usize(line), t.terminal))
 }
 
 // The line of the first prompt below a line, or KVT_NO_LINE.
-export fn kvt_prompt_after(t: Kvt, line: u64) u64 {
+export c fn kvt_prompt_after(t: Kvt, line: u64) u64 {
     return line_or_none(t.marks.prompt_after(usize(line), t.terminal))
 }
 
@@ -157,7 +157,7 @@ fn line_or_none(line: ?usize) u64 {
 // - output: for `kvt_dump`. While the command runs it is up to the end of the cursor's line.
 // - has_status, status: whether the shell told the exit status, and that.
 // - is_running: 1 while the command runs.
-export fn kvt_last_command(t: Kvt, command: Ptr<KvtCommand>, command_size: usize) bool {
+export c fn kvt_last_command(t: Kvt, command: Ptr<KvtCommand>, command_size: usize) bool {
     let last: ?shell::Command = t.marks.last_command(t.terminal)
     if last == null {
         return false
