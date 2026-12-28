@@ -70,7 +70,7 @@ See the [guide](docs/guide.md) for the event loop, scrollback limits and kitty g
 
 ## Benchmarks
 
-kvt 0.2.0 with Kova 0.3.0, 27 December 2026. Median of three measurements on an AMD Ryzen 5 8600G running Linux. Wall time with 4 CPUs allowed for builds and 1 CPU for runs. To run them yourself, use [`bench/build_vs_run`](https://github.com/kovalang-org/kova/tree/main/bench/build_vs_run) in the Kova repository.
+We measured kvt 0.2.1 with Kova 0.3.2 on 28 December 2026 and the other programs on 27 December. Median of three measurements on an AMD Ryzen 5 8600G running Linux. Wall time with 4 CPUs allowed for builds and 1 CPU for runs. To run them yourself, use [`bench/build_vs_run`](https://github.com/kovalang-org/kova/tree/main/bench/build_vs_run) in the Kova repository.
 
 <p align="center">
 <picture>
@@ -87,12 +87,12 @@ Run time is the geometric mean over the 12 inputs. A wrong screen costs at least
 
 | Program | Language | Build wall time | Run wall time | Compile memory | Right / 12 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **kvt** | Kova | **0.0638 s** (1×) | **0.0787 s** (1×) | **61 MB** (1×) | 12 |
-| [blood-vt](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/vt) | Blood | 4.73 s (74.2×) | 0.106 s (1.35×) | 308 MB (5.04×) | 12 |
-| [libghostty-vt](https://github.com/ghostty-org/ghostty) | Zig | 34.9 s (547×) | 0.133 s (1.69×) | 784 MB (12.8×) | 12 |
-| [foot](https://codeberg.org/dnkl/foot) | C | 2.22 s (34.8×) | 0.242 s (3.08×) | 86 MB (1.4×) | 12 |
-| [alacritty_terminal](https://github.com/alacritty/alacritty) | Rust | 7.12 s (112×) | 0.284 s (3.61×) | 399 MB (6.52×) | 12 |
-| [cvt](https://github.com/charmbracelet/cvt) | Go | 1.36 s (21.4×) | 1.01 s (12.9×) | 135 MB (2.2×) | 11 |
+| **kvt** | Kova | **0.0572 s** (1×) | **0.0755 s** (1×) | **59 MB** (1×) | 12 |
+| [blood-vt](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/vt) | Blood | 4.73 s (82.7×) | 0.106 s (1.4×) | 308 MB (5.19×) | 12 |
+| [libghostty-vt](https://github.com/ghostty-org/ghostty) | Zig | 34.9 s (610×) | 0.133 s (1.77×) | 784 MB (13.2×) | 12 |
+| [foot](https://codeberg.org/dnkl/foot) | C | 2.22 s (38.7×) | 0.242 s (3.21×) | 86 MB (1.45×) | 12 |
+| [alacritty_terminal](https://github.com/alacritty/alacritty) | Rust | 7.12 s (124×) | 0.284 s (3.76×) | 399 MB (6.71×) | 12 |
+| [cvt](https://github.com/charmbracelet/cvt) | Go | 1.36 s (23.8×) | 1.01 s (13.4×) | 135 MB (2.27×) | 11 |
 
 Lower is better; in brackets, how many times kvt's. Compile time is a clean release build, and compile memory the peak of its largest process. Each build is the terminal core and a command that feeds it the input, not a GUI.
 
@@ -100,18 +100,18 @@ The wall time of each input, in milliseconds:
 
 | Test | kvt | blood-vt | libghostty-vt | foot | alacritty_terminal | cvt |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `cursor_motion` | **72** | 93 | 123 | 137 | 169 | 557 |
-| `dense_cells` | **74** | 98 | 108 | 161 | 211 | 529 |
-| `light_cells` | 133 | **126** | 184 | 1,653 | 1,688 | 5,053 |
-| `medium_cells` | **64** | 91 | 154 | 188 | 209 | 690 |
-| `scrolling` | **67** | 117 | 201 | 185 | 142 | 946 |
-| `scrolling_bottom_region` | **95** | 155 | 230 | 171 | 167 | 921 |
-| `scrolling_bottom_small_region` | **69** | 102 | 143 | 127 | 214 | 494 |
-| `scrolling_fullscreen` | **83** | 92 | 103 | 762 | 1,425 | 4,900 |
-| `scrolling_top_region` | **87** | 101 | 143 | 110 | 317 | 601 |
-| `scrolling_top_small_region` | **83** | 98 | 131 | 119 | 208 | 491 |
-| `sync_medium_cells` | **72** | 102 | 160 | 377 | 226 | 1,125 |
-| `unicode` | 66 | 111 | **42** | 390 | 204 | wrong |
+| `cursor_motion` | **67** | 93 | 123 | 137 | 169 | 557 |
+| `dense_cells` | **70** | 98 | 108 | 161 | 211 | 529 |
+| `light_cells` | 132 | **126** | 184 | 1,653 | 1,688 | 5,053 |
+| `medium_cells` | **63** | 91 | 154 | 188 | 209 | 690 |
+| `scrolling` | **66** | 117 | 201 | 185 | 142 | 946 |
+| `scrolling_bottom_region` | **93** | 155 | 230 | 171 | 167 | 921 |
+| `scrolling_bottom_small_region` | **70** | 102 | 143 | 127 | 214 | 494 |
+| `scrolling_fullscreen` | **77** | 92 | 103 | 762 | 1,425 | 4,900 |
+| `scrolling_top_region` | **88** | 101 | 143 | 110 | 317 | 601 |
+| `scrolling_top_small_region` | **81** | 98 | 131 | 119 | 208 | 491 |
+| `sync_medium_cells` | **64** | 102 | 160 | 377 | 226 | 1,125 |
+| `unicode` | 59 | 111 | **42** | 390 | 204 | wrong |
 
 ## Compatibility
 
