@@ -109,8 +109,8 @@ def render():
     numbers = sorted(range(len(kept)), key=lambda n: (len(literal(bytes([n]))), n))
     number = dict(zip(kept, numbers))
     low = b''.join(sorted(kept, key=number.get))
-    return f"""// Written by tools/width-table from Unicode {VERSION}'s data; change that, not this.
-// String literals, because an array literal of the same bytes costs a build 30 times as much.
+    return f"""// Written by tools/width-table from Unicode {VERSION}'s data; change that, not this. String literals,
+// because an array literal of the same bytes costs a build 30 times as much.
 
 // For the 128 code points from `i * 128`, their block of `BLOCKS`.
 const BLOCK_OF: String = {literal(bytes(number[b] for b in blocks))}
