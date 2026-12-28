@@ -44,7 +44,8 @@ struct Written {
     has_wide: bool,
 }
 
-// Prints the characters at `from`, up to the edge of the screen at most, and returns where they end.
+// Prints the characters at `from`, up to the edge of the screen at most, and returns where they
+// end.
 fn (t: mut Terminal)->print_characters(bytes: []u8, from: usize) usize {
     if t.is_plain && !t.screen.is_wrapping {
         let base: u64 = t->base().bits
@@ -87,7 +88,8 @@ fn (s: mut Screen)->cut_before(at: Place, x: usize) {
     }
 }
 
-// Writes the characters `text` starts with, as far as there are cells and none joins the one before.
+// Writes the characters `text` starts with, as far as there are cells and none joins the one
+// before.
 fn write_characters(cells: mut []Cell, text: []u8, base: u64) Written {
     var i: usize = 0
     var n: usize = 0

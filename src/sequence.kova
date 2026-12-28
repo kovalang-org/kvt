@@ -1,5 +1,5 @@
-// What `kvt::image` needs of a terminal, or any other reader of APC sequences that places something on
-// the text.
+// What `kvt::image` needs of a terminal, or any other reader of APC sequences that places something
+// on the text.
 import std
 import std::mem
 
@@ -10,11 +10,12 @@ pub struct Fed {
     pub is_at_sequence: bool,
 }
 
-// Takes what the program wrote as `feed` does, but no further than the end of the next APC sequence, so
-// that it can be acted on before the next byte is read. Also stops now and then where there is none: call
-// it until all is taken.
+// Takes what the program wrote as `feed` does, but no further than the end of the next APC
+// sequence, so that it can be acted on before the next byte is read. Also stops now and then where
+// there is none: call it until all is taken.
 //
-// Only an APC that is ended by `ESC \` counts, and one longer than `Options.sequence_bytes` is empty.
+// Only an APC that is ended by `ESC \` counts, and one longer than `Options.sequence_bytes` is
+// empty.
 pub fn (t: mut Terminal)->feed_to_sequence(bytes: []u8) Fed {
     t->sweep_when_due()
     let end: usize = min(bytes.len(), PIECE)
@@ -53,9 +54,9 @@ pub fn (t: Terminal).sequence() String in t {
 
 pub const MAX_TAG: u16 = 1023
 
-// Marks the row a line is on with a number from 1 to `MAX_TAG`, or takes it off with 0. The tag goes where
-// the text goes when a program moves lines within the screen. A row that is erased keeps it, a new one
-// has none, and a resize loses them.
+// Marks the row a line is on with a number from 1 to `MAX_TAG`, or takes it off with 0. The tag
+// goes where the text goes when a program moves lines within the screen. A row that is erased keeps
+// it, a new one has none, and a resize loses them.
 pub fn (t: mut Terminal)->set_tag(line: usize, tag: u16) {
     let screen: mut Screen = mut t->screen_with(line)
     if screen.has_line(line) {
@@ -91,8 +92,8 @@ pub fn (t: Terminal).kept_lines(is_alternate: bool) Lines {
     }
 }
 
-// For each screen, the main one first, the lowest line that was at its top when `CSI 2 J` cleared it since
-// the last call; `usize.MAX` if none did.
+// For each screen, the main one first, the lowest line that was at its top when `CSI 2 J` cleared
+// it since the last call; `usize.MAX` if none did.
 pub fn (t: mut Terminal)->take_cleared() [2]usize {
     let shown: usize = mem::replace(mut t.screen.cleared, usize.MAX)
     let hidden: usize
@@ -113,8 +114,8 @@ pub struct CellSize implements std::Equality {
     pub height: usize,
 }
 
-// Tells how large the window draws a cell. A program may ask for it, and for the size of the text area, to
-// know how large an image has to be; without it there is no answer.
+// Tells how large the window draws a cell. A program may ask for it, and for the size of the text
+// area, to know how large an image has to be; without it there is no answer.
 pub fn (t: mut Terminal)->set_cell_size(size: CellSize) {
     t.cell_width = min(size.width, MAX_SIDE)
     t.cell_height = min(size.height, MAX_SIDE)

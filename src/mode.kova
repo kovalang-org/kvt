@@ -41,8 +41,8 @@ const MOUSE_FORMAT: u32 = (7 << 16) | (1 << 25)
 // The number of the alternate screen's first line: those of the main screen are all below.
 pub const ALTERNATE: usize = 1 << 48
 
-// The bit of a mode in `modes`, 0 for one that isn't known. The modes from bit 8 on change
-// nothing here: they are for whoever draws the screen and sends the keys.
+// The bit of a mode in `modes`, 0 for one that isn't known. The modes from bit 8 on change nothing
+// here: they are for whoever draws the screen and sends the keys.
 fn mode_bit(number: usize, is_private: bool) u32 {
     if !is_private {
         match number {
@@ -75,8 +75,8 @@ fn mode_bit(number: usize, is_private: bool) u32 {
     }
 }
 
-// Whether a DEC private mode is on, one of `CSI ? number h`. 2026 is the one a window has to know: it
-// doesn't draw while that is on, as the program is in the middle of an update.
+// Whether a DEC private mode is on, one of `CSI ? number h`. 2026 is the one a window has to know:
+// it doesn't draw while that is on, as the program is in the middle of an update.
 pub fn (t: Terminal).has_mode(number: usize) bool {
     return t.is_on(number, true)
 }

@@ -1,6 +1,6 @@
-// Resizing. The rows of a screen are made anew at the new width, from the oldest on: a line that was
-// cut at the edge is put together and cut again. A line that isn't, and each line of the alternate
-// screen, keeps a row of its own.
+// Resizing. The rows of a screen are made anew at the new width, from the oldest on: a line that
+// was cut at the edge is put together and cut again. A line that isn't, and each line of the
+// alternate screen, keeps a row of its own.
 
 import std::mem
 
@@ -16,8 +16,8 @@ struct Move {
 struct LineMoves {
     // The number of the first line. It stays, so that no line gets the number of an older one.
     first: usize = 0,
-    // In the order of the lines, at least one for each that has text or is above one that has. None if
-    // every line kept its place.
+    // In the order of the lines, at least one for each that has text or is above one that has. None
+    // if every line kept its place.
     list: List<Move> = List<Move>.new(),
     // The line after the last of these, and the one it has become.
     end: usize = 0,
@@ -26,8 +26,8 @@ struct LineMoves {
     columns: usize = 0,
 }
 
-// Where the text went in a resize, for the places you remember: `point` tells of each, now or after more
-// output. After two resizes ask first the `Moves` of the first, then those of the second.
+// Where the text went in a resize, for the places you remember: `point` tells of each, now or after
+// more output. After two resizes ask first the `Moves` of the first, then those of the second.
 pub struct Moves {
     main: LineMoves = LineMoves{ .. },
     alternate: LineMoves = LineMoves{ .. },
@@ -49,23 +49,23 @@ struct Rewrap {
 }
 
 // Changes the size. The text of the main screen is wrapped again; the alternate screen is cut or
-// gets empty columns, as its program draws it again. Lines get new numbers from the first one on that
-// was wrapped otherwise: `resize_keeping` tells where what you remember is.
-// Call that one too if you keep a shell's marks, so that the shell can draw its prompt again.
+// gets empty columns, as its program draws it again. Lines get new numbers from the first one on
+// that was wrapped otherwise: `resize_keeping` tells where what you remember is. Call that one too
+// if you keep a shell's marks, so that the shell can draw its prompt again.
 //
 // A side outside 1 to 32,767 is brought into it.
 pub fn (t: mut Terminal)->resize(columns: usize, rows: usize) {
     t->resize_keeping(columns, rows, null)
 }
 
-// Resizes, and returns where the text went. Every place you remember has to be asked for: the ends of a
-// selection, a match, the line at the top of a view that is scrolled back, and a shell's marks, by
-// `shell::Marks->move`.
+// Resizes, and returns where the text went. Every place you remember has to be asked for: the ends
+// of a selection, a match, the line at the top of a view that is scrolled back, and a shell's
+// marks, by `shell::Marks->move`.
 //
 // `redrawn_from` is where on the main screen the text starts that its program draws again after a
-// resize: `shell::Marks.redrawn_from` tells it of a shell's prompt. A shell goes back to there by the
-// width it knew, so that text is emptied, not wrapped, and starts on a line of its own: else the shell
-// would erase what is before it, or leave a part of the old prompt.
+// resize: `shell::Marks.redrawn_from` tells it of a shell's prompt. A shell goes back to there by
+// the width it knew, so that text is emptied, not wrapped, and starts on a line of its own: else
+// the shell would erase what is before it, or leave a part of the old prompt.
 pub fn (t: mut Terminal)->resize_keeping(columns: usize, rows: usize, redrawn_from: ?Point) Moves {
     var moves = Moves{ .. }
     let wide: usize = max(1, min(columns, MAX_SIDE))
@@ -98,9 +98,9 @@ pub fn (t: mut Terminal)->resize_keeping(columns: usize, rows: usize, redrawn_fr
     return moves
 }
 
-// Where a place from before the resize is now: with its character, or in the blanks after its line's
-// text. One whose line is gone, then or now, is at a line that is not kept. A place from after the
-// resize must not be asked for.
+// Where a place from before the resize is now: with its character, or in the blanks after its
+// line's text. One whose line is gone, then or now, is at a line that is not kept. A place from
+// after the resize must not be asked for.
 pub fn (m: Moves).point(from: Point) Point {
     if from.line < ALTERNATE {
         return m.main.point(from)
@@ -118,8 +118,8 @@ fn (s: mut Screen)->resize(
 ) LineMoves {
     // Of no line there is.
     var emptied = Point{ line: usize.MAX, column: 0 }
-    // With the same width a shell finds the place again, unless it starts after other text: it takes
-    // that for the left edge.
+    // With the same width a shell finds the place again, unless it starts after other text: it
+    // takes that for the left edge.
     if redrawn_from != null && (columns != s.columns || redrawn_from.column != 0) {
         emptied = redrawn_from
         if emptied.line < s.head - s.history {
@@ -429,8 +429,8 @@ fn (m: LineMoves).moved(from: Point) Point {
 //
 // Text that reached the bottom stays there: lines come back from the scrollback, or go to it. With
 // blank rows below it, as after `clear`, the line at the top stays, and blank rows are added or go
-// first. So do Ghostty and, but for a cleared screen, foot; xterm keeps the bottom row in place also
-// when it is blank, and kitty takes no line back unless told to.
+// first. So do Ghostty and, but for a cleared screen, foot; xterm keeps the bottom row in place
+// also when it is blank, and kitty takes no line back unless told to.
 fn (w: Rewrap).place_top(s: Screen, height: usize) usize {
     let end: usize = w.last() + 1
     let lowest: usize = max(w.moves.first + height, end) - height
@@ -440,8 +440,8 @@ fn (w: Rewrap).place_top(s: Screen, height: usize) usize {
     return w.top_with_cursor(s, max(lowest, w.moves.moved(Point{ line: s.head, column: 0 }).line))
 }
 
-// With no scrollback something is lost either way, and as in xterm it is what lies below the cursor.
-// Else the text is worth more than the cursor's place, as in foot and Ghostty.
+// With no scrollback something is lost either way, and as in xterm it is what lies below the
+// cursor. Else the text is worth more than the cursor's place, as in foot and Ghostty.
 fn (w: Rewrap).top_with_cursor(s: Screen, top: usize) usize {
     if w.most != usize.MAX {
         return top

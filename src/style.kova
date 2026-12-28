@@ -41,8 +41,8 @@ const PALETTE: u32 = 1 << 24
 const RGB: u32 = 2 << 24
 
 // How a character looks. A colour is 0 for the default, `1 << 24 | n` for number n of the palette,
-// `2 << 24 | rgb` for one of its own. `line` is the underline's. `attrs` has the attributes, such as
-// `BOLD`, in its lower 12 bits; those above change, and are for `Terminal.link`.
+// `2 << 24 | rgb` for one of its own. `line` is the underline's. `attrs` has the attributes, such
+// as `BOLD`, in its lower 12 bits; those above change, and are for `Terminal.link`.
 pub struct Style implements std::Equality, std::Hash {
     pub fg: u32 = 0,
     pub bg: u32 = 0,

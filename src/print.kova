@@ -21,8 +21,8 @@ fn (t: mut Terminal)->print(code_point: u32) {
     }
 }
 
-// Writes a character of one or two columns at the cursor and moves it. `content` is bits 0 to 28
-// of the cell.
+// Writes a character of one or two columns at the cursor and moves it. `content` is bits 0 to 28 of
+// the cell.
 fn (t: mut Terminal)->put(content: u32, columns: usize) {
     if columns > t.screen.columns {
         return
@@ -157,8 +157,8 @@ fn (t: mut Terminal)->repeat(count: usize) {
     }
 }
 
-// Writes a character several times, as `put` would, where the cursor is and the next one goes, and up
-// to the last that fits in the row at most. Returns how often.
+// Writes a character several times, as `put` would, where the cursor is and the next one goes, and
+// up to the last that fits in the row at most. Returns how often.
 fn (t: mut Terminal)->put_row(content: u32, columns: usize, count: usize) usize {
     let end: usize = t.right_edge()
     let x: usize = t.screen.x

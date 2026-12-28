@@ -1,8 +1,9 @@
 import std::utf8
 
-// For tests, and to compare terminals: one line for each cell of a line but the second halves of wide
-// characters, `ROW COLUMN WIDTH CODE_POINTS FG BG ATTRIBUTES`. Code points are in hex, joined by `+`; a colour is
-// `-`, `pN` of the palette or `#rrggbb`; the attributes are the letters of `append_attributes`.
+// For tests, and to compare terminals: one line for each cell of a line but the second halves of
+// wide characters, `ROW COLUMN WIDTH CODE_POINTS FG BG ATTRIBUTES`. Code points are in hex, joined
+// by `+`; a colour is `-`, `pN` of the palette or `#rrggbb`; the attributes are the letters of
+// `append_attributes`.
 pub fn (t: Terminal).describe_line(line: usize) String {
     var out = ""
     let y: usize = line -% t.screen.head

@@ -7,8 +7,8 @@ import std::math
 import std::utf8
 
 pub enum Message implements std::Equality {
-    // OSC 7: where the shell is. `local_path` makes a path of the address, or finds that it is
-    // on another machine. An empty one takes back what was said before.
+    // OSC 7: where the shell is. `local_path` makes a path of the address, or finds that it is on
+    // another machine. An empty one takes back what was said before.
     Directory {
         address: String,
     },
@@ -17,9 +17,10 @@ pub enum Message implements std::Equality {
         title: String,
         body: String,
     },
-    // OSC 52: a text for the clipboard, which it empties if it has none. `targets` has a letter for each
-    // that is meant: `c` for the clipboard, `p` for what is selected (X11's primary selection), and
-    // `q`, `s` and `0` to `7`, which few hosts have. None if the program didn't say.
+    // OSC 52: a text for the clipboard, which it empties if it has none. `targets` has a letter for
+    // each that is meant: `c` for the clipboard, `p` for what is selected (X11's primary
+    // selection), and `q`, `s` and `0` to `7`, which few hosts have. None if the program didn't
+    // say.
     Copy {
         targets: String,
         text: String,
@@ -30,9 +31,9 @@ pub enum Message implements std::Equality {
         targets: String,
     },
     // OSC 133, for `shell::Marks`. `kind` is `'A'` where a prompt starts, `'B'` where what the user
-    // types starts, `'C'` where the command's output starts and `'D'` where it ends, with the
-    // exit status if it was told. `'P'` is an `'A'` that may be said again within its prompt, and
-    // `'S'` is where a further line of the prompt or of what is typed starts.
+    // types starts, `'C'` where the command's output starts and `'D'` where it ends, with the exit
+    // status if it was told. `'P'` is an `'A'` that may be said again within its prompt, and `'S'`
+    // is where a further line of the prompt or of what is typed starts.
     ShellMark {
         kind: u8,
         status: ?i32,
@@ -319,8 +320,9 @@ fn read_clipboard(text: String) ?Message {
     return Message.Copy{ targets: own targets, text: utf8::replace_invalid(bytes) }
 }
 
-// The letters are those of Per Bothner's "semantic prompts", but for `'S'`, which is `k=s` or `k=c`.
-// A prompt at the right edge (`k=r`) is no mark. `redraw` is kitty's, `redraw=last` Ghostty's.
+// The letters are those of Per Bothner's "semantic prompts", but for `'S'`, which is `k=s` or
+// `k=c`. A prompt at the right edge (`k=r`) is no mark. `redraw` is kitty's, `redraw=last`
+// Ghostty's.
 fn read_mark(text: String) ?Message {
     let options: String = text[math::min(2, text.len())..]
     if text.len() == 0 || (text.len() > 1 && text[1] != ';') {

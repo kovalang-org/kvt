@@ -8,7 +8,8 @@ pub fn (t: mut Terminal)->take_replies() String {
     return mem::replace(mut t.replies, "")
 }
 
-// Adds an answer to the terminal's own, after those to what was fed so far; dropped if too many wait.
+// Adds an answer to the terminal's own, after those to what was fed so far; dropped if too many
+// wait.
 pub fn (t: mut Terminal)->reply(text: String) {
     if t.replies.len() + text.len() <= t.options.sequence_bytes {
         t.replies->append(text)

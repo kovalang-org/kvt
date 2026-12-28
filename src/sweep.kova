@@ -43,8 +43,8 @@ fn (s: Styles).table_bytes(clusters: Clusters) usize {
     )
 }
 
-// Lines of the scrollback go, the oldest first, if what the others need takes half of what is allowed:
-// so it never takes more than all of that before the next sweep.
+// Lines of the scrollback go, the oldest first, if what the others need takes half of what is
+// allowed: so it never takes more than all of that before the next sweep.
 //
 // To be called between two pieces of input: the numbers a caller holds are wrong afterwards.
 fn (t: mut Terminal)->sweep_when_due() {
@@ -75,8 +75,8 @@ fn (t: mut Terminal)->sweep_when_due() {
     t.sweep_at = max(MIN_SWEEP, 2 * t.table_bytes())
 }
 
-// Cells that no row counts as its own keep numbers that mean nothing any more. What the last look saw
-// is renumbered too, or a changed line could be taken for the one before.
+// Cells that no row counts as its own keep numbers that mean nothing any more. What the last look
+// saw is renumbered too, or a changed line could be taken for the one before.
 fn (w: mut Sweep)->renumber(screen: mut Screen) {
     for y in 0..<screen.height {
         w->renumber_row(mut screen, y)
@@ -119,8 +119,8 @@ fn (w: mut Sweep)->renumber_cells(cells: mut []Cell) {
     }
 }
 
-// The new style can't be found by `Styles.number`, nor a link by its address: finding a place for each
-// there costs more than the second number it gets if it is asked for again.
+// The new style can't be found by `Styles.number`, nor a link by its address: finding a place for
+// each there costs more than the second number it gets if it is asked for again.
 fn (w: mut Sweep)->style(old: u32) u32 {
     if old == 0 {
         return 0

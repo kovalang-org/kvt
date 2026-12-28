@@ -1,4 +1,5 @@
-// The keys of kitty's protocol: `\x1B_G`, `key=value,key=value`, `;`, a payload in base64, `\x1B\\`.
+// The keys of kitty's protocol: `\x1B_G`, `key=value,key=value`, `;`, a payload in base64,
+// `\x1B\\`.
 
 const FIRST_KEY: u8 = 'A'
 
@@ -6,8 +7,8 @@ const FIRST_KEY: u8 = 'A'
 const KEYS: usize = 58
 
 struct Command {
-    // By key: a number, the byte of a letter, or the bits of a signed number. 0 for a key that isn't
-    // there, as in the protocol.
+    // By key: a number, the byte of a letter, or the bits of a signed number. 0 for a key that
+    // isn't there, as in the protocol.
     values: [KEYS]u32,
 }
 

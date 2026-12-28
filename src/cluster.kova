@@ -62,7 +62,8 @@ fn utf8_length(code_point: u32) usize {
     return 1 + usize(code_point >= 0x80) + usize(code_point >= 0x800) + usize(code_point >= 0x10000)
 }
 
-// Adds the code point to the character before the cursor if it belongs to it, and says whether it did.
+// Adds the code point to the character before the cursor if it belongs to it, and says whether it
+// did.
 fn (t: mut Terminal)->join(code_point: u32, kind: u8) bool {
     let y: usize = t.screen.y
     var x: usize = t.screen.x

@@ -34,7 +34,8 @@ pub fn (t: Terminal).top_line() usize {
     return t.screen.head
 }
 
-// The first line of the scrollback, or of the screen if there is none. The alternate screen has none.
+// The first line of the scrollback, or of the screen if there is none. The alternate screen has
+// none.
 pub fn (t: Terminal).oldest_line() usize {
     return t.screen.head - t.screen.history
 }
@@ -94,8 +95,8 @@ pub fn (t: Terminal).screen_text() String {
 }
 
 // The text as it was written: a wrapped line and the next are one, and the blanks at the end of any
-// other are left out, or in a block those at the end of its part of a line. So are lines that are not
-// kept. A wide character with one half in the span is there whole.
+// other are left out, or in a block those at the end of its part of a line. So are lines that are
+// not kept. A wide character with one half in the span is there whole.
 pub fn (t: Terminal).text(span: Span) String {
     var out = ""
     let screen: Screen = t.screen_with(span.from.line)

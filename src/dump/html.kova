@@ -171,9 +171,9 @@ fn is_safe(address: String) bool {
     return false
 }
 
-// For text and for attributes in double quotes. What is no UTF-8 becomes U+FFFD, so that no reader can
-// take a quote for a part of a character. The marks that turn the direction of text are left out: they
-// would show what comes after them in another order than the terminal does.
+// For text and for attributes in double quotes. What is no UTF-8 becomes U+FFFD, so that no reader
+// can take a quote for a part of a character. The marks that turn the direction of text are left
+// out: they would show what comes after them in another order than the terminal does.
 fn append_escaped(text: String, out: mut String) {
     for code_point in utf8::code_points(text) {
         if code_point >= 0x80 {

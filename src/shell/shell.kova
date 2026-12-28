@@ -75,8 +75,8 @@ pub fn Marks.new() Marks {
 // Adds a `Message.ShellMark`, with the `at` of its event; any other message is none. One on the
 // alternate screen is left out: no shell's prompt stays there.
 //
-// Marks behind a new one are forgotten: the shell went back and wrote over them, as when it
-// clears the screen or draws its prompt again.
+// Marks behind a new one are forgotten: the shell went back and wrote over them, as when it clears
+// the screen or draws its prompt again.
 pub fn (m: mut Marks)->add(message: message::Message, at: kvt::Point, terminal: kvt::Terminal) {
     match message {
         message::Message.ShellMark => {
@@ -188,7 +188,8 @@ pub fn (m: Marks).redrawn_from(terminal: kvt::Terminal) ?kvt::Point {
     if m.list[count - 1].kind == LINE {
         from = last
     } else if m.redraw == message::Redraw.LastLine {
-        // The line that what is typed starts in, else the cursor's, back to where it was not wrapped.
+        // The line that what is typed starts in, else the cursor's, back to where it was not
+        // wrapped.
         var line: usize = last.line
         if m.list[count - 1].kind == PROMPT {
             line = cursor.line

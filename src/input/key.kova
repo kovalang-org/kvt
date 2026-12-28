@@ -32,8 +32,8 @@ pub enum KeyAction implements std::Equality {
 }
 
 pub struct KeyEvent {
-    // What the key types without modifiers in the layout in use, or a constant such as `ENTER`.
-    // 0 if no key is known, as for text from an input method.
+    // What the key types without modifiers in the layout in use, or a constant such as `ENTER`. 0
+    // if no key is known, as for text from an input method.
     pub key: u32,
     // What the same key types without modifiers on a US keyboard, 0 if not known.
     pub us_key: u32 = 0,
@@ -55,9 +55,9 @@ const ALL_KEYS: u8 = 8
 
 const TEXT: u8 = 16
 
-// Appends what the terminal sends for the event, which can be nothing. `text` is what the key
-// types with Shift and the locks but as if Ctrl, Alt and Super were not held, and empty if it
-// types nothing. While an input method composes, its keys are not to be sent.
+// Appends what the terminal sends for the event, which can be nothing. `text` is what the key types
+// with Shift and the locks but as if Ctrl, Alt and Super were not held, and empty if it types
+// nothing. While an input method composes, its keys are not to be sent.
 pub fn (e: KeyEvent).append(text: String, terminal: kvt::Terminal, out: mut String) {
     let flags: u8 = terminal.keyboard_flags()
     let typed: String = e.typed(text)

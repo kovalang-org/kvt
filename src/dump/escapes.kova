@@ -26,13 +26,13 @@ struct Writer {
 }
 
 // The lines from `first` on, down to the end of the screen in use, as a program would write them: a
-// new terminal of the same size that is fed this shows the same screen, and has the lines above it in
-// its scrollback. `first` is mostly `top_line()` or `oldest_line()`.
+// new terminal of the same size that is fed this shows the same screen, and has the lines above it
+// in its scrollback. `first` is mostly `top_line()` or `oldest_line()`.
 //
-// Of the modes only those that show are set: the cursor's, and the reversed screen. Colours that the
-// program gave to numbers of the palette aren't there, nor the double width of rows, nor whether the
-// cursor waits behind a full line. The empty half of a wide character that was overwritten becomes a
-// space.
+// Of the modes only those that show are set: the cursor's, and the reversed screen. Colours that
+// the program gave to numbers of the palette aren't there, nor the double width of rows, nor
+// whether the cursor waits behind a full line. The empty half of a wide character that was
+// overwritten becomes a space.
 pub fn escape_codes(first: usize, terminal: kvt::Terminal) String {
     var w = Writer{ out: "", .. }
     let top: usize = terminal.top_line()
@@ -208,8 +208,8 @@ fn (w: mut Writer)->write_row(row: Row, terminal: kvt::Terminal) {
             row.is_wrapped && x == columns && (joining.len() != 0 || last.is_narrowed)
         )
         if is_early {
-            // It can't be the last text before the edge: something else runs over it first. With one
-            // row there is no way back, and the lines are two then.
+            // It can't be the last text before the edge: something else runs over it first. With
+            // one row there is no way back, and the lines are two then.
             w->set_pen(null, terminal)
             if terminal.rows() > 1 {
                 w->go_to(columns - 1)
@@ -263,8 +263,8 @@ fn (w: mut Writer)->print(one: Shown, x: usize, terminal: kvt::Terminal) {
         w.out->append("\x1B[?7l${one.text}\x1B[?7h")
         return
     }
-    // It was moved here from the last column, and there is no way to print it so narrow: only its first
-    // code point.
+    // It was moved here from the last column, and there is no way to print it so narrow: only its
+    // first code point.
     for code_point in utf8::code_points(one.text) {
         utf8::push(mut w.out, code_point)
         return

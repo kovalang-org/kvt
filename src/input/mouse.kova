@@ -25,8 +25,8 @@ pub enum MouseAction implements std::Equality {
 
 pub struct MouseEvent {
     pub action: MouseAction,
-    // The button pressed or released, or for a move the one held: a constant such as
-    // `LEFT_BUTTON`, or 8 to 11 for those at the side. 0 for none.
+    // The button pressed or released, or for a move the one held: a constant such as `LEFT_BUTTON`,
+    // or 8 to 11 for those at the side. 0 for none.
     pub button: u8,
     // Of a key's only Shift, Alt and Ctrl are sent.
     pub modifiers: u8 = 0,
@@ -44,8 +44,8 @@ pub struct MouseEvent {
 // While Shift is held most terminals keep the mouse to themselves, to select text.
 //
 // On the alternate screen the wheel sends an arrow key for each press if the program didn't ask for
-// the mouse and mode 1007 is on: give a press for each line to scroll. If the wheel sends nothing on
-// the main screen, scroll your own view.
+// the mouse and mode 1007 is on: give a press for each line to scroll. If the wheel sends nothing
+// on the main screen, scroll your own view.
 pub fn (e: MouseEvent).append(terminal: kvt::Terminal, out: mut String) {
     // As the X10 had it: neither releases nor modifiers.
     let is_press_only: bool = terminal.has_mode(9)

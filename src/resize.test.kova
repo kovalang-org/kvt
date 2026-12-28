@@ -338,8 +338,8 @@ test "a look after a resize sees all lines as changed" {
     testing::expect(t.has_changed(0, look) && !t.has_changed(1, next))
 }
 
-// The cells of a line with their styles, without the empty ones at its end: a row that scrolls in gets
-// the background of the moment, which depends on the width.
+// The cells of a line with their styles, without the empty ones at its end: a row that scrolls in
+// gets the background of the moment, which depends on the width.
 fn (t: Terminal).describe_text(line: usize) String {
     var out = "${t.is_wrapped(line)}"
     let cells: []Cell = t.cells(line)
@@ -469,7 +469,8 @@ test "random resizes between random input" {
             let high: usize = 1 + rng->below(usize(10))
             history->append("${input:?} ${columns}x${rows} to ${to}x${high}\n")
             let is_main: bool = !t.is_alternate()
-            // That nothing is dropped: each row holds all its columns but one, before a wide character.
+            // That nothing is dropped: each row holds all its columns but one, before a wide
+            // character.
             let most: usize = (t.screen.history + rows) * (columns / max(1, to - 1) + 1)
             let is_kept: bool = is_main && most < t.screen.scrollback
             t->resize_with(to, high, null, mut points)

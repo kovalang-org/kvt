@@ -1,21 +1,22 @@
 import kvt
 import kvt::message
 
-// What `kvt_next_event` returns. Beside it, what `kvt_event_number` and `kvt_event_text` tell of it.
+// What `kvt_next_event` returns. Beside it, what `kvt_event_number` and `kvt_event_text` tell of
+// it.
 export c const KVT_EVENT_NONE: u32 = 0
 export c const KVT_EVENT_BELL: u32 = 1
 // `kvt_title` is another.
 export c const KVT_EVENT_TITLE: u32 = 2
 // Colours are others: the whole screen is to be drawn again.
 export c const KVT_EVENT_COLORS: u32 = 3
-// Where the shell is. ADDRESS, and PATH if that is on this machine. An empty address takes back what
-// was said before.
+// Where the shell is. ADDRESS, and PATH if that is on this machine. An empty address takes back
+// what was said before.
 export c const KVT_EVENT_DIRECTORY: u32 = 4
 // TITLE and BODY, of which one may be empty.
 export c const KVT_EVENT_NOTIFICATION: u32 = 5
-// For the clipboard: TEXT, which empties it if it is empty, and TARGETS, a letter for each clipboard
-// that is meant: `c` for the usual one, `p` for X11's primary selection, and `q`, `s` and `0` to `7`,
-// which few hosts have. None if the program didn't say.
+// For the clipboard: TEXT, which empties it if it is empty, and TARGETS, a letter for each
+// clipboard that is meant: `c` for the usual one, `p` for X11's primary selection, and `q`, `s` and
+// `0` to `7`, which few hosts have. None if the program didn't say.
 export c const KVT_EVENT_COPY: u32 = 6
 // The program wants to read the clipboard: TARGETS. Nothing is answered. A host that lets it writes
 // `\x1B]52;`, TARGETS, `;`, the text in base64 and `\x1B\\` to the program.
@@ -23,14 +24,14 @@ export c const KVT_EVENT_PASTE_REQUEST: u32 = 7
 // A shell marked a place: MARK, LINE, COLUMN. The library keeps these for `kvt_prompt_before`,
 // `kvt_prompt_after` and `kvt_last_command`.
 export c const KVT_EVENT_SHELL_MARK: u32 = 8
-// Any other OSC sequence, one that is malformed, or a piece of a notification: NUMBER, TEXT (what comes
-// after the first `;`), LINE, COLUMN.
+// Any other OSC sequence, one that is malformed, or a piece of a notification: NUMBER, TEXT (what
+// comes after the first `;`), LINE, COLUMN.
 export c const KVT_EVENT_SEQUENCE: u32 = 9
-// Only with KVT_OPTION_IMAGE_FILES: a program wants the image in a file shown: MEDIUM, NAME, OFFSET, LENGTH.
-// What it printed after that waits for `kvt_answer_file`. The next `kvt_next_event` or `kvt_feed` refuses
-// a file that has no answer, so a host may pass over it. One that takes no events shouldn't set the option:
-// a program that waits for the reply could wait for ever.
-// The name may come from another machine, over ssh, or from a text that was only printed. Open no device,
+// Only with KVT_OPTION_IMAGE_FILES: a program wants the image in a file shown: MEDIUM, NAME,
+// OFFSET, LENGTH. What it printed after that waits for `kvt_answer_file`. The next `kvt_next_event`
+// or `kvt_feed` refuses a file that has no answer, so a host may pass over it. One that takes no
+// events shouldn't set the option: a program that waits for the reply could wait for ever. The name
+// may come from another machine, over ssh, or from a text that was only printed. Open no device,
 // socket or pipe, and nothing in `/proc`, `/sys` or `/dev` but shared memory.
 export c const KVT_EVENT_IMAGE_FILE: u32 = 10
 
@@ -39,12 +40,12 @@ export c const KVT_DETAIL_NUMBER: u32 = 1
 // Where the cursor was, past the last column after a full line.
 export c const KVT_DETAIL_LINE: u32 = 2
 export c const KVT_DETAIL_COLUMN: u32 = 3
-// `A` or `P` where a prompt starts, `B` where what the user types starts, `C` where the output starts,
-// `D` where it ends, `S` where a further line of the prompt or of what is typed starts.
+// `A` or `P` where a prompt starts, `B` where what the user types starts, `C` where the output
+// starts, `D` where it ends, `S` where a further line of the prompt or of what is typed starts.
 export c const KVT_DETAIL_MARK: u32 = 4
-// `f` for a regular file. `t` for one to be deleted after it was read, if it is in a directory for temporary
-// files and its path has `tty-graphics-protocol` in it. `s` for a name for `shm_open`, to be unlinked
-// after it was read.
+// `f` for a regular file. `t` for one to be deleted after it was read, if it is in a directory for
+// temporary files and its path has `tty-graphics-protocol` in it. `s` for a name for `shm_open`, to
+// be unlinked after it was read.
 export c const KVT_DETAIL_MEDIUM: u32 = 5
 // Where in the file to start, and how many bytes to read at most.
 export c const KVT_DETAIL_OFFSET: u32 = 6
@@ -73,8 +74,8 @@ struct Event {
 // What an event counts for besides its texts.
 const EVENT_BYTES: usize = 64
 
-// Takes the terminal's events, and keeps the shell's marks. After each feed, as a mark is a place that
-// has to be known before a resize.
+// Takes the terminal's events, and keeps the shell's marks. After each feed, as a mark is a place
+// that has to be known before a resize.
 fn (t: mut Kvt)->collect() {
     for event in t.terminal->take_events() {
         match event {
@@ -136,8 +137,8 @@ fn (event: Event).size() usize {
     return EVENT_BYTES + event.text.len() + event.other.len()
 }
 
-// What nobody takes is kept up to the limit, and the first three once. Of files there is one at most, and
-// the program waits for it.
+// What nobody takes is kept up to the limit, and the first three once. Of files there is one at
+// most, and the program waits for it.
 fn (t: mut Kvt)->note(event: own Event) {
     if event.kind <= KVT_EVENT_COLORS {
         let bit: u32 = 1 << event.kind
@@ -157,8 +158,8 @@ fn (t: mut Kvt)->note(event: own Event) {
 }
 
 // Moves on to the next thing that happened and returns its kind, or KVT_EVENT_NONE. BELL, TITLE and
-// COLORS wait once at most. To be called after each `kvt_feed` until there is none. What it moved on to
-// can be asked for until the next call.
+// COLORS wait once at most. To be called after each `kvt_feed` until there is none. What it moved
+// on to can be asked for until the next call.
 export c fn kvt_next_event(t: mut Kvt) u32 {
     if t.current != null && t.current.kind == KVT_EVENT_IMAGE_FILE {
         t->answer_file(null)

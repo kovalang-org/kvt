@@ -43,7 +43,8 @@ test "a look finds every line that changed" {
         for _ in 0..<(2 + rng->below(usize(30))) {
             kinds->push(rng->below(PIECES.len()))
         }
-        // Two readers, of which one looks less often: the lines as each saw them, and its last look.
+        // Two readers, of which one looks less often: the lines as each saw them, and its last
+        // look.
         var before: [2]List<Line> = [List<Line>.new(), List<Line>.new()]
         var looks: [2]u64 = [0, 0]
         for step in 0..<usize(12) {

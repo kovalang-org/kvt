@@ -49,8 +49,8 @@ fn find_labels(t: kvt::Terminal) Map<String, usize> {
     return found
 }
 
-// Each image of one line lies on a text of its own. After anything that moves lines it is still there, and
-// gone if the text is.
+// Each image of one line lies on a text of its own. After anything that moves lines it is still
+// there, and gone if the text is.
 test "an image stays on its text" {
     var rng = random::PredictableGenerator.new(7)
     var checks: usize = 0

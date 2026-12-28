@@ -1,4 +1,5 @@
-// The marks after U+10EEEE that say a number: the first is 0. From kitty's protocol, by way of Ghostty.
+// The marks after U+10EEEE that say a number: the first is 0. From kitty's protocol, by way of
+// Ghostty.
 const MARKS: [297]u32 = [
     0x305,
     0x30D,

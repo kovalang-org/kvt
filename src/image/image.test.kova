@@ -37,7 +37,8 @@ fn (r: Rectangle).words() String {
     return "${r.x},${r.y} ${r.width}x${r.height}"
 }
 
-// Each picture on the screen: its image's `i`, where it is to be drawn, and what of it if that isn't all.
+// Each picture on the screen: its image's `i`, where it is to be drawn, and what of it if that
+// isn't all.
 fn (h: Host).shown() String {
     var out = ""
     for picture in h.images.pictures(h.terminal.top_line(), h.terminal.rows(), h.terminal) {
@@ -316,7 +317,8 @@ test "a second image or placement of the same name takes the place of the first"
     testing::expect(h.shown() == "" && h.images.get(number) == null && h.images.list.len() == 1)
 }
 
-// Images 1 to 3, one cell each, at the start of three lines, and 4 over the first two columns and lines.
+// Images 1 to 3, one cell each, at the start of three lines, and 4 over the first two columns and
+// lines.
 fn four_images() Host {
     var h = Host.new(20, 5, 100, 100_000)
     for i in 1..=3 {
@@ -535,7 +537,8 @@ test "placeholders" {
             panic("${case[0]:?}: ${out}")
         }
     }
-    // Two rows of an image that is less high than its cells, in the middle of them; its number has 32 bits.
+    // Two rows of an image that is less high than its cells, in the middle of them; its number has
+    // 32 bits.
     var h = Host.new(20, 5, 100, 100_000)
     h->ask("a=T,U=1,i=33620483,s=3,v=1,c=3,r=2", pixels(12))
     let first: String = "\x1B[38;2;1;2;3m\n ${PLACE}\u{305}\u{305}\u{30E}${PLACE}${PLACE}"

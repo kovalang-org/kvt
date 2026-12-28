@@ -1,5 +1,5 @@
-// Where images are. A placement knows the line of its first row, and as long as that is on the screen the
-// row has a tag, by which `follow` finds it again if a program moved the lines.
+// Where images are. A placement knows the line of its first row, and as long as that is on the
+// screen the row has a tag, by which `follow` finds it again if a program moved the lines.
 import kvt
 import std
 
@@ -22,13 +22,13 @@ pub struct Rectangle implements std::Equality {
 pub struct Picture implements std::Equality {
     // For `Images.get`.
     pub image: u64,
-    // Below 0 it lies under the text, and below -1,073,741,824 under the background of the cells too,
-    // where that isn't the default one.
+    // Below 0 it lies under the text, and below -1,073,741,824 under the background of the cells
+    // too, where that isn't the default one.
     pub z: i32,
     // The part of the image, in its pixels.
     pub source: Rectangle,
-    // Where that part goes, scaled to this size: in the window's pixels, from the top left corner of the
-    // first line asked for.
+    // Where that part goes, scaled to this size: in the window's pixels, from the top left corner
+    // of the first line asked for.
     pub to: Rectangle,
     // What to draw of it.
     pub clip: Rectangle,
@@ -94,7 +94,8 @@ fn (p: mut Placement)->measure(cell: kvt::CellSize) {
     p.rows = divide_up(p.height + y, cell.height)
 }
 
-// Shows the image at the cursor, or where its placeholders are, and returns what the program is told.
+// Shows the image at the cursor, or where its placeholders are, and returns what the program is
+// told.
 fn (m: mut Images)->place(at: usize, command: Command, terminal: mut kvt::Terminal) String {
     if command.get('P') != 0 {
         return "EINVAL:not supported"
@@ -160,8 +161,8 @@ fn (m: mut Images)->add(placement: Placement) {
     if at == null {
         return
     }
-    // yazi shows an image as a placement for each cell, thousands: they are only looked through for a `p` that
-    // may be there.
+    // yazi shows an image as a placement for each cell, thousands: they are only looked through for
+    // a `p` that may be there.
     if placement.id > m.list[at].highest {
         m.list[at].highest = placement.id
     } else if placement.id != 0 {
@@ -183,8 +184,8 @@ fn (m: mut Images)->add(placement: Placement) {
     }
 }
 
-// Moves the cursor to the right of an image's last row, or, as kitty and Ghostty do, to the start of the
-// next one if that is past the edge.
+// Moves the cursor to the right of an image's last row, or, as kitty and Ghostty do, to the start
+// of the next one if that is past the edge.
 fn move_behind(columns: usize, rows: usize, terminal: mut kvt::Terminal) {
     let is_past: bool = terminal.cursor().at.column + columns >= terminal.columns()
     // Not `feed`, which most programs that show images don't have otherwise.
@@ -198,8 +199,8 @@ fn move_behind(columns: usize, rows: usize, terminal: mut kvt::Terminal) {
     }
 }
 
-// The tag of the row a line of the screen is on, which gets one if it has none; 0 if there is none left.
-// `follow` has to come first.
+// The tag of the row a line of the screen is on, which gets one if it has none; 0 if there is none
+// left. `follow` has to come first.
 fn (m: mut Images)->tag_row(line: usize, terminal: mut kvt::Terminal) u16 {
     let screen: usize = usize(line >= kvt::ALTERNATE)
     let old: u16 = m.rows[screen].tags[line - m.rows[screen].first]
@@ -223,7 +224,8 @@ fn (m: mut Images)->tag_row(line: usize, terminal: mut kvt::Terminal) u16 {
 
 const TAGS: usize = 1024
 
-// The tags of a screen's rows when they were last looked at, from the line that was at the top then.
+// The tags of a screen's rows when they were last looked at, from the line that was at the top
+// then.
 struct Rows {
     first: usize,
     oldest: usize = 0,
@@ -244,7 +246,8 @@ fn Rows.new(is_alternate: bool, first: usize, terminal: kvt::Terminal) Rows {
     return rows
 }
 
-// Finds out where the images have gone since the last time, and which were cleared or left the terminal.
+// Finds out where the images have gone since the last time, and which were cleared or left the
+// terminal.
 fn (m: mut Images)->follow(terminal: mut kvt::Terminal) {
     let cleared: [2]usize = terminal->take_cleared()
     let cell: kvt::CellSize = known_cell(terminal)
@@ -308,8 +311,8 @@ fn (m: mut Images)->follow_on(is_alternate: bool, terminal: kvt::Terminal) {
         if placement.tag != 0 {
             let line: usize = lines[usize(placement.tag)]
             if line == usize.MAX {
-                // It left the lines a program scrolls, or the top of a screen without scrollback: then what is
-                // below its first row may still be there.
+                // It left the lines a program scrolls, or the top of a screen without scrollback:
+                // then what is below its first row may still be there.
                 placement.is_gone = placement.at.line >= rows.oldest
                 placement.tag = 0
             } else if line != placement.at.line {
@@ -331,8 +334,8 @@ fn (m: mut Images)->follow_on(is_alternate: bool, terminal: kvt::Terminal) {
     }
 }
 
-// Changes the size of the terminal, in place of `kvt::Terminal->resize_keeping` and just as that does, and
-// takes the images along.
+// Changes the size of the terminal, in place of `kvt::Terminal->resize_keeping` and just as that
+// does, and takes the images along.
 pub fn (m: mut Images)->resize(
     terminal: mut kvt::Terminal,
     columns: usize,
@@ -454,9 +457,10 @@ fn (m: mut Images)->delete(command: Command, terminal: kvt::Terminal) {
     m->sweep(frees)
 }
 
-// What to draw on `count` lines from `first` on, lowest first: the lines of the screen, or others if the
-// view is scrolled back. Look at `Images.version`, and at the lines themselves, for whether it is the same
-// as the last time. The character `PLACEHOLDER` is not to be drawn. Lines that aren't kept show nothing.
+// What to draw on `count` lines from `first` on, lowest first: the lines of the screen, or others
+// if the view is scrolled back. Look at `Images.version`, and at the lines themselves, for whether
+// it is the same as the last time. The character `PLACEHOLDER` is not to be drawn. Lines that
+// aren't kept show nothing.
 pub fn (m: Images).pictures(first: usize, count: usize, terminal: kvt::Terminal) List<Picture> {
     var out = List<Picture>.new()
     let cell: kvt::CellSize = known_cell(terminal)

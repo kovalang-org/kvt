@@ -76,8 +76,8 @@ fn (s: mut Screen)->look(number: u64) {
             continue
         }
         seen.looks[line & (length - 1)] = number
-        // A line of the scrollback stays as it is. Its place here is for a line of the screen, which
-        // comes later.
+        // A line of the scrollback stays as it is. Its place here is for a line of the screen,
+        // which comes later.
         if line >= s.head {
             seen.rows[place] = now
             seen.cells[start..<end] = cells

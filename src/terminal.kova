@@ -15,8 +15,8 @@ pub struct Options {
     // more the oldest lines go, but none of the screen.
     pub scrollback_lines: usize = 10_000,
     pub scrollback_bytes: usize = 67_108_864,
-    // The most text of one OSC sequence, which is dropped if it is longer, and the most that wait to
-    // be taken of the events, and of the replies.
+    // The most text of one OSC sequence, which is dropped if it is longer, and the most that wait
+    // to be taken of the events, and of the replies.
     pub sequence_bytes: usize = 1_048_576,
     // Whether mode 1007 is on until the program changes it, so that the wheel scrolls programs such
     // as `less` that don't ask for the mouse: see `input::MouseEvent`.

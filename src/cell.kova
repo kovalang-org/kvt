@@ -19,8 +19,8 @@ const WIDTH: u64 = 3 << 29
 // One column of a line, in 8 bytes. Its style, text and link are the terminal's to tell, until the
 // next `feed`: what it holds are numbers that change when those no longer used are forgotten.
 pub struct Cell implements std::Equality {
-    // `Cell{ bits: 0 }` is an empty one in the default style. Bits 0 to 27 are the code point,
-    // 0 for none, or with bit 28 the index of a cluster in the terminal's `Clusters`: more than
+    // `Cell{ bits: 0 }` is an empty one in the default style. Bits 0 to 27 are the code point, 0
+    // for none, or with bit 28 the index of a cluster in the terminal's `Clusters`: more than
     // memory holds. Bits 29 and 30 say what part of a character this is, bits 32 to 63 are the
     // number of its style. Bit 31 is 0.
     bits: u64,
@@ -43,7 +43,8 @@ fn (c: Cell).is_second_half() bool {
     return (c.bits & WIDTH) == SECOND_HALF
 }
 
-// How many columns the character has that starts here: 2 for a wide one, whose next cell then has 0.
+// How many columns the character has that starts here: 2 for a wide one, whose next cell then
+// has 0.
 pub fn (c: Cell).columns() usize {
     if c.is_second_half() {
         return 0

@@ -51,10 +51,10 @@ const KEY_WORDS: usize = 4
 
 const MOUSE_WORDS: usize = 8
 
-// Adds what the terminal sends for a key to the output, by the modes the program has set. `text` is what
-// the key types with Shift and the locks but as if Ctrl, Alt and Super were not held, and empty if it
-// types nothing. While an input method composes, its keys are not to be given. `key_size` is `sizeof *key`;
-// a field that isn't known is 0:
+// Adds what the terminal sends for a key to the output, by the modes the program has set. `text` is
+// what the key types with Shift and the locks but as if Ctrl, Alt and Super were not held, and
+// empty if it types nothing. While an input method composes, its keys are not to be given.
+// `key_size` is `sizeof *key`; a field that isn't known is 0:
 // - key: the code point the key types without modifiers in the layout in use, or one of KVT_KEY_... 0
 //   also for text from an input method.
 // - us_key: what the same key types without modifiers on a US keyboard.

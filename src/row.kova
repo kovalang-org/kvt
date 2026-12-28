@@ -10,9 +10,9 @@ const DOUBLE_TOP: u16 = 1 << 3
 
 const DOUBLE_BOTTOM: u16 = 1 << 4
 
-// The row goes on from the one above, where that has `WRAPPED`. It takes both for two rows to be one
-// line: xterm looks only at the row above, whose text then goes on in whatever is moved or written
-// below it later. A resize would join such rows for good.
+// The row goes on from the one above, where that has `WRAPPED`. It takes both for two rows to be
+// one line: xterm looks only at the row above, whose text then goes on in whatever is moved or
+// written below it later. A resize would join such rows for good.
 const CONTINUES: u16 = 1 << 5
 
 // Where the row's tag starts: `Terminal->set_tag`. It goes where the row goes.

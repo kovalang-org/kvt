@@ -7,8 +7,8 @@ import std::ptr
 // For the `image_bytes` of a KvtOptions: what kitty allows.
 export c const KVT_IMAGE_BYTES: u64 = u64(image::DEFAULT_BYTES)
 
-// What the bytes of an image are: 3 for each pixel, or 4 with the opacity last, by which the others are not
-// multiplied, row by row from the top left without gaps.
+// What the bytes of an image are: 3 for each pixel, or 4 with the opacity last, by which the others
+// are not multiplied, row by row from the top left without gaps.
 export c const KVT_IMAGE_RGB: u32 = 0
 export c const KVT_IMAGE_RGBA: u32 = 1
 // A PNG file, for the host to decode: `kvt_set_image_pixels`.
@@ -38,9 +38,9 @@ export c struct KvtImage {
 
 const IMAGE_WORDS: usize = 5
 
-// Tells how many pixels the window gives a cell; again when the font changes. Programs ask for it to know how
-// large an image has to be, and a picture takes up cells by it. Until then programs get no answer, and
-// pictures are laid out for cells of 10 by 20. A side counts as 32,767 at most.
+// Tells how many pixels the window gives a cell; again when the font changes. Programs ask for it
+// to know how large an image has to be, and a picture takes up cells by it. Until then programs get
+// no answer, and pictures are laid out for cells of 10 by 20. A side counts as 32,767 at most.
 export c fn kvt_set_cell_size(t: mut Kvt, width: u32, height: u32) {
     t.terminal->set_cell_size(kvt::CellSize{ width: usize(width), height: usize(height) })
     if t.images != null {
@@ -49,10 +49,10 @@ export c fn kvt_set_cell_size(t: mut Kvt, width: u32, height: u32) {
     }
 }
 
-// Writes the first `pictures_count` pictures on `lines_count` lines from `first_line` on to `pictures`, the
-// lowest first, and returns how many there are. `pictures` may be NULL if `pictures_count` is 0. Give the
-// lines the window shows, also when it is scrolled back. They have changed if those lines or
-// `images_version` have.
+// Writes the first `pictures_count` pictures on `lines_count` lines from `first_line` on to
+// `pictures`, the lowest first, and returns how many there are. `pictures` may be NULL if
+// `pictures_count` is 0. Give the lines the window shows, also when it is scrolled back. They have
+// changed if those lines or `images_version` have.
 // - image: for `kvt_image`. No other image of the terminal ever has this number, so it is the key for
 //   a texture.
 // - source: the part of the image to draw, in its pixels.
@@ -94,8 +94,9 @@ fn from_rectangle(r: image::Rectangle) KvtRectangle {
     return KvtRectangle{ x: i64(r.x), y: i64(r.y), width: i64(r.width), height: i64(r.height) }
 }
 
-// Writes what an image is to `image`, of which `image_size` is `sizeof *image`, and where its bytes are to
-// `bytes`, which may be NULL. False, and both are as they were, if it is gone: then its texture can go too.
+// Writes what an image is to `image`, of which `image_size` is `sizeof *image`, and where its bytes
+// are to `bytes`, which may be NULL. False, and both are as they were, if it is gone: then its
+// texture can go too.
 // - bytes_count: how many bytes there are.
 // - width, height: in pixels, of a PNG too.
 // - format: one of KVT_IMAGE_...
@@ -137,10 +138,11 @@ export c fn kvt_image(
     return true
 }
 
-// Gives the pixels of a KVT_IMAGE_PNG that the host has decoded, as KVT_IMAGE_RGBA says: width times height
-// times 4 bytes. They are copied and kept in place of the file, and count for no more than it did. If it
-// can't be decoded give a `pixels_len` of 0, and the image is gone. False, and nothing changes, if it is gone
-// already or is no PNG, or for another length. A host that keeps a texture of each image needn't call it.
+// Gives the pixels of a KVT_IMAGE_PNG that the host has decoded, as KVT_IMAGE_RGBA says: width
+// times height times 4 bytes. They are copied and kept in place of the file, and count for no more
+// than it did. If it can't be decoded give a `pixels_len` of 0, and the image is gone. False, and
+// nothing changes, if it is gone already or is no PNG, or for another length. A host that keeps a
+// texture of each image needn't call it.
 export c fn kvt_set_image_pixels(t: mut Kvt, number: u64, pixels: []u8) bool {
     if t.images == null {
         return false
@@ -151,10 +153,11 @@ export c fn kvt_set_image_pixels(t: mut Kvt, number: u64, pixels: []u8) bool {
     return t.images->set_pixels(number, pixels.clone())
 }
 
-// Answers the KVT_EVENT_IMAGE_FILE that `kvt_next_event` moved on to with what is in the file, which is
-// copied, or refuses it with a `bytes_len` of 0. Then reads on in what the program had printed, so there may
-// be more output and events. The program is told the same if the file can't be read, isn't allowed or is no
-// image, or it could find out what files there are. False if there is no such event, or not any more.
+// Answers the KVT_EVENT_IMAGE_FILE that `kvt_next_event` moved on to with what is in the file,
+// which is copied, or refuses it with a `bytes_len` of 0. Then reads on in what the program had
+// printed, so there may be more output and events. The program is told the same if the file can't
+// be read, isn't allowed or is no image, or it could find out what files there are. False if there
+// is no such event, or not any more.
 export c fn kvt_answer_file(t: mut Kvt, bytes: []u8) bool {
     if t.current == null || t.current.kind != KVT_EVENT_IMAGE_FILE {
         return false
@@ -170,8 +173,8 @@ export c fn kvt_answer_file(t: mut Kvt, bytes: []u8) bool {
 // `kvt_feed` for a host with images.
 fn (t: mut Kvt)->feed_images(bytes: String) {
     if t.file != null {
-        // The host went on without an answer. The files in the rest are refused too, or the rest could grow
-        // with each feed.
+        // The host went on without an answer. The files in the rest are refused too, or the rest
+        // could grow with each feed.
         t->drop_file_event()
         t->settle_file(null)
         let rest: List<u8> = mem::replace(mut t.rest, List<u8>.new())

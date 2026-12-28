@@ -15,10 +15,10 @@ const MAX_PAGES: usize = 65_536
 
 // The rows of one screen and those that scrolled off its top, and the cursor.
 //
-// Each line has a number, and the row of line n is at `n % rows.len()`: `rows` is a ring whose length
-// is a power of two. The screen's top line is number `head`, which only grows. Above it lie `held`
-// rows, of which the lower `history` can be read; the others only keep their cells for reuse. The
-// cells are in pages, which never move, made when a row first needs one.
+// Each line has a number, and the row of line n is at `n % rows.len()`: `rows` is a ring whose
+// length is a power of two. The screen's top line is number `head`, which only grows. Above it lie
+// `held` rows, of which the lower `history` can be read; the others only keep their cells for
+// reuse. The cells are in pages, which never move, made when a row first needs one.
 struct Screen {
     columns: usize,
     height: usize,
@@ -257,8 +257,8 @@ fn (s: mut Screen)->mend(y: usize, from: usize, to: usize) {
     }
 }
 
-// Empties a wide character whose second half is at `x`, but for its style. The first half
-// may have been overwritten already.
+// Empties a wide character whose second half is at `x`, but for its style. The first half may have
+// been overwritten already.
 fn (s: mut Screen)->split(y: usize, x: usize) {
     let place: Place = s.place(y)
     if x == 0 || x >= usize(s.rows[place.row].used) {

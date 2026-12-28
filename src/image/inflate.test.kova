@@ -11,8 +11,8 @@ struct Case {
     data: List<u8>,
 }
 
-// Each line of `testdata/zlib.txt` is written by zlib: how long the text is, its CRC-32, and what it was made
-// into, in base64.
+// Each line of `testdata/zlib.txt` is written by zlib: how long the text is, its CRC-32, and what
+// it was made into, in base64.
 fn read_cases(io: std::Io) List<Case>!std::IoError {
     var file = try fs::FileReader.open("testdata/zlib.txt", io)
     let text: String = try file->read_all(1 << 24, io)

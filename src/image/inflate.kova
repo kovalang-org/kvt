@@ -38,8 +38,8 @@ fn (b: Bits).is_past(data: []u8) bool {
     return b.next > data.len() + usize(b.count / 8)
 }
 
-// For the next `bits` bits of the input the symbol whose code they start with, above the 4 bits of the
-// code's length; 0 where there is none.
+// For the next `bits` bits of the input the symbol whose code they start with, above the 4 bits of
+// the code's length; 0 where there is none.
 struct Codes {
     table: List<u16>,
     bits: u32 = 1,
@@ -135,7 +135,8 @@ const COPY_LENGTHS: [29]u16 = [
 
 const MAX_COPY: usize = 258
 
-// The bytes, or null if they are malformed or more than `most`. The checksum at the end isn't looked at.
+// The bytes, or null if they are malformed or more than `most`. The checksum at the end isn't
+// looked at.
 fn inflate(data: []u8, most: usize) ?List<u8> {
     if data.len() < 2 || (data[0] & 15) != 8 || (data[1] & 0x20) != 0 {
         return null

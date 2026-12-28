@@ -152,8 +152,8 @@ fn (t: mut Terminal)->step_control(byte: u8) {
     }
 }
 
-// The text of OSC ends at BEL or ESC, that of the others at ESC. The `\` that should follow the
-// ESC then does nothing.
+// The text of OSC ends at BEL or ESC, that of the others at ESC. The `\` that should follow the ESC
+// then does nothing.
 fn (t: mut Terminal)->step_text(byte: u8) {
     match byte {
         ESC => {
@@ -183,9 +183,9 @@ fn (t: mut Terminal)->finish_text() {
     }
 }
 
-// Takes a byte of a character of several, and says false when the byte is none: then the
-// character ended too soon, and the byte still has to be read. Each part of broken UTF-8 that
-// could have begun a character becomes one U+FFFD, as in `std::utf8`.
+// Takes a byte of a character of several, and says false when the byte is none: then the character
+// ended too soon, and the byte still has to be read. Each part of broken UTF-8 that could have
+// begun a character becomes one U+FFFD, as in `std::utf8`.
 fn (t: mut Terminal)->decode(byte: u8) bool {
     let p: mut Parser = mut t.parser
     if p.needed == 0 {

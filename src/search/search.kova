@@ -2,13 +2,13 @@
 //
 //     let hits: List<kvt::Span> = search::find_all("error", terminal)
 //
-// A line that was cut at the edge is searched as one, and a match lies within one line. Matches don't
-// overlap: in each line they are counted from the left. A match takes in whole characters, so `e`
-// doesn't find an `e` with an accent that is a code point of its own.
+// A line that was cut at the edge is searched as one, and a match lies within one line. Matches
+// don't overlap: in each line they are counted from the left. A match takes in whole characters, so
+// `e` doesn't find an `e` with an accent that is a code point of its own.
 //
-// Upper and lower case are the same, by Unicode's case folding, unless the text to find has an upper
-// case letter: then each letter has to be as it is written. foot does so, and vim's `smartcase`;
-// Ghostty always takes the letters of ASCII as the same.
+// Upper and lower case are the same, by Unicode's case folding, unless the text to find has an
+// upper case letter: then each letter has to be as it is written. foot does so, and vim's
+// `smartcase`; Ghostty always takes the letters of ASCII as the same.
 import kvt
 import std::unicode
 import std::utf8

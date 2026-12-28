@@ -82,8 +82,8 @@ struct Upload {
 pub enum Medium implements std::Equality {
     // A regular file.
     File,
-    // One to be deleted after it was read, if its path is in a directory for temporary files and has
-    // `tty-graphics-protocol` in it.
+    // One to be deleted after it was read, if its path is in a directory for temporary files and
+    // has `tty-graphics-protocol` in it.
     TemporaryFile,
     // A name for `shm_open`, to be unlinked after it was read.
     SharedMemory,
@@ -100,8 +100,8 @@ pub struct File {
     command: Command,
 }
 
-// `most_bytes` is for all images of the terminal together. If there is no room for a new one the oldest go,
-// first those that are shown nowhere. A PNG counts as what it is when decoded.
+// `most_bytes` is for all images of the terminal together. If there is no room for a new one the
+// oldest go, first those that are shown nowhere. A PNG counts as what it is when decoded.
 pub fn Images.new(most_bytes: usize) Images {
     return Images{
         most_bytes: most_bytes,
@@ -110,8 +110,8 @@ pub fn Images.new(most_bytes: usize) Images {
     }
 }
 
-// Takes what the program wrote, for the terminal and the images. Files a program wants to have shown are
-// refused, and it sends their data if it can.
+// Takes what the program wrote, for the terminal and the images. Files a program wants to have
+// shown are refused, and it sends their data if it can.
 pub fn (m: mut Images)->feed(terminal: mut kvt::Terminal, bytes: []u8) {
     var taken: usize = 0
     for taken < bytes.len() {
@@ -131,8 +131,8 @@ pub struct Fed {
     pub file: ?File,
 }
 
-// The same for a host that lets programs name files. It stops behind each, for you to give the answer
-// before the program's next bytes are read:
+// The same for a host that lets programs name files. It stops behind each, for you to give the
+// answer before the program's next bytes are read:
 //
 //     for taken < bytes.len() {
 //         let fed: image::Fed = images->feed_to_file(mut terminal, bytes[taken..])
@@ -143,8 +143,8 @@ pub struct Fed {
 //         }
 //     }
 //
-// The name may come from another machine, over ssh, or from a text that was only printed. Open no device,
-// socket or pipe, and nothing in `/proc`, `/sys` or `/dev` but shared memory.
+// The name may come from another machine, over ssh, or from a text that was only printed. Open no
+// device, socket or pipe, and nothing in `/proc`, `/sys` or `/dev` but shared memory.
 pub fn (m: mut Images)->feed_to_file(terminal: mut kvt::Terminal, bytes: []u8) Fed {
     var taken: usize = 0
     var file: ?File = null
@@ -159,8 +159,9 @@ pub fn (m: mut Images)->feed_to_file(terminal: mut kvt::Terminal, bytes: []u8) F
     return Fed{ length: taken, file: own file }
 }
 
-// Gives the bytes of a file, or null if it can't be read or isn't allowed. The program is told the same for
-// both, and for a file that isn't the image it should be, or it could find out what files there are.
+// Gives the bytes of a file, or null if it can't be read or isn't allowed. The program is told the
+// same for both, and for a file that isn't the image it should be, or it could find out what files
+// there are.
 pub fn (m: mut Images)->answer(file: File, data: own ?List<u8>, terminal: mut kvt::Terminal) {
     if data == null {
         file.command.reply(UNREADABLE, mut terminal)
@@ -174,7 +175,8 @@ pub fn (m: mut Images)->answer(file: File, data: own ?List<u8>, terminal: mut kv
 
 const UNREADABLE: String = "EBADF:the file can't be read"
 
-// The image of a `Picture`, or null if it is gone, and with it the need to keep anything made of it.
+// The image of a `Picture`, or null if it is gone, and with it the need to keep anything made of
+// it.
 pub fn (m: Images).get(number: u64) ?Image in m {
     let at: ?usize = m.index_of(number)
     if at == null {
@@ -183,9 +185,10 @@ pub fn (m: Images).get(number: u64) ?Image in m {
     return m.list[at]
 }
 
-// Gives the pixels of a PNG you have decoded, as `Rgba`, to be kept in place of the file: they were counted
-// from the start. Null if it can't be decoded: then the image is removed. False, and nothing changes, if
-// `number` is no PNG that is kept, or the pixels aren't as many as its width and height say.
+// Gives the pixels of a PNG you have decoded, as `Rgba`, to be kept in place of the file: they were
+// counted from the start. Null if it can't be decoded: then the image is removed. False, and
+// nothing changes, if `number` is no PNG that is kept, or the pixels aren't as many as its width
+// and height say.
 pub fn (m: mut Images)->set_pixels(number: u64, pixels: own ?List<u8>) bool {
     let at: ?usize = m.index_of(number)
     if at == null || m.list[at].format != Format.Png {
@@ -207,8 +210,8 @@ pub fn (m: mut Images)->set_pixels(number: u64, pixels: own ?List<u8>) bool {
     return true
 }
 
-// Another number whenever `pictures` may give something else for the same lines of the same text. It
-// doesn't tell of placeholders that were printed or erased: those are text.
+// Another number whenever `pictures` may give something else for the same lines of the same text.
+// It doesn't tell of placeholders that were printed or erased: those are text.
 pub fn (m: Images).version() u64 {
     return m.changes
 }
@@ -318,7 +321,8 @@ fn (m: mut Images)->receive(
 ) ?File {
     var upload: ?Upload = mem::replace(mut m.upload, null)
     let medium: u8 = command.letter('t', 'd')
-    // A program that was stopped in the middle of an image must not make the next one's question fail.
+    // A program that was stopped in the middle of an image must not make the next one's question
+    // fail.
     if upload == null || medium != 'd' || command.letter('a', 't') == 'q' {
         let refusal: ?String = command.refusal(m.most_bytes)
         if refusal != null {
@@ -548,8 +552,8 @@ fn (m: mut Images)->make_room(bytes: usize) bool {
     return true
 }
 
-// Removes at least `count` images, and as many as it takes for `bytes` to be left: the oldest of those that
-// are shown nowhere, then the oldest of the others.
+// Removes at least `count` images, and as many as it takes for `bytes` to be left: the oldest of
+// those that are shown nowhere, then the oldest of the others.
 fn (m: mut Images)->remove_oldest(bytes: usize, count: usize) {
     var used: usize = m.used
     var removed: usize = 0
@@ -608,8 +612,8 @@ fn (m: mut Images)->remove_image(at: ?usize) {
     m->sweep(true)
 }
 
-// Forgets the placements and images that are marked as gone, and the images nothing can show any more; with
-// `frees_unplaced` all that lost their last placement.
+// Forgets the placements and images that are marked as gone, and the images nothing can show any
+// more; with `frees_unplaced` all that lost their last placement.
 fn (m: mut Images)->sweep(frees_unplaced: bool) {
     var gone: usize = 0
     var last: usize = 0

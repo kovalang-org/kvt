@@ -15,8 +15,8 @@ pub fn (t: Terminal).other_keys() u8 {
     return t.key_level
 }
 
-// The CSI sequences about the keys: `u` with a prefix for kitty's flags, `m` and `n` for
-// XTMODKEYS, of which only modifyOtherKeys, number 4, is here.
+// The CSI sequences about the keys: `u` with a prefix for kitty's flags, `m` and `n` for XTMODKEYS,
+// of which only modifyOtherKeys, number 4, is here.
 fn (t: mut Terminal)->keyboard_control(last: u8) {
     if t.parser.intermediate != 0 {
         return

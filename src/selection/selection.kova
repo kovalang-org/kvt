@@ -3,9 +3,9 @@
 //     ends[1] = kvt::Point{ line: shown_line, column: column }
 //     let selected: ?kvt::Span = selection::span(ends, selection::Unit.Word, terminal)
 //
-// The host keeps two points, where the button went down and where the mouse is now, and asks for the
-// span when it needs it. So the selection stays on its text while more comes, and after
-// a resize `kvt::Moves` tells where both points are.
+// The host keeps two points, where the button went down and where the mouse is now, and asks for
+// the span when it needs it. So the selection stays on its text while more comes, and after a
+// resize `kvt::Moves` tells where both points are.
 import kvt
 import std
 import std::math
@@ -16,8 +16,8 @@ const SEPARATORS: String = ",│`|:\"'()[]{}<>"
 
 pub enum Unit implements std::Equality {
     Character,
-    // A run of characters with none of `SEPARATORS` or blanks among them, or a run of blanks, or one
-    // separator.
+    // A run of characters with none of `SEPARATORS` or blanks among them, or a run of blanks, or
+    // one separator.
     Word,
     // With all the lines it was cut into at the edge.
     Line,
@@ -31,11 +31,12 @@ pub struct Columns implements std::Equality {
     pub to: usize,
 }
 
-// What is selected from one end to the other, in either order, with the characters at both. Its text
-// is `Terminal.text`'s, and `columns` tells what to draw.
+// What is selected from one end to the other, in either order, with the characters at both. Its
+// text is `Terminal.text`'s, and `columns` tells what to draw.
 //
 // Lines that are gone from the scrollback are left out, and it is null once all are, or if the ends
-// are not on the same screen. It is the place that is selected: text written over it is selected then.
+// are not on the same screen. It is the place that is selected: text written over it is selected
+// then.
 pub fn span(ends: [2]kvt::Point, unit: Unit, terminal: kvt::Terminal) ?kvt::Span {
     var first: kvt::Point = ends[0]
     var last: kvt::Point = ends[1]

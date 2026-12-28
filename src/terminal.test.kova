@@ -93,8 +93,8 @@ fn (t: Terminal).style_state(style: Style) String {
     return "[${style.fg:x} ${style.bg:x} ${style.line:x} ${style.attrs & ~LINK:x} ${address}]"
 }
 
-// Feeds `input` whole, in small pieces, and byte by byte with no fast path, which must all leave the
-// same.
+// Feeds `input` whole, in small pieces, and byte by byte with no fast path, which must all leave
+// the same.
 fn run(columns: usize, height: usize, input: String) Terminal {
     var whole = Terminal.sized(columns, height)
     whole->feed(input)

@@ -1,7 +1,7 @@
 import std
 
-// The places of the default colours, after the 256 numbered ones: of text, of what is behind it, and
-// of the cursor.
+// The places of the default colours, after the 256 numbered ones: of text, of what is behind it,
+// and of the cursor.
 pub const FOREGROUND: usize = 256
 
 pub const BACKGROUND: usize = 257
@@ -171,8 +171,8 @@ fn level(step: u32) u32 {
     return step * 40 + 55
 }
 
-// `#rgb`, `#rrggbb` and longer, where fewer digits are the upper ones, so that `#fff` is 0xF0F0F0; or
-// `rgb:r/g/b` with 1 to 4 digits each, where `f` is the most. Both as X reads them.
+// `#rgb`, `#rrggbb` and longer, where fewer digits are the upper ones, so that `#fff` is 0xF0F0F0;
+// or `rgb:r/g/b` with 1 to 4 digits each, where `f` is the most. Both as X reads them.
 fn parse_color(text: String) ?u32 {
     var rgb: u32 = 0
     if text.starts_with("#") {

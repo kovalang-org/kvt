@@ -1,6 +1,7 @@
-// Unicode placeholders: the character U+10EEEE stands for one cell of an image. Its foreground is the
-// image's `i`, its underline colour the placement's `p`, and marks after it say which row and column of
-// the image it is. So they are text to all that is between the program and the terminal, as to tmux.
+// Unicode placeholders: the character U+10EEEE stands for one cell of an image. Its foreground is
+// the image's `i`, its underline colour the placement's `p`, and marks after it say which row and
+// column of the image it is. So they are text to all that is between the program and the terminal,
+// as to tmux.
 import kvt
 import std::utf8
 
@@ -108,8 +109,8 @@ fn (m: Images).append_placeholders(
     }
 }
 
-// The image is as large as fits into the cells of its virtual placement, in their middle. The picture is
-// all of it, and the run what it is clipped to.
+// The image is as large as fits into the cells of its virtual placement, in their middle. The
+// picture is all of it, and the run what it is clipped to.
 fn (m: Images).append_run(
     run: Run,
     line: usize,

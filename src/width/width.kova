@@ -1,7 +1,7 @@
 // How many columns a character takes, and which code points make one character together.
 //
-// Both are as `std::unicode` has them for a string (`width`, and `graphemes` by UAX #29), but for three
-// things, which let text be printed without a look at the character before it:
+// Both are as `std::unicode` has them for a string (`width`, and `graphemes` by UAX #29), but for
+// three things, which let text be printed without a look at the character before it:
 //
 // - A code point without columns belongs to the character before it, also a zero-width space.
 // - U+0600 and the other prepended marks don't draw in what comes after them. So ASCII never joins.
@@ -50,8 +50,8 @@ pub fn columns(kind: u8) usize {
     return usize(kind & COLUMNS)
 }
 
-// Whether a code point of this kind can be part of the character before it. Then
-// `joins` has to look at the text; false for nearly all.
+// Whether a code point of this kind can be part of the character before it. Then `joins` has to
+// look at the text; false for nearly all.
 pub fn may_join(kind: u8) bool {
     return kind > COLUMNS
 }
@@ -99,7 +99,8 @@ pub fn joins(text: String, code_point: u32) bool {
     return length > joined.len() - text.len()
 }
 
-// Whether a character has two columns once `code_point`, of this kind, belongs to it, whatever it had.
+// Whether a character has two columns once `code_point`, of this kind, belongs to it, whatever it
+// had.
 pub fn makes_wide(code_point: u32, kind: u8) bool {
     return columns(kind) == 2 || code_point == 0xFE0F
 }
