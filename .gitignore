@@ -1,3 +1,5 @@
 /upstream
 /.kova
 /kova-out
+/bench/work
+__pycache__

@@ -1,18 +1,19 @@
-// node bench/race.mjs INPUTS (80x24 directory). See bench/README.md.
+// node bench/race.mjs INPUTS, the directory that ../bench/inputs.py writes. See bench/README.md.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFileSync, fork, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, fork, spawn } from 'node:child_process'
 import { on, once } from 'node:events'
 import { agentLog } from './log.mjs'
 
 const ours = new URL('../dist/headless.cjs', import.meta.url).href
 const [directory, child, kind] = process.argv.slice(2)
-const { NATIVE, COUNTS, MODE = 'fresh', ONLY = '.', RUNS = 5, WARM = 2 } = process.env
-const inputs = 'agent cat ls gitlog build vim nvim htop less tmux cjk emoji unicode dense_cells medium_cells scrolling cursor_motion'.split(' ')
-const sustained = !NATIVE && MODE === 'sustained'
+const { COUNTS, OUT, MODE = 'fresh', ONLY = '.', RUNS = 5, WARM = 2, SCROLLBACK = 10000 } = process.env
+const inputs = `agent vim nvim htop build less tmux ls gitlog cat cjk emoji cursor_motion dense_cells light_cells medium_cells
+    scrolling scrolling_bottom_region scrolling_bottom_small_region scrolling_fullscreen scrolling_top_region
+    scrolling_top_small_region sync_medium_cells unicode`.split(/\s+/)
+const sustained = MODE === 'sustained', peak = MODE === 'peak'
 const js = process.env.ENGINES?.split(',') ?? ['xterm', 'vtjs', 'wongtty', 'wterm', 'coder', 'kitty', 'wtghost', 'opentui', 'kvt']
-const names = NATIVE ? ['ghostty', 'wongtty', 'rio', 'blood', 'kvt'] : js
 const now = () => performance.now()
 const line = Buffer.from('\x1b[Hstep 1234')
 const frame = Buffer.from(Array.from({ length: 24 }, (_, i) => `\x1b[${i + 1};1H\x1b[32mrow ${i}\x1b[m ${'abcdefgh'.repeat(8)}`).join(''))
@@ -36,6 +37,17 @@ function feed(t, parts) {
 
 // Fresh process per cold start or RSS sample. Keep the instances live through GC.
 async function isolated(load) {
+    if (kind === 'peak') {
+        // 32 MiB through one terminal. `node` reads the same and has none: what Node.js itself takes.
+        const parts = chunks(fs.readFileSync(`${directory}/input.bin`))
+        const t = child === 'node' ? { write() {}, screen() {}, close() {} } : await (await load(child, ours))()
+        const bytes = parts.reduce((sum, part) => sum + part.length, 0)
+        for (let done = 0; done < 32 << 20; done += bytes) await feed(t, parts)
+        t.screen()
+        console.log(process.resourceUsage().maxRSS)
+        t.close()
+        return
+    }
     const start = now()
     const make = await load(child, ours)
     if (kind === 'first') {
@@ -107,18 +119,6 @@ async function throughput(t, parts, bytes, measure) {
         values = [now(), parsed].map(end => bytes / (end - start) * 1000 / 1048576)
     }
     return { screen, values }
-}
-
-function native(name, file, bytes, measure) {
-    const command = [path.join(NATIVE, name), '80', '24', file]
-    const start = now()
-    const counts = COUNTS && measure
-    if (counts) command.unshift('perf', 'stat', ...events)
-    const p = spawnSync(command[0], command.slice(1), { encoding: 'utf8' })
-    const elapsed = now() - start
-    if (p.status !== 0) throw Error(p.stderr || p.error || p.signal)
-    return { screen: p.stdout.split('\n').slice(0, 24).join('\n'),
-        values: counts ? counters(p.stderr, bytes) : [bytes / elapsed * 1000 / 1048576] }
 }
 
 async function operation(make, row, measuring) {
@@ -195,28 +195,37 @@ async function worker(load) {
     terminal?.close()
 }
 
+// Some engines print to stdout too: the result is the last line.
+function fresh(dir, name, what) {
+    const output = execFileSync(process.execPath, ['--expose-gc', process.argv[1], dir, name, what], { stdio: ['ignore', 'pipe', 'ignore'] })
+    return Number(output.toString().trim().split('\n').at(-1))
+}
+
 async function race(dir, children) {
     const engines = {}
-    if (!NATIVE) {
-        fs.copyFileSync(new URL('rivals.mjs', import.meta.url), `${dir}/rivals.mjs`)
-        if (!fs.existsSync(`${dir}/node_modules`)) execFileSync('npm', ['install', '--prefix', dir, '--no-audit', '--no-fund', ...packages])
-        for (const name of js) {
-            const proc = fork(process.argv[1], [dir, name, 'worker'])
-            children.push(proc)
-            const replies = on(proc, 'message', { close: ['exit'] })
-            async function receive() {
-                const { done, value } = await replies.next()
-                if (done) throw Error(`${name} exited: ${proc.signalCode ?? proc.exitCode}`)
-                return value[0]
-            }
-            const hello = await receive()
-            if (hello.unavailable) console.error('coder unavailable:', hello.unavailable)
-            else engines[name] = request => { proc.send(request); return receive() }
+    fs.mkdirSync(dir, { recursive: true })
+    fs.copyFileSync(new URL('rivals.mjs', import.meta.url), `${dir}/rivals.mjs`)
+    if (!fs.existsSync(`${dir}/node_modules`)) execFileSync('npm', ['install', '--prefix', dir, '--no-audit', '--no-fund', ...packages])
+    if (directory === '--install') return
+    if (!peak) for (const name of js) {
+        const proc = fork(process.argv[1], [dir, name, 'worker'])
+        children.push(proc)
+        const replies = on(proc, 'message', { close: ['exit'] })
+        async function receive() {
+            const { done, value } = await replies.next()
+            if (done) throw Error(`${name} exited: ${proc.signalCode ?? proc.exitCode}`)
+            return value[0]
         }
+        const hello = await receive()
+        if (hello.unavailable) console.error('coder unavailable:', hello.unavailable)
+        else engines[name] = request => { proc.send(request); return receive() }
     }
-    const order = names.filter(name => NATIVE || engines[name])
-    const rows = NATIVE || COUNTS || sustained ? inputs : ['line', 'screen', 'history', 'resize', 'new', 'first', 'idle', 'full', ...inputs]
-    console.log(NATIVE ? 'native' : MODE, ...order)
+    const order = peak ? ['node', ...js] : js.filter(name => engines[name])
+    // Both of these fill 10,000 lines.
+    const operations = ['line', 'screen', ...+SCROLLBACK >= 10000 ? ['history', 'resize'] : [], 'new', 'first', 'idle', 'full']
+    const rows = COUNTS || sustained || peak ? inputs : MODE === 'operations' ? operations : [...operations, ...inputs]
+    const results = { mode: MODE, scrollback: +SCROLLBACK, node: process.version, packages, values: {}, differs: {} }
+    console.log(MODE, ...order)
     for (const row of rows.filter(k => new RegExp(ONLY).test(k))) {
         const values = {}, warm = {}, differences = new Set()
         let bytes
@@ -232,7 +241,7 @@ async function race(dir, children) {
             bytes = data.length
             fs.writeFileSync(file, data)
         }
-        const separate = ['first', 'idle', 'full'].includes(row)
+        const separate = peak || ['first', 'idle', 'full'].includes(row)
         const minWarm = separate ? 0 : sustained ? Math.max(+WARM, 6, Math.ceil((12 << 20) / bytes)) : +WARM
         let warmed = 0, measured = 0
         while (measured < RUNS) {
@@ -241,16 +250,16 @@ async function race(dir, children) {
             const turn = (warmed + measured) % order.length
             for (const name of [...order.slice(turn), ...order.slice(0, turn)]) {
                 let sample
-                if (separate) sample = [Number(execFileSync(process.execPath, ['--expose-gc', process.argv[1], dir, name, row]))]
+                if (separate) sample = [fresh(dir, name, peak ? 'peak' : row)]
                 else {
-                    const result = NATIVE ? native(name, file, bytes, measuring) : await engines[name]({ row, bytes, measuring })
+                    const result = await engines[name]({ row, bytes, measuring })
                     if (bytes) screens[name] = clean(result.screen)
                     sample = result.values
                 }
                 if (measuring) (values[name] ??= []).push(sample)
                 else (warm[name] ??= []).push(sample[0])
             }
-            const ref = screens[NATIVE ? 'kvt' : 'xterm']
+            const ref = screens.xterm
             for (const [name, text] of Object.entries(screens)) if (text !== ref && !differences.has(name)) {
                 differences.add(name)
                 const a = ref.split('\n'), b = text.split('\n')
@@ -263,6 +272,9 @@ async function race(dir, children) {
         }
         if (sustained && !steady(warm)) console.error(row, 'still noisy after', warmed, 'warmups')
         console.log(row, ...order.map(name => values[name][0].map((_, j) => summary(values[name].map(v => v[j]))).join('/')))
+        results.values[row] = Object.fromEntries(order.map(name => [name, values[name].map(sample => sample[0])]))
+        results.differs[row] = [...differences]
+        if (OUT) fs.writeFileSync(OUT, JSON.stringify(results))
     }
 }
 
