@@ -57,8 +57,9 @@ fn (t: mut Terminal)->erase_part(part: usize, is_selective: bool) {
             t->erase_rows(y + 1, t.screen.height, is_selective)
         }
         1 => {
+            let end: usize = t.erase_end()
             t->erase_rows(0, y, is_selective)
-            t->erase_columns(y, 0, x + 1, is_selective)
+            t->erase_columns(y, 0, end, is_selective)
         }
         2 => {
             t->erase_rows(0, t.screen.height, is_selective)
@@ -100,12 +101,21 @@ fn (t: mut Terminal)->erase_line_as_xterm_js(part: usize, is_selective: bool) {
     }
 }
 
+// At pending wrap EL 1 and ED 1 include the first cell past the viewport, if present.
+fn (t: Terminal).erase_end() usize {
+    let s: Screen = t.screen
+    if t.options.xterm_js && s.is_wrapping {
+        return min(s.columns + 1, s.line_length(s.y))
+    }
+    return s.x + 1
+}
+
 fn (t: mut Terminal)->erase_in_line(part: usize, is_selective: bool) {
     let y: usize = t.screen.y
     let end: usize = t.screen.columns
     match part {
         0 => t->erase_columns(y, t.screen.x, end, is_selective)
-        1 => t->erase_columns(y, 0, t.screen.x + 1, is_selective)
+        1 => t->erase_columns(y, 0, t.erase_end(), is_selective)
         2 => t->erase_columns(y, 0, end, is_selective)
         _ => {}
     }

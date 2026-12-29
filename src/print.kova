@@ -118,7 +118,12 @@ fn (t: mut Terminal)->fill_of_text() Cell {
 fn (t: mut Terminal)->skip_column() {
     let x: usize = t.screen.x
     let fill: Cell = t->fill_of_text()
-    t.screen->erase(t.screen.y, x, x + 1, fill)
+    if t.options.xterm_js {
+        // Printing stops at the viewport; unlike an erase, it leaves a hidden half alone.
+        t.screen->mend(x, x + 1, fill)
+    } else {
+        t.screen->erase(t.screen.y, x, x + 1, fill)
+    }
     if t.has_side_margins() {
         return
     }

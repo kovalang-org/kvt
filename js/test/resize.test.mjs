@@ -35,7 +35,8 @@ for (const [name, options, prefix] of [
     })
     test(`${name}: edit, erase and recycle lines at different widths`, async () => {
         for (const action of ['abc', '\x1b[2K', '\x1b[J', '\x1b[2J', '\x1b[12X', '\x1b[3@', '\x1b[5P',
-            '\x1b[4hXXXXX', '\x1b[2L', '\x1b[M', '\x1b[S', '\x1b[T', '\x1b#8', '\x1bc', '\n\n\n\n\n']) {
+            '12345678\x1b[1K', '12345678\x1b[1J', '\x1b[2;8H漢', '\x1b[4hXXXXX',
+            '\x1b[2L', '\x1b[M', '\x1b[S', '\x1b[T', '\x1b#8', '\x1bc', '\n\n\n\n\n']) {
             const ops = [prefix + '01漢23456789\r\n1234567漢abc', ['resize', 8, 3], '\x1b[H' + action,
                 ['resize', 6, 4], ['resize', 10, 4], ['resize', 20, 3]]
             assert.equal(await run({ options: { ...options, cols: 20, rows: 3, scrollback: 1 }, ops }), undefined, action)
@@ -46,6 +47,11 @@ for (const [name, options, prefix] of [
 test('Windows infers wrap at the visible edge, not the retained end', async () => {
     const ops = ['12345678\r\n1234567            X', ['resize', 8, 3], '\x1b[H\n\n']
     assert.equal(await run({ options: { cols: 20, rows: 3, windowsMode: true }, ops }), undefined)
+})
+
+test('switching reflow back on uses retained cells in the next narrower resize', async () => {
+    const ops = ['0123456漢abcdef\r\n', ['resize', 8, 5], ['options', { windowsMode: false }], ['resize', 4, 5]]
+    assert.equal(await run({ options: { cols: 20, rows: 5, windowsMode: true }, ops }), undefined)
 })
 
 test('DECCOLM resizes before reset, even at the requested width, then continues parsing', async () => {

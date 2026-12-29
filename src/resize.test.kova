@@ -590,3 +590,15 @@ test "a mark after a wide character that had no room" {
         t.screen.expect_sound()
     }
 }
+
+test "a look and a style sweep keep the hidden part of a headless line" {
+    var t = Terminal.new(Options{ columns: 20, rows: 2, xterm_js: true, .. })
+    t->feed("\x1B[?1049h\r\nhello wide \x1B[32me\u{301}\x1B[mnd")
+    let before: String = t.describe_row(1)
+    t->resize(8, 2)
+    t->look()
+    t.sweep_at = 0
+    t->sweep_when_due()
+    t->resize(20, 2)
+    testing::expect(t.describe_row(1) == before)
+}

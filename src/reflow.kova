@@ -177,22 +177,26 @@ fn (r: Reflow).cell(s: Screen, line: BufferLine, x: usize) Cell {
     // On narrowing, trimmed can include the missing half of a cropped glyph. xterm.js copies a
     // zero-width cell there. On widening the new columns are already ordinary blanks before reflow
     // starts.
-    if x == s.columns && r.screen.columns < s.columns {
-        return Cell{ bits: SECOND_HALF }
-    }
-    if line.source == NO_LINE || x >= s.columns {
+    if line.source == NO_LINE {
         return Cell{ bits: 0 }
     }
-    return s.cell(line.source -% s.history, x)
+    let y: usize = line.source -% s.history
+    if r.screen.columns < s.columns && x == s.line_length(y) {
+        return Cell{ bits: SECOND_HALF }
+    }
+    return s.cell(y, x)
 }
 
 // Up to the last character.
-fn (_: Reflow).trimmed(s: Screen, line: BufferLine) usize {
+fn (r: Reflow).trimmed(s: Screen, line: BufferLine) usize {
     if line.source == NO_LINE {
         return 0
     }
     let cells: []Cell = s.cells(line.source -% s.history)
     var end: usize = cells.len()
+    if r.screen.columns > s.columns {
+        end = min(end, r.screen.columns)
+    }
     for end > 0 && cells[end - 1].is_empty() {
         end -= 1
     }
