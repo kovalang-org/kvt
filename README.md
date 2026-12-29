@@ -2,18 +2,18 @@
 
 **The fastest terminal emulator core, for JavaScript and C. 48x faster than [@xterm/headless](https://www.npmjs.com/package/@xterm/headless) in Node.js, 7x faster than [libghostty-vt](https://github.com/ghostty-org/ghostty) natively.**
 
-A drop-in replacement for `@xterm/headless`, and a C library with no dependencies. Written in pure [Kova](https://github.com/kovalang-org/kova) and measured on [vtebench](#benchmarks).
+A drop-in replacement for `@xterm/headless`, and a C library with no dependencies. Written in pure [Kova](https://github.com/kovalang-org/kova).
 
 <p align="center">
 <a href="https://github.com/kovalang-org/kvt/blob/main/js/bench/README.md">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-dark.svg">
-  <img src="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-light.svg" width="640" alt="Compile speed against run speed of terminal cores written in Kova, C, Rust, Zig, Go and Blood, relative to foot. kvt compiles 28x faster than foot and runs 13x faster. The times are in the first table under Benchmarks.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/speed-dark.svg">
+  <img src="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/speed-light.svg" width="640" alt="Run speed on vtebench. In Node.js, kvt is 48x faster than @xterm/headless, wongtty 5x and @coder/libghostty-vt-node 2.8x. Natively, kvt is 7x faster than libghostty-vt and blood-vt 1.1x; foot, alacritty_terminal and cvt are slower.">
 </picture>
 </a>
 </p>
 
-Terminal emulation with `kvt` (Kova), `foot` (C), `alacritty_terminal` (Rust), `libghostty-vt` (Zig), `cvt` (Go) and `blood-vt` (Blood). Speed by wall time relative to `foot`. See [Benchmarks](#benchmarks).
+Run speed on vtebench, longer is faster. See [Benchmarks](#benchmarks).
 
 ## Quick Start
 
@@ -135,6 +135,17 @@ Compile is a clean release build. Run is the geometric mean of the 12 workloads,
 | [foot](https://codeberg.org/dnkl/foot) | C | 2.22 s (28x) | 0.242 s (13x) |
 | [alacritty_terminal](https://github.com/alacritty/alacritty) | Rust | 7.12 s (90x) | 0.284 s (15x) |
 | [cvt](https://github.com/charmbracelet/cvt) | Go | 1.36 s (17x) | 1.01 s (53x) |
+
+<p align="center">
+<a href="https://github.com/kovalang-org/kvt/blob/main/js/bench/README.md">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-dark.svg">
+  <img src="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-light.svg" width="640" alt="Compile speed against run speed of terminal cores written in Kova, C, Rust, Zig, Go and Blood, relative to foot. kvt compiles 28x faster than foot and runs 13x faster. The times are in the table above.">
+</picture>
+</a>
+</p>
+
+Compile and run speed relative to `foot`, by wall time.
 
 ### JavaScript
 
