@@ -84,7 +84,9 @@ export c fn kvt_key(t: mut Kvt, key: Ptr<KvtKey>, key_size: usize, text: String)
     }
     t->take_replies()
     let before: usize = t.output.len()
-    event.append(text, t.terminal, mut t.output)
+    lock mut t.deferred {
+        event.append(text, t.deferred->read(), mut t.output)
+    }
     return i64(t.output.len() - before)
 }
 
@@ -138,7 +140,9 @@ export c fn kvt_mouse(t: mut Kvt, mouse: Ptr<KvtMouse>, mouse_size: usize) i64 {
     }
     t->take_replies()
     let before: usize = t.output.len()
-    event.append(t.terminal, mut t.output)
+    lock mut t.deferred {
+        event.append(t.deferred->read(), mut t.output)
+    }
     return i64(t.output.len() - before)
 }
 
@@ -146,11 +150,15 @@ export c fn kvt_mouse(t: mut Kvt, mouse: Ptr<KvtMouse>, mouse_size: usize) i64 {
 // paste if the program asked for that.
 export c fn kvt_paste(t: mut Kvt, text: String) {
     t->take_replies()
-    input::append_paste(text, t.terminal, mut t.output)
+    lock mut t.deferred {
+        input::append_paste(text, t.deferred->read(), mut t.output)
+    }
 }
 
 // To be called when the window gets or loses the keyboard's focus: programs can ask to be told.
 export c fn kvt_focus(t: mut Kvt, is_focused: bool) {
     t->take_replies()
-    input::append_focus(is_focused, t.terminal, mut t.output)
+    lock mut t.deferred {
+        input::append_focus(is_focused, t.deferred->read(), mut t.output)
+    }
 }

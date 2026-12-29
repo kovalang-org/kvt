@@ -3,6 +3,7 @@ import kvt
 import kvt::image
 import kvt::message
 import kvt::shell
+import std
 import std::math
 import std::ptr
 import std::utf8
@@ -115,7 +116,10 @@ export c struct KvtPoint {
 // A terminal, with what its host would else have to keep: what waits to be taken, the pieces of a
 // notification and where the shell's prompts are.
 struct Kvt {
-    terminal: kvt::Terminal,
+    // What the program wrote is read when the host asks for what it changed. That is no change the
+    // host can see, so it happens behind a `const Kvt *` too: hence the lock, which nobody waits
+    // for.
+    deferred: std::Mutex<kvt::Deferred>,
     reader: message::Reader,
     marks: shell::Marks,
     // Of the last resize.
@@ -199,16 +203,20 @@ export c fn kvt_new(options: ?Ptr<KvtOptions>, options_size: usize) ?Kvt {
         images = image::Images.new(or_default(o.image_bytes, 0))
     }
     return Kvt{
-        terminal: kvt::Terminal.new(
-            kvt::Options{
-                columns: or_default(u64(o.columns), defaults.columns),
-                rows: or_default(u64(o.rows), defaults.rows),
-                scrollback_lines: lines,
-                scrollback_bytes: or_default(o.scrollback_bytes, defaults.scrollback_bytes),
-                sequence_bytes: limit,
-                wheel_sends_arrows: (o.flags & KVT_OPTION_NO_WHEEL_ARROWS) == 0,
-                ..
-            },
+        deferred: std::Mutex<kvt::Deferred>.new(
+            kvt::Deferred.new(
+                kvt::Terminal.new(
+                    kvt::Options{
+                        columns: or_default(u64(o.columns), defaults.columns),
+                        rows: or_default(u64(o.rows), defaults.rows),
+                        scrollback_lines: lines,
+                        scrollback_bytes: or_default(o.scrollback_bytes, defaults.scrollback_bytes),
+                        sequence_bytes: limit,
+                        wheel_sends_arrows: (o.flags & KVT_OPTION_NO_WHEEL_ARROWS) == 0,
+                        ..
+                    },
+                ),
+            ),
         ),
         reader: message::Reader.new(),
         marks: shell::Marks.new(),
@@ -236,7 +244,9 @@ export c fn kvt_free(t: own ?Kvt) {}
 // KVT_EVENT_IMAGE_FILE has to be answered first: then the rest waits.
 export c fn kvt_feed(t: mut Kvt, bytes: String) {
     if t.images == null {
-        t.terminal->feed(bytes)
+        lock mut t.deferred {
+            t.deferred->feed(bytes)
+        }
         t->collect()
     } else {
         t->feed_images(bytes)
@@ -267,7 +277,9 @@ export c fn kvt_output_sent(t: mut Kvt, count: usize) {
 // Those of a host that takes no output stay in the terminal, which drops what is too much.
 fn (t: mut Kvt)->take_replies() {
     if t.output.len() - t.sent < t.limit {
-        t.output->append(t.terminal->take_replies())
+        lock mut t.deferred {
+            t.output->append(t.deferred->take_replies())
+        }
     }
 }
 
@@ -277,12 +289,15 @@ fn (t: mut Kvt)->take_replies() {
 // `kvt_moved` for every place you keep.
 export c fn kvt_resize(t: mut Kvt, columns: u32, rows: u32) {
     t->collect()
-    let redrawn_from: ?kvt::Point = t.marks.redrawn_from(t.terminal)
     let moves: kvt::Moves
-    if t.images == null {
-        moves = t.terminal->resize_keeping(usize(columns), usize(rows), redrawn_from)
-    } else {
-        moves = t.images->resize(mut t.terminal, usize(columns), usize(rows), redrawn_from)
+    lock mut t.deferred {
+        let terminal: mut kvt::Terminal = mut t.deferred->read()
+        let redrawn_from: ?kvt::Point = t.marks.redrawn_from(terminal)
+        if t.images == null {
+            moves = terminal->resize_keeping(usize(columns), usize(rows), redrawn_from)
+        } else {
+            moves = t.images->resize(mut terminal, usize(columns), usize(rows), redrawn_from)
+        }
     }
     t.marks->move(moves)
     for event in mut t.events {
@@ -316,44 +331,50 @@ export c fn kvt_moved(t: Kvt, point: KvtPoint) KvtPoint {
 // - images_version: another number whenever `kvt_pictures` may give something else for the same lines of
 //   the same text. 0 without images.
 export c fn kvt_state(t: Kvt, state: Ptr<KvtState>, state_size: usize) {
-    let cursor: kvt::Cursor = t.terminal.cursor()
-    let shape: u32
-    match cursor.shape {
-        kvt::CursorShape.Default => shape = KVT_CURSOR_DEFAULT
-        kvt::CursorShape.Block => shape = KVT_CURSOR_BLOCK
-        kvt::CursorShape.Underline => shape = KVT_CURSOR_UNDERLINE
-        kvt::CursorShape.Bar => shape = KVT_CURSOR_BAR
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        let cursor: kvt::Cursor = terminal.cursor()
+        let shape: u32
+        match cursor.shape {
+            kvt::CursorShape.Default => shape = KVT_CURSOR_DEFAULT
+            kvt::CursorShape.Block => shape = KVT_CURSOR_BLOCK
+            kvt::CursorShape.Underline => shape = KVT_CURSOR_UNDERLINE
+            kvt::CursorShape.Bar => shape = KVT_CURSOR_BAR
+        }
+        let version: u64
+        if t.images == null {
+            version = 0
+        } else {
+            version = t.images.version()
+        }
+        var now = KvtState{
+            look: t.last_look,
+            top_line: u64(terminal.top_line()),
+            oldest_line: u64(terminal.oldest_line()),
+            cursor_line: u64(cursor.at.line),
+            cursor_column: u32(cursor.at.column),
+            columns: u32(terminal.columns()),
+            rows: u32(terminal.rows()),
+            cursor_shape: shape,
+            cursor_is_visible: u32(cursor.is_visible),
+            cursor_is_blinking: u32(cursor.is_blinking),
+            is_alternate: u32(terminal.is_alternate()),
+            is_updating: u32(terminal.has_mode(2026)),
+            images_version: version,
+        }
+        let place: Ptr<KvtState> = ptr::of(mut now)
+        give_struct(state, state_size, place, STATE_WORDS)
     }
-    let version: u64
-    if t.images == null {
-        version = 0
-    } else {
-        version = t.images.version()
-    }
-    var now = KvtState{
-        look: t.last_look,
-        top_line: u64(t.terminal.top_line()),
-        oldest_line: u64(t.terminal.oldest_line()),
-        cursor_line: u64(cursor.at.line),
-        cursor_column: u32(cursor.at.column),
-        columns: u32(t.terminal.columns()),
-        rows: u32(t.terminal.rows()),
-        cursor_shape: shape,
-        cursor_is_visible: u32(cursor.is_visible),
-        cursor_is_blinking: u32(cursor.is_blinking),
-        is_alternate: u32(t.terminal.is_alternate()),
-        is_updating: u32(t.terminal.has_mode(2026)),
-        images_version: version,
-    }
-    let place: Ptr<KvtState> = ptr::of(mut now)
-    give_struct(state, state_size, place, STATE_WORDS)
 }
 
 // Looks at what is on the screen now, for `kvt_has_changed`, and returns the number of this look.
 // Once for each frame is enough: it costs some 3 us for 80 by 24.
 export c fn kvt_look(t: mut Kvt) u64 {
-    t.last_look = t.terminal->look()
-    return t.last_look
+    lock mut t.deferred {
+        let terminal: mut kvt::Terminal = mut t.deferred->read()
+        t.last_look = terminal->look()
+        return t.last_look
+    }
 }
 
 // Whether the last look found the line other than the look of number `since` had, 0 for before the
@@ -361,7 +382,10 @@ export c fn kvt_look(t: mut Kvt) u64 {
 // at the last frame, all rows are to be drawn, or moved. The cursor is not part of a line, and
 // other colours are told by KVT_EVENT_COLORS.
 export c fn kvt_has_changed(t: Kvt, line: u64, since: u64) bool {
-    return t.terminal.has_changed(usize(line), since)
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        return terminal.has_changed(usize(line), since)
+    }
 }
 
 // Copies the cells of a line, the first `cells_count` of them, and returns how many it has: the
@@ -371,56 +395,59 @@ export c fn kvt_has_changed(t: Kvt, line: u64, since: u64) bool {
 // - foreground, background: 0xRRGGBB, worked out from the palette and what is reversed.
 // - style: the bits KVT_STYLE_...
 export c fn kvt_cells(t: Kvt, line: u64, cells: ?Ptr<KvtCell>, cells_count: usize) usize {
-    let at: usize = usize(line)
-    if !t.keeps(at) {
-        return 0
-    }
-    let columns: usize = t.terminal.columns()
-    if cells == null {
-        return columns
-    }
-    let count: usize = math::min(columns, cells_count)
-    let stored: []kvt::Cell = t.terminal.cells(at)
-    let used: usize = math::min(count, stored.len())
-    var styled: KvtCell = t.styled(kvt::Style{ .. })
-    for x in used..<count {
-        ptr::write(ptr::add(cells, x), styled)
-    }
-    for x, cell in stored[..<used] {
-        if x == 0 || !cell.has_style_of(stored[x - 1]) {
-            styled = t.styled(t.terminal.style(cell))
-            if t.terminal.link(cell) != null {
-                styled.style |= KVT_STYLE_LINK
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        let at: usize = usize(line)
+        if !keeps(terminal, at) {
+            return 0
+        }
+        let columns: usize = terminal.columns()
+        if cells == null {
+            return columns
+        }
+        let count: usize = math::min(columns, cells_count)
+        let stored: []kvt::Cell = terminal.cells(at)
+        let used: usize = math::min(count, stored.len())
+        var styled: KvtCell = styled_in(terminal, kvt::Style{ .. })
+        for x in used..<count {
+            ptr::write(ptr::add(cells, x), styled)
+        }
+        for x, cell in stored[..<used] {
+            if x == 0 || !cell.has_style_of(stored[x - 1]) {
+                styled = styled_in(terminal, terminal.style(cell))
+                if terminal.link(cell) != null {
+                    styled.style |= KVT_STYLE_LINK
+                }
+            }
+            var text: u32 = cell.character()
+            var style: u32 = styled.style
+            let width: usize = cell.columns()
+            if width == 2 {
+                style |= KVT_STYLE_WIDE
+            } else if width == 0 {
+                style |= KVT_STYLE_SECOND_HALF
+            }
+            if text == 0 && !cell.is_empty() {
+                style |= KVT_STYLE_CLUSTER
+                text = first_code_point(text_of(terminal, cell))
+            }
+            ptr::write(
+                ptr::add(cells, x),
+                KvtCell{
+                    text: text,
+                    foreground: styled.foreground,
+                    background: styled.background,
+                    style: style,
+                },
+            )
+        }
+        if t.images != null {
+            for x in 0..<used {
+                hide_placeholder(ptr::add(cells, x))
             }
         }
-        var text: u32 = cell.character()
-        var style: u32 = styled.style
-        let width: usize = cell.columns()
-        if width == 2 {
-            style |= KVT_STYLE_WIDE
-        } else if width == 0 {
-            style |= KVT_STYLE_SECOND_HALF
-        }
-        if text == 0 && !cell.is_empty() {
-            style |= KVT_STYLE_CLUSTER
-            text = first_code_point(t.text_of(cell))
-        }
-        ptr::write(
-            ptr::add(cells, x),
-            KvtCell{
-                text: text,
-                foreground: styled.foreground,
-                background: styled.background,
-                style: style,
-            },
-        )
+        return columns
     }
-    if t.images != null {
-        for x in 0..<used {
-            hide_placeholder(ptr::add(cells, x))
-        }
-    }
-    return columns
 }
 
 fn hide_placeholder(place: Ptr<KvtCell>) {
@@ -433,11 +460,11 @@ fn hide_placeholder(place: Ptr<KvtCell>) {
 }
 
 // Of the screen that isn't in use an empty line can't be told from one that isn't kept.
-fn (t: Kvt).keeps(line: usize) bool {
-    if (line >= kvt::ALTERNATE) != t.terminal.is_alternate() {
-        return t.terminal.cells(line).len() != 0
+fn keeps(terminal: kvt::Terminal, line: usize) bool {
+    if (line >= kvt::ALTERNATE) != terminal.is_alternate() {
+        return terminal.cells(line).len() != 0
     }
-    return line >= t.terminal.oldest_line() && line < t.terminal.top_line() + t.terminal.rows()
+    return line >= terminal.oldest_line() && line < terminal.top_line() + terminal.rows()
 }
 
 fn first_code_point(text: String) u32 {
@@ -449,13 +476,13 @@ fn first_code_point(text: String) u32 {
 }
 
 // A cell without text in a style.
-fn (t: Kvt).styled(style: kvt::Style) KvtCell {
-    let colors: kvt::Colors = t.terminal.colors(style)
+fn styled_in(terminal: kvt::Terminal, style: kvt::Style) KvtCell {
+    let colors: kvt::Colors = terminal.colors(style)
     var bits: u32 = style.attrs & (KVT_STYLE_UNDERLINE | (KVT_STYLE_PROTECTED * 2 - 1))
     if style.line != 0 {
         bits |= KVT_STYLE_UNDERLINE_COLOR
     }
-    if style.bg == 0 && style.has(kvt::REVERSE) == t.terminal.has_mode(5) {
+    if style.bg == 0 && style.has(kvt::REVERSE) == terminal.has_mode(5) {
         bits |= KVT_STYLE_DEFAULT_BACKGROUND
     }
     return KvtCell{ text: 0, foreground: colors.text, background: colors.background, style: bits }
@@ -464,67 +491,92 @@ fn (t: Kvt).styled(style: kvt::Style) KvtCell {
 // Copies the character of a cell in UTF-8, as `kvt_output` does: a space for an empty cell, nothing
 // for a second half.
 export c fn kvt_cell_text(t: Kvt, line: u64, column: u32, buf: ?AnyPtr, buf_size: usize) usize {
-    let cell: ?kvt::Cell = t.terminal.cells(usize(line)).get(usize(column))
-    if cell == null {
-        return copy_out(" ", buf, buf_size)
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        let cell: ?kvt::Cell = terminal.cells(usize(line)).get(usize(column))
+        if cell == null {
+            return copy_out(" ", buf, buf_size)
+        }
+        let text: String = text_of(terminal, cell)
+        if t.images != null && first_code_point(text) == image::PLACEHOLDER {
+            return copy_out(" ", buf, buf_size)
+        }
+        return copy_out(text, buf, buf_size)
     }
-    let text: String = t.text_of(cell)
-    if t.images != null && first_code_point(text) == image::PLACEHOLDER {
-        return copy_out(" ", buf, buf_size)
-    }
-    return copy_out(text, buf, buf_size)
 }
 
-fn (t: Kvt).text_of(cell: kvt::Cell) String {
+fn text_of(terminal: kvt::Terminal, cell: kvt::Cell) String {
     var text = ""
-    t.terminal.append_text(cell, mut text)
+    terminal.append_text(cell, mut text)
     return text
 }
 
 // The colour of a cell's underline, 0xRRGGBB.
 export c fn kvt_underline_color(t: Kvt, line: u64, column: u32) u32 {
-    let cell: ?kvt::Cell = t.terminal.cells(usize(line)).get(usize(column))
-    if cell == null {
-        return t.terminal.color(kvt::FOREGROUND)
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        let cell: ?kvt::Cell = terminal.cells(usize(line)).get(usize(column))
+        if cell == null {
+            return terminal.color(kvt::FOREGROUND)
+        }
+        return terminal.colors(terminal.style(cell)).underline
     }
-    return t.terminal.colors(t.terminal.style(cell)).underline
 }
 
 // Copies the address of the hyperlink a cell belongs to, as `kvt_output` does. Returns 0 if there
 // is none.
 export c fn kvt_link(t: Kvt, line: u64, column: u32, buf: ?AnyPtr, buf_size: usize) usize {
-    let cell: ?kvt::Cell = t.terminal.cells(usize(line)).get(usize(column))
-    if cell == null {
-        return 0
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        let cell: ?kvt::Cell = terminal.cells(usize(line)).get(usize(column))
+        if cell == null {
+            return 0
+        }
+        return copy_out(terminal.link(cell) ?? "", buf, buf_size)
     }
-    return copy_out(t.terminal.link(cell) ?? "", buf, buf_size)
 }
 
 // Whether the text goes on in the next line because it was cut at the edge.
 export c fn kvt_is_wrapped(t: Kvt, line: u64) bool {
-    return t.terminal.is_wrapped(usize(line))
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        return terminal.is_wrapped(usize(line))
+    }
 }
 
 // Copies what the program calls its window, as `kvt_output` does.
 export c fn kvt_title(t: Kvt, buf: ?AnyPtr, buf_size: usize) usize {
-    return copy_out(t.terminal.title(), buf, buf_size)
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        return copy_out(terminal.title(), buf, buf_size)
+    }
 }
 
 // Whether a DEC private mode is on, one of `CSI ? number h`.
 export c fn kvt_has_mode(t: Kvt, number: u32) bool {
-    return t.terminal.has_mode(usize(number))
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        return terminal.has_mode(usize(number))
+    }
 }
 
 // Sets one of the user's colours, by its number in the palette or one of KVT_COLOR_...; any other
 // is left out. What the program sets lies over it. Do it before the first `kvt_feed`, as programs
 // ask.
 export c fn kvt_set_color(t: mut Kvt, place: u32, rgb: u32) {
-    t.terminal->set_color(usize(place), rgb)
+    lock mut t.deferred {
+        let terminal: mut kvt::Terminal = mut t.deferred->read()
+        terminal->set_color(usize(place), rgb)
+    }
+    t->collect()
 }
 
 // The colour at such a place as it is now, 0xRRGGBB.
 export c fn kvt_color(t: Kvt, place: u32) u32 {
-    return t.terminal.color(usize(place))
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        return terminal.color(usize(place))
+    }
 }
 
 fn copy_out(text: String, buf: ?AnyPtr, buf_size: usize) usize {

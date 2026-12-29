@@ -77,7 +77,11 @@ const EVENT_BYTES: usize = 64
 // Takes the terminal's events, and keeps the shell's marks. After each feed, as a mark is a place
 // that has to be known before a resize.
 fn (t: mut Kvt)->collect() {
-    for event in t.terminal->take_events() {
+    let events: List<kvt::Event>
+    lock mut t.deferred {
+        events = t.deferred->take_events()
+    }
+    for event in events {
         match event {
             kvt::Event.Bell => t->note(Event{ kind: KVT_EVENT_BELL, .. })
             kvt::Event.Title => t->note(Event{ kind: KVT_EVENT_TITLE, .. })
@@ -95,7 +99,9 @@ fn (t: mut Kvt)->collect() {
                         },
                     )
                 } else {
-                    t.marks->add(found, event.at, t.terminal)
+                    lock mut t.deferred {
+                        t.marks->add(found, event.at, t.deferred->read())
+                    }
                     t->note(event_of(found, event.at))
                 }
             }

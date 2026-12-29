@@ -42,10 +42,13 @@ const IMAGE_WORDS: usize = 5
 // to know how large an image has to be, and a picture takes up cells by it. Until then programs get
 // no answer, and pictures are laid out for cells of 10 by 20. A side counts as 32,767 at most.
 export c fn kvt_set_cell_size(t: mut Kvt, width: u32, height: u32) {
-    t.terminal->set_cell_size(kvt::CellSize{ width: usize(width), height: usize(height) })
-    if t.images != null {
-        // Nothing is fed: the images are measured anew, and `images_version` tells.
-        t.images->feed_to_file(mut t.terminal, "")
+    lock mut t.deferred {
+        let terminal: mut kvt::Terminal = mut t.deferred->read()
+        terminal->set_cell_size(kvt::CellSize{ width: usize(width), height: usize(height) })
+        if t.images != null {
+            // Nothing is fed: the images are measured anew, and `images_version` tells.
+            t.images->feed_to_file(mut terminal, "")
+        }
     }
 }
 
@@ -68,26 +71,33 @@ export c fn kvt_pictures(
     pictures: ?Ptr<KvtPicture>,
     pictures_count: usize,
 ) usize {
-    if t.images == null {
-        return 0
-    }
-    let shown: List<image::Picture> = t.images.pictures(usize(first_line), lines_count, t.terminal)
-    if pictures != null {
-        for i in 0..<math::min(shown.len(), pictures_count) {
-            let picture: image::Picture = shown[i]
-            ptr::write(
-                ptr::add(pictures, i),
-                KvtPicture{
-                    image: picture.image,
-                    source: from_rectangle(picture.source),
-                    to: from_rectangle(picture.to),
-                    clip: from_rectangle(picture.clip),
-                    z: i64(picture.z),
-                },
-            )
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        if t.images == null {
+            return 0
         }
+        let shown: List<image::Picture> = t.images.pictures(
+            usize(first_line),
+            lines_count,
+            terminal,
+        )
+        if pictures != null {
+            for i in 0..<math::min(shown.len(), pictures_count) {
+                let picture: image::Picture = shown[i]
+                ptr::write(
+                    ptr::add(pictures, i),
+                    KvtPicture{
+                        image: picture.image,
+                        source: from_rectangle(picture.source),
+                        to: from_rectangle(picture.to),
+                        clip: from_rectangle(picture.clip),
+                        z: i64(picture.z),
+                    },
+                )
+            }
+        }
+        return shown.len()
     }
-    return shown.len()
 }
 
 fn from_rectangle(r: image::Rectangle) KvtRectangle {
@@ -179,7 +189,9 @@ fn (t: mut Kvt)->feed_images(bytes: String) {
         t->settle_file(null)
         let rest: List<u8> = mem::replace(mut t.rest, List<u8>.new())
         if t.images != null {
-            t.images->feed(mut t.terminal, rest[t.rest_from..])
+            lock mut t.deferred {
+                t.images->feed(mut t.deferred->read(), rest[t.rest_from..])
+            }
         }
         t->collect()
     }
@@ -212,13 +224,20 @@ fn (t: mut Kvt)->feed_to_file(bytes: []u8) usize {
         return 0
     }
     if !t.asks_for_files {
-        t.images->feed(mut t.terminal, bytes)
+        lock mut t.deferred {
+            t.images->feed(mut t.deferred->read(), bytes)
+        }
         t->collect()
         return bytes.len()
     }
-    var fed: image::Fed = t.images->feed_to_file(mut t.terminal, bytes)
+    let length: usize
+    let file: ?image::File
+    lock mut t.deferred {
+        var fed: image::Fed = t.images->feed_to_file(mut t.deferred->read(), bytes)
+        length = fed.length
+        file = mem::replace(mut fed.file, null)
+    }
     t->collect()
-    let file: ?image::File = mem::replace(mut fed.file, null)
     if file != null {
         let medium: u8
         match file.medium {
@@ -231,7 +250,7 @@ fn (t: mut Kvt)->feed_to_file(bytes: []u8) usize {
         )
         t.file = own file
     }
-    return fed.length
+    return length
 }
 
 // The event that waits for it is the current one.
@@ -249,7 +268,9 @@ fn (t: mut Kvt)->answer_file(data: own ?List<u8>) {
 fn (t: mut Kvt)->settle_file(data: own ?List<u8>) {
     let file: ?image::File = mem::replace(mut t.file, null)
     if file != null && t.images != null {
-        t.images->answer(file, own data, mut t.terminal)
+        lock mut t.deferred {
+            t.images->answer(file, own data, mut t.deferred->read())
+        }
     }
 }
 

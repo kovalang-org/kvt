@@ -1,0 +1,434 @@
+import kvt
+import kvt::dump
+import std::math
+import std::ptr
+import std::random
+import std::testing
+
+const PIECES: [_]String = [
+    "x\r\n",
+    "text\r\n",
+    "some words of a longer line that wraps\r\n",
+    "\r\n\r\n\r\n\r\n\r\n\r\n",
+    "\x1B[31mred\x1B[m\r\n",
+    "\x1B[1;4:3;58:2::1:2:3m",
+    "\x1B[0m",
+    "\x1B[44m\x1B[K",
+    "\x1B[7m",
+    "\x1B[2A",
+    "\t",
+    "\u{4E00}\u{4E8C}\r\n",
+    "\u{1F468}\u{200D}\u{1F469}\r\n",
+    "e\u{301}",
+    "\xE4\xB8",
+    "\x1B[",
+    "\x1B]8;;http://a/\x07link\x1B]8;;\x07",
+    "\x1B[H",
+    "\x1B[2J",
+    "\x1B[3J",
+    "\x1B[?25l",
+    "\x1B[?2004h",
+    "\x1B[?1000h",
+    "\x1B[?1049h",
+    "\x1B[?1049l",
+    "\x1B[?5h",
+    "\x1B[2;3r",
+    "\x1B[r",
+    "\x1B[c",
+    "\x1B[6n",
+    "\x07",
+    "\x1B]2;title\x07",
+    "\x1B]4;1;#123456\x07",
+    "\x1B]133;A\x07$ \x1B]133;B\x07ls\r\n\x1B]133;C\x07",
+    "\x1B]133;D;3\x07",
+    "\x1B]777;a\x07",
+]
+
+fn (t: Kvt).state_of() KvtState {
+    var state = KvtState{
+        look: 0,
+        top_line: 0,
+        oldest_line: 0,
+        cursor_line: 0,
+        cursor_column: 0,
+        columns: 0,
+        rows: 0,
+        cursor_shape: 0,
+        cursor_is_visible: 0,
+        cursor_is_blinking: 0,
+        is_alternate: 0,
+        is_updating: 0,
+        images_version: 0,
+    }
+    let place: Ptr<KvtState> = ptr::of(mut state)
+    kvt_state(t, place, 4 * STATE_WORDS)
+    return state
+}
+
+// Lines that were never read have no number, so numbers are told from the screen's top line.
+fn told(line: u64, s: KvtState) String {
+    if line == KVT_NO_LINE {
+        return "none"
+    }
+    if line < s.oldest_line {
+        return "gone"
+    }
+    // Those of the alternate screen are all read, so their own numbers are the same.
+    if line >= KVT_ALTERNATE_LINE && s.top_line < KVT_ALTERNATE_LINE {
+        return "alternate ${line - KVT_ALTERNATE_LINE}"
+    }
+    return "${i64(line) - i64(s.top_line)}"
+}
+
+fn (span: KvtSpan).told(s: KvtState) String {
+    return "${told(span.from.line, s)},${span.from.column}-${told(span.to.line, s)},${span.to.column}"
+}
+
+fn (t: Kvt).append_line(line: u64, columns: u32, out: mut String) {
+    var cells = List<KvtCell>.filled(
+        usize(columns),
+        KvtCell{ text: 0, foreground: 0, background: 0, style: 0 },
+    )
+    let place: Ptr<KvtCell> = ptr::of(mut cells[0])
+    let count: usize = kvt_cells(t, line, place, cells.len())
+    out->append("${count} ${kvt_is_wrapped(t, line)}")
+    for x, cell in cells {
+        out->append(" ${cell.text:x},${cell.foreground:x},${cell.background:x},${cell.style:x}")
+        if (cell.style & (KVT_STYLE_CLUSTER | KVT_STYLE_LINK | KVT_STYLE_UNDERLINE_COLOR)) != 0 {
+            var text = List<u8>.filled(80, 0)
+            let bytes: Ptr<u8> = ptr::of(mut text[0])
+            let length: usize = kvt_cell_text(t, line, u32(x), bytes, 40)
+            let more: usize = kvt_link(t, line, u32(x), ptr::add(bytes, 40), 40)
+            out->append("${length},${more},${text},${kvt_underline_color(t, line, u32(x))}")
+        }
+    }
+    out->append("\n")
+}
+
+fn (t: Kvt).append_state(out: mut String) {
+    let s: KvtState = t.state_of()
+    out->append(
+        "${s.columns}x${s.rows} ${s.top_line - s.oldest_line} ${s.cursor_line - s.top_line},${s.cursor_column} ${s.cursor_shape} ${s.cursor_is_visible} ${s.is_alternate}",
+    )
+    for number in [_]u32([1, 5, 6, 25, 1000, 2004, 1049]) {
+        out->append(" ${kvt_has_mode(t, number)}")
+    }
+    out->append(" ${kvt_color(t, 1)} ${kvt_title(t, null, 0)} ${kvt_screen(t).told(s)}\n")
+}
+
+// What a window asks for.
+fn (t: Kvt).screen_of() String {
+    var out = ""
+    t.append_state(mut out)
+    let s: KvtState = t.state_of()
+    for y in 0..<s.rows {
+        t.append_line(s.top_line + u64(y), s.columns, mut out)
+    }
+    return out
+}
+
+// All that needs the lines above the screen, which the first of them makes: `first` says which that
+// is.
+fn (t: mut Kvt)->all_of(first: usize) String {
+    var out = ""
+    let s: KvtState = t.state_of()
+    let from = KvtPoint{ line: s.oldest_line, column: 0 }
+    let to = KvtPoint{ line: s.top_line + u64(s.rows) - 1, column: u64(s.columns) }
+    let whole = KvtSpan{ from: from, to: to, is_block: 0 }
+    var span: KvtSpan = whole
+    for i in 0..<15 {
+        match (first + i) % 15 {
+            0 => {
+                for line in from.line..=to.line {
+                    t.append_line(line, s.columns, mut out)
+                }
+            }
+            1 => {
+                testing::expect(kvt_dump(mut t, whole, KVT_DUMP_TEXT) >= 0)
+                out->append(t.text)
+            }
+            2 => {
+                testing::expect(kvt_dump(mut t, whole, KVT_DUMP_HTML) >= 0)
+                out->append(t.text)
+            }
+            3 => out->append("${kvt_select(t, from, to, KVT_UNIT_WORD, mut span)} ${span.told(s)}")
+            4 => {
+                let part: KvtColumns = kvt_span_columns(t, whole, from.line)
+                out->append("${part.from}-${part.to}")
+            }
+            5 => out->append("${kvt_find_before(t, "\u{4E8C}", to, mut span)} ${span.told(s)}")
+            6 => out->append("${kvt_find_after(t, "te", from, mut span)} ${span.told(s)}")
+            7 => out->append("${kvt_find_all(t, "x", null, 0)}")
+            8 => out->append("${told(kvt_prompt_before(t, to.line), s)}")
+            9 => out->append(t.command_of(s))
+            10 => out->append("${kvt_is_wrapped(t, from.line)}")
+            11 => out->append("${kvt_underline_color(t, from.line, 0)}")
+            12 => {
+                for x in 0..<s.columns {
+                    out->append("${kvt_cell_text(t, from.line, x, null, 0)},")
+                }
+            }
+            13 => {
+                for x in 0..<s.columns {
+                    out->append("${kvt_link(t, from.line, x, null, 0)},")
+                }
+            }
+            _ => out->append("${told(kvt_prompt_after(t, 0), s)}")
+        }
+        out->append("\n")
+    }
+    t.append_state(mut out)
+    return out
+}
+
+fn (t: Kvt).command_of(s: KvtState) String {
+    let nowhere = KvtPoint{ line: KVT_NO_LINE, column: 0 }
+    var command = KvtCommand{
+        prompt: nowhere,
+        input: nowhere,
+        output: KvtSpan{ from: nowhere, to: nowhere, is_block: 0 },
+        has_status: 0,
+        status: 0,
+        is_running: 0,
+    }
+    let place: Ptr<KvtCommand> = ptr::of(mut command)
+    let is_known: bool = kvt_last_command(t, place, 4 * COMMAND_WORDS)
+    return "${is_known} ${told(command.prompt.line, s)} ${told(command.input.line, s)} ${command.output.told(s)} ${command.has_status} ${command.status} ${command.is_running}"
+}
+
+fn (t: mut Kvt)->events_of() String {
+    var out = ""
+    for let kind = t->next_kind() {
+        let line: i64 = kvt_event_number(t, KVT_DETAIL_LINE)
+        out->append("${kind}")
+        if line >= 0 {
+            out->append(
+                "@${told(u64(line), t.state_of())},${kvt_event_number(t, KVT_DETAIL_COLUMN)}",
+            )
+        }
+        out->append(" ")
+    }
+    let count: usize = kvt_output(mut t, null, 0)
+    out->append("${t.output:?}")
+    kvt_output_sent(mut t, count)
+    return out
+}
+
+fn (t: mut Kvt)->next_kind() ?u32 {
+    let kind: u32 = kvt_next_event(mut t)
+    if kind == KVT_EVENT_NONE {
+        return null
+    }
+    return kind
+}
+
+// The rows of the screen, without the palette: what it changes is told by an event.
+fn (t: Kvt).rows_of() List<String> {
+    var out = List<String>.new()
+    lock mut t.deferred {
+        let terminal: kvt::Terminal = t.deferred->read()
+        for y in 0..<terminal.rows() {
+            var row = ""
+            for cell in terminal.cells(terminal.top_line() + y) {
+                let style: kvt::Style = terminal.style(cell)
+                row->append(
+                    "${text_of(terminal, cell)}|${cell.columns()},${style.fg},${style.bg},${style.line},${style.attrs},${terminal.link(cell) ?? ""};",
+                )
+            }
+            out->push(own row)
+        }
+    }
+    return out
+}
+
+test "a host sees the same as if all were read at once" {
+    var rng = random::PredictableGenerator.new(5)
+    var skips: usize = 0
+    var unchanged: usize = 0
+    for round in 0..<3_000 {
+        var options = KvtOptions{
+            columns: 1 + rng->below(u32(24)),
+            rows: 1 + rng->below(u32(6)),
+            scrollback_lines: 1 + u64(rng->below(u32(30))),
+            scrollback_bytes: 0,
+            sequence_bytes: 0,
+            flags: u64(rng->below(u32(5)) == 0),
+            image_bytes: 0,
+        }
+        let place: Ptr<KvtOptions> = ptr::of(mut options)
+        let made: ?Kvt = kvt_new(place, 4 * OPTIONS_WORDS)
+        let made_twin: ?Kvt = kvt_new(place, 4 * OPTIONS_WORDS)
+        if made == null || made_twin == null {
+            panic("no terminal")
+        }
+        var t: Kvt = own made
+        // Has read everything after each feed, as `plain`, whose lines have the same numbers.
+        var twin: Kvt = own made_twin
+        let lines: usize = if_zero(options.flags, usize(options.scrollback_lines))
+        var plain = kvt::Terminal.new(
+            kvt::Options{
+                columns: usize(options.columns),
+                rows: usize(options.rows),
+                scrollback_lines: lines,
+                ..
+            },
+        )
+        lock mut t.deferred {
+            t.deferred->raw_wait_early()
+        }
+        // Few kinds, so that much of the output is of the sort that waits.
+        var kinds = List<usize>.new()
+        for _ in 0..<(1 + rng->below(usize(6))) {
+            kinds->push(rng->below(PIECES.len()))
+        }
+        // The last look, the line at its top and what the rows were.
+        var look: u64 = 0
+        var look_top: u64 = 0
+        var looked = List<String>.new()
+        for _ in 0..<(1 + rng->below(usize(12))) {
+            var input = ""
+            for _ in 0..<rng->below(usize(150)) {
+                let kind: usize = kinds[rng->below(kinds.len())]
+                input->append(PIECES[kind])
+            }
+            // One of something else, so that what is wanted can lie far above the screen.
+            if rng->below(usize(2)) == 0 {
+                input = "${PIECES[rng->below(PIECES.len())]}${input}"
+            }
+            let bytes: []u8 = input.bytes()
+            var from: usize = 0
+            for from < bytes.len() {
+                let end: usize = math::min(bytes.len(), from + 1 + rng->below(usize(1_500)))
+                kvt_feed(mut t, input[from..<end])
+                kvt_feed(mut twin, input[from..<end])
+                plain->feed(input[from..<end])
+                kvt_look(mut twin)
+                from = end
+            }
+            let first: usize = rng->below(usize(15))
+            let place_now: usize = rng->below(usize(6))
+            if place_now < 3 {
+                expect_same(t.screen_of(), twin.screen_of(), round, input)
+                // It may say that a line has changed which has not, but never the other way.
+                let next_look: u64 = kvt_look(mut t)
+                let top: u64 = t.state_of().top_line
+                let rows: List<String> = twin.rows_of()
+                for y, row in rows {
+                    let line: u64 = top + u64(y)
+                    let is_known: bool = line >= look_top && line < look_top + u64(looked.len())
+                    if look != 0 && is_known && !kvt_has_changed(t, line, look) {
+                        unchanged += 1
+                        expect_same(row, looked[usize(line - look_top)], round, input)
+                    }
+                }
+                look = next_look
+                look_top = top
+                looked = own rows
+            } else if place_now == 3 {
+                expect_same(t->all_of(first), twin->all_of(first), round, input)
+                let s: KvtState = twin.state_of()
+                testing::expect(s.top_line == u64(plain.top_line()))
+                let oldest = KvtPoint{ line: s.oldest_line, column: 0 }
+                testing::expect(
+                    kvt_dump(
+                        mut twin,
+                        KvtSpan{ from: oldest, to: oldest, is_block: 0 },
+                        KVT_DUMP_ESCAPES,
+                    )
+                    >= 0,
+                )
+                testing::expect(twin.text == dump::escape_codes(plain.oldest_line(), plain))
+                skips += usize(t.state_of().top_line != s.top_line)
+            } else if place_now == 4 {
+                expect_same(t->events_of(), twin->events_of(), round, input)
+            } else if rng->below(usize(3)) == 0 {
+                let columns: u32 = 1 + rng->below(u32(24))
+                let rows: u32 = 1 + rng->below(u32(6))
+                let before: KvtPoint = KvtPoint{ line: t.state_of().cursor_line, column: 0 }
+                let before_twin: KvtPoint = KvtPoint{ line: twin.state_of().cursor_line, column: 0 }
+                // The twin's prompt is emptied, as the shell draws it again, so `plain` ends here.
+                kvt_resize(mut t, columns, rows)
+                kvt_resize(mut twin, columns, rows)
+                let after: KvtPoint = kvt_moved(t, before)
+                let after_twin: KvtPoint = kvt_moved(twin, before_twin)
+                testing::expect(after.column == after_twin.column)
+                expect_same(
+                    told(after.line, t.state_of()),
+                    told(after_twin.line, twin.state_of()),
+                    round,
+                    input,
+                )
+                expect_same(t->all_of(first), twin->all_of(first), round, input)
+                break
+            }
+        }
+        expect_same(t->events_of(), twin->events_of(), round, "")
+        expect_same(t->all_of(round % 15), twin->all_of(round % 15), round, "")
+    }
+    testing::expect(skips > 100)
+    testing::expect(unchanged > 500)
+}
+
+fn if_zero(flags: u64, lines: usize) usize {
+    if flags == 0 {
+        return lines
+    }
+    return 0
+}
+
+fn expect_same(got: String, want: String, round: usize, input: String) {
+    if got != want {
+        panic("${round} ${input:?}\n${want}\ngot\n${got}")
+    }
+}
+
+// Each function asks first, while the last lines still wait to be read.
+test "what asks for a line far above the screen gets it" {
+    let input = "\x1B]133;A\x07$ \x1B]133;B\x07ls\r\n\x1B]133;C\x07\x1B]8;;http://a/\x07\u{4E8C}\x1B]8;;\x07\r\n\x1B]133;D;3\x07\x1B]133;A\x07$ ${"plain text\r\n".repeat(5_000)}"
+    var plain = kvt::Terminal.new(kvt::Options{ .. })
+    plain->feed(input)
+    let last: u64 = u64(plain.cursor().at.line)
+    let made_twin: ?Kvt = kvt_new(null, 0)
+    if made_twin == null {
+        panic("no terminal")
+    }
+    var twin: Kvt = own made_twin
+    kvt_feed(mut twin, input)
+    let s: KvtState = twin.state_of()
+    testing::expect(s.oldest_line == 0 && s.cursor_line == last)
+    for i in 0..<6 {
+        let made: ?Kvt = kvt_new(null, 0)
+        if made == null {
+            panic("no terminal")
+        }
+        var t: Kvt = own made
+        lock mut t.deferred {
+            t.deferred->raw_wait_early()
+        }
+        kvt_feed(mut t, input[..<(input.len() - 1_200)])
+        kvt_feed(mut t, input[(input.len() - 1_200)..])
+        let end = KvtPoint{ line: last, column: 0 }
+        var span = KvtSpan{ from: end, to: end, is_block: 0 }
+        match i {
+            0 => testing::expect(kvt_prompt_before(t, 1) == 0)
+            1 => testing::expect(kvt_prompt_after(t, 0) == 2)
+            2 => testing::expect(t.command_of(s).starts_with("true "))
+            3 => testing::expect(kvt_link(t, 1, 0, null, 0) == 9)
+            4 => {
+                testing::expect(
+                    kvt_find_before(t, "\u{4E8C}", end, mut span) && span.from.line == 1,
+                )
+            }
+            _ => {
+                // The right half of a wide character is selected with the left one.
+                let start = KvtPoint{ line: 1, column: 0 }
+                let part: KvtColumns = kvt_span_columns(
+                    t,
+                    KvtSpan{ from: start, to: KvtPoint{ line: 1, column: 1 }, is_block: 0 },
+                    1,
+                )
+                testing::expect(part.from == 0 && part.to == 2)
+            }
+        }
+    }
+}
