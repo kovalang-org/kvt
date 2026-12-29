@@ -1,31 +1,59 @@
 import type { IEvent } from '@xterm/headless'
 
+type Subscription<T> = { listener: (value: T) => void }
+
 export class Emitter<T> {
-    private listeners?: ((value: T) => void)[]
+    private listeners?: Subscription<T>[]
     private disposed = false
     private change?: (active: boolean) => void
+    private delivery?: { next: number, end: number, value: T }
     constructor(change?: (active: boolean) => void) { this.change = change }
     get active(): boolean { return !!this.listeners?.length }
     readonly event: IEvent<T> = (listener) => {
-        if (!this.disposed && (this.listeners ??= []).push(listener) === 1) this.change?.(true)
-        let live = true
+        const entry = { listener }
+        if (!this.disposed && (this.listeners ??= []).push(entry) === 1) this.change?.(true)
         return { dispose: () => {
-            if (!live || !this.listeners) return
-            live = false
-            this.listeners.splice(this.listeners.indexOf(listener), 1)
-            if (!this.active) this.change?.(false)
+            const list = this.listeners
+            if (!list) return
+            const at = list.indexOf(entry)
+            if (at < 0) return
+            list.splice(at, 1)
+            const q = this.delivery
+            if (q && at < q.end) {
+                q.end--
+                if (at < q.next) q.next--
+            }
+            if (!list.length) {
+                this.listeners = undefined
+                this.change?.(false)
+            }
         } }
     }
     fire(value: T): void {
         const list = this.listeners
         if (!list) return
-        for (const listener of list.length > 1 ? list.slice() : list) {
-            try { listener(value) } catch (error) { setTimeout(() => { throw error }) }
+        if (this.delivery) {
+            this.finish()
+            return this.fire(value)
         }
+        if (list.length === 1) return this.call(list[0], value)
+        this.delivery = { next: 0, end: list.length, value }
+        this.finish()
+    }
+    // A nested fire finishes the previous event synchronously. Advance before calling out,
+    // and only visit subscriptions that were present when this delivery began.
+    private finish(): void {
+        const q = this.delivery!
+        while (q.next < q.end) this.call(this.listeners![q.next++], q.value)
+        this.delivery = undefined
+    }
+    private call({ listener }: Subscription<T>, value: T): void {
+        try { listener(value) } catch (error) { setTimeout(() => { throw error }) }
     }
     dispose(): void {
         this.disposed = true
         if (this.active) this.change?.(false)
+        if (this.delivery) this.delivery.end = 0
         this.listeners = undefined
     }
 }

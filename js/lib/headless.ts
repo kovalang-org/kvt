@@ -64,7 +64,7 @@ export class Terminal implements ITerminal {
     }
     private watch(kind: number, active: boolean): void {
         this.mask = active ? this.mask | kind : this.mask & ~kind
-        if (!this.core.failure) this.core.watch(this.mask)
+        if (!this.core.failure) this.core.watch(this.mask & 128 ? this.mask | 64 : this.mask)
         this.core.onEvents = this.mask ? events => this.flush(events) : undefined
     }
     private flush(mask: number): void {
@@ -203,10 +203,10 @@ export class Terminal implements ITerminal {
         const marks = this.marks ??= new Markers(this.core)
         if (!marks.list.length) {
             marks.rebase()
-            this.watch(64 | 128, true)
+            this.watch(128, true)
         }
         return marks.add(offset, () => {
-            if (this.marks === marks) this.watch(64 | 128, false)
+            if (this.marks === marks) this.watch(128, false)
         })
     }
     addMarker(offset: number): IMarker | undefined { return this.registerMarker(offset) }
@@ -217,6 +217,8 @@ export class Terminal implements ITerminal {
         const from = b.viewportY
         if (amount < 0 && !from) return
         b.scrollTo(from + amount, b === buffers.normal ? buffers.alternate : buffers.normal)
+        // A pinned viewport needs RIS notifications even without marker tracking.
+        this.watch(64, buffers.normal.isPinned)
         if (b.viewportY !== from) this.events.scroll.fire(b.viewportY)
     }
     scrollPages(amount: number): void { integers(amount); this.scrollLines(amount * (this.rows - 1)) }
@@ -242,8 +244,9 @@ export class Terminal implements ITerminal {
         // Reset replaces the buffer. Old markers remain valid objects, but no longer track output.
         if (this.marks) {
             this.marks = undefined
-            this.watch(64 | 128, false)
+            this.watch(128, false)
         }
+        if (this.mask & 64) this.watch(64, false)
         this.buffers?.normal.unpin()
         this.buffers?.alternate.unpin()
     }

@@ -126,6 +126,7 @@ export class Buffer implements IBuffer {
         if (this.followAfter !== undefined && this.active && this.core.top !== this.followAfter) this.unpin()
         return this.pinned === undefined ? this.baseY : Math.min(this.baseY, Math.max(0, this.pinned - this.oldest))
     }
+    get isPinned(): boolean { return this.pinned !== undefined }
     unpin(): void { this.pinned = this.followAfter = undefined }
     // User scrolling is shared, but the two buffers keep their own display positions.
     scrollTo(y: number, other: Buffer): void {
