@@ -287,3 +287,28 @@ test('handlers installed after disposal still fall through on an async false', a
     }
     assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
 })
+
+test('printing cannot revive a link whose last marker scrolled away, but OSC can reopen it', async () => {
+    async function probe(Terminal, id, read) {
+        const t = new Terminal({ allowProposedApi: true, cols: 20, rows: 5, scrollback: 7 })
+        const open = `\x1b]8;${id};a\x07`
+        await write(t, open + '\r\n'.repeat(2000))
+        const lines = () => t.markers.map(m => m.line)
+        const before = read && lines()
+        await write(t, 'after\r\n\x1b[A up')
+        const after = lines()
+        await write(t, open + 'new')
+        return [before, after, lines()]
+    }
+    for (const id of ['', 'id=x']) for (const read of [true, false]) {
+        assert.deepEqual(await probe(Local, id, read), await probe(xterm.Terminal, id, read))
+    }
+})
+
+test('the deferred link list grows with retained history', async () => {
+    const t = new Local({ allowProposedApi: true, cols: 2, rows: 2, scrollback: 100000 })
+    await write(t, '\x1b]8;;a\x07x\x1b]8;;\x07\r\n'.repeat(100000))
+    assert.equal(t.markers.length, 100000)
+    assert.equal(t.markers[0].line, 0)
+    assert.equal(t.markers.at(-1).line, 99999)
+})

@@ -90,13 +90,18 @@ export class Links {
     private current?: Set<Marker>
     private key?: string
     private count = 0
+    private core: Core
+    constructor(core: Core) { this.core = core }
+    finish(): void {
+        if (!this.current?.size) this.current = undefined
+    }
     open(key: string | undefined): void {
         this.key = key
         this.current = (this.key && this.named.get(this.key)) || new Set()
     }
     mark(line: number, create: () => Marker): void {
         // An unlimited stream of empty links need not advance the cursor or scroll.
-        if (this.count >= 65536) return
+        if (this.count >= 65536 && this.count >= 2 * (this.core.top - this.core.oldest + this.core.rows)) return
         const { current, key } = this
         if (!current) return
         for (const marker of current) if (marker.line === line) return

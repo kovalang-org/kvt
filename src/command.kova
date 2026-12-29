@@ -120,11 +120,19 @@ fn (s: mut Screen)->record_link(continued: bool, key: u64) {
     }
     let line: u32 = u32(s.head + s.y)
     let n: usize = s.link_marks.len()
-    if continued && s.link_marks[n - 4] == line {
+    // The link service removes the entry with its last marker. Further printing does not reopen it,
+    // even if the pen still contains the URL.
+    if (
+        continued
+        && (s.link_marks[n - 4] == line || usize(s.link_marks[n - 4]) < s.head - s.history)
+    ) {
         return
     }
-    if n >= 4 * 65536 {
-        s.link_marks = List<u32>.from(s.link_marks[(4 * 32768)..])
+    // A new link can be opened on every retained line. Keep twice that window so dropping a batch
+    // never cuts into such a stream, even with a large history.
+    let window: usize = max(32768, s.history + s.height)
+    if n / 8 >= window {
+        s.link_marks = List<u32>.from(s.link_marks[(n - 4 * window)..])
     }
     s.link_marks->append([line, u32(continued), u32(key & 0xFFFFFFFF), u32(key >> 32)])
 }

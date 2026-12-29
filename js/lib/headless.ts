@@ -307,7 +307,7 @@ export class Terminal implements ITerminal {
         const data = this.#core.linkMarks()
         if (!data.length) return
         if (!(this.#mask & 1024)) this.#watch(1024, true)
-        const links = this.#links ??= new Links()
+        const links = this.#links ??= new Links(this.#core)
         const cursor = this.#core.top - this.#core.oldest + this.#core.cursorY
         for (let i = 0; i < data.length; i += 4) {
             const key = data[i + 2] || data[i + 3] ? `${data[i + 2]}:${data[i + 3]}` : undefined
@@ -316,6 +316,7 @@ export class Terminal implements ITerminal {
             const line = this.#core.line(data[i]) - this.#core.oldest
             if (line >= 0) links.mark(line, () => this.#addMarker(line - cursor))
         }
+        links.finish()
     }
     #addMarker(offset: number) {
         const marks = this.#activeMarks
