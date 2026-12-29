@@ -266,9 +266,15 @@ export class Terminal implements ITerminal {
     #resize(cols: number, rows: number): void {
         const event = { cols, rows, colsChanged: cols !== this.#core.cols, rowsChanged: rows !== this.#core.rows }
         if (!(this.#mask & 1024)) this.#readLinks()
-        // The alternate buffer never reflows. Shrinking it pops rows below the cursor
-        // first, then trims any excess from the top of the circular list.
-        const trim = this.#altMarks && this.#core.isAlternate ? this.#core.cursorY + 1 - rows : 0
+        // The alternate buffer never reflows. Shrinking it pops rows below the cursor, and growing it
+        // with the cursor at the bottom takes back rows that scrolled off. The rest above is trimmed.
+        let trim = 0
+        if (this.#altMarks && this.#core.isAlternate) {
+            const { top, oldest, cursorY, rows: old } = this.#core
+            const above = top - oldest
+            trim = rows < old ? above + Math.max(0, cursorY + 1 - rows)
+                : above - (cursorY === old - 1 ? Math.min(above, rows - old) : 0)
+        }
         this.#keepViewport(() => this.#marks ? this.#marks.resize(cols, rows) : this.#core.resize(cols, rows))
         this.#altMarks?.rebase()
         if (trim > 0) this.#altMarks?.change(-1, trim)
@@ -359,6 +365,7 @@ export class Terminal implements ITerminal {
         if (!(this.#mask & 1024)) this.#readLinks()
         this.#core.clear()
         this.#marks?.rebase()
+        this.#altMarks?.rebase()
         // clear leaves user scrolling enabled; the pinned line is now at or above the top.
         this.#events.scroll.fire(0)
     }

@@ -187,3 +187,13 @@ test('an unpaired wide cell survives edits and resizes', async () => {
         }
     }
 })
+
+test('hyperlink markers follow alternate rows that scrolled off before a resize or a clear', async () => {
+    // Shrunk before its first use, the alternate buffer keeps rows above the screen.
+    const open = [['resize', 5, 3], '\x1b[?1049h\x1b[3;1H\n\n\x1b]8;;u\x07a\b']
+    for (const next of [['resize', 5, 2], ['resize', 6, 3], ['resize', 5, 4], ['resize', 5, 6], ['clear']]) {
+        await same({ cols: 5, rows: 5 }, ...open, next, '\x1b[L')
+        // Growing with the cursor higher up, xterm.js puts its screen past the end of its lines.
+        if (!(next[2] > 3)) await same({ cols: 5, rows: 5 }, ...open, '\x1b[2;1Hb', next, '\x1b[L')
+    }
+})
