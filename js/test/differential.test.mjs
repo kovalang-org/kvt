@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { generate, lostText, run } from '../tools/differential.mjs'
+import { generate, lostText, reduce, run } from '../tools/differential.mjs'
 
 test('seeded ASCII screens on an 80x24 terminal agree with xterm.js', async () => {
     for (let seed = 1; seed <= 8; seed++) {
@@ -13,7 +13,7 @@ test('count only the xterm.js zero-payload UTF-8 cut as lost text', async () => 
     for (const text of ['—', '。', '🀀']) {
         const bytes = Buffer.from(text)
         const ops = [bytes.subarray(0, -1), bytes.subarray(-1)]
-        assert.deepEqual((await lostText({ options: {}, ops }))?.ops, ops)
+        assert.deepEqual((await lostText({ options: {}, ops: [...ops, ...ops] }))?.ops, ops)
     }
     const bytes = Buffer.from('—')
     assert.equal(await lostText({ options: {}, ops: [bytes.slice(0, 1), bytes.slice(1)] }), undefined)
@@ -23,4 +23,26 @@ test('seeded small screens wrap and retain colors across writes', async () => {
     for (let seed = 1; seed <= 8; seed++) {
         assert.equal(await run(generate('colors', seed)), undefined, `seed ${seed}`)
     }
+})
+
+test('reduction keeps an essential byte cut and discards unrelated writes', async () => {
+    const ops = ['abc', Buffer.from([97, 226, 128]), Buffer.from([148, 98]), 'tail']
+    const small = await reduce({ options: { cols: 10, rows: 2 }, ops }, 'cursorX')
+    assert.deepEqual(small.ops, [Buffer.from([226, 128]), Buffer.from([148])])
+})
+
+test('only the text xterm.js keeps past a cut edge is accepted', async () => {
+    const accepted = new Set(), options = { cols: 13, rows: 3 }
+    const ops = ['\x1b[?1049h0123456789abc', ['resize', 8, 3], ['resize', 13, 3]]
+    assert.equal(await run({ options, ops }, { accepted }), undefined)
+    assert.deepEqual([...accepted], ['uncut'])
+    // A shift moves the kept text into the part both show: that is reported.
+    assert.equal((await run({ options, ops: [...ops, '\x1b[H\x1b[4P'] }))?.key, 'getChars')
+})
+
+test('only the markers of links are accepted', async () => {
+    const accepted = new Set()
+    const ops = [['registerMarker'], '\x1b]8;;https://example.org\x07x\x1b]8;;\x07\r\n', ['registerMarker']]
+    assert.equal(await run({ options: {}, ops }, { accepted }), undefined)
+    assert.deepEqual([...accepted], ['link markers'])
 })

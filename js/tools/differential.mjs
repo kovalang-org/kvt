@@ -19,7 +19,37 @@ const events = ['onBell', 'onBinary', 'onCursorMove', 'onData', 'onLineFeed', 'o
 export const screen = [...bufferProps, ...cellMethods, 'getLine', 'getCell', 'isWrapped', 'translateToString']
 const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners', 'parser', 'unicode']
 
-function compareBuffer(a, b, check) {
+// Where xterm.js doesn't wrap lines again, narrowing leaves them their old length and the text past
+// the edge; ours cuts them. Remember what each of its lines kept, by column, to accept that and nothing else.
+const describe = cell => JSON.stringify(cellMethods.map(key => cell[key]()))
+const blank = describe(new xterm.Terminal({ allowProposedApi: true }).buffer.normal.getLine(0).getCell(0))
+const uncut = new WeakMap()
+let watched = false
+
+function rememberUncut(term) {
+    for (const buffer of [term.buffer.normal, term.buffer.alternate]) {
+        for (let y = 0; y < buffer.length; y++) {
+            const line = buffer.getLine(y), kept = line._line
+            // Wrapping again moves cells between lines, so nothing remembered holds any more.
+            if (buffer._buffer._isReflowEnabled) uncut.delete(kept)
+            else if (line.length > term.cols) {
+                if (!watched) {
+                    // A line that scrolls out is used again for a new one.
+                    const proto = Object.getPrototypeOf(kept), copyFrom = proto.copyFrom
+                    proto.copyFrom = function (...args) {
+                        uncut.delete(this)
+                        return copyFrom.apply(this, args)
+                    }
+                    watched = true
+                }
+                if (!uncut.has(kept)) uncut.set(kept, new Map())
+                for (let x = term.cols; x < line.length; x++) uncut.get(kept).set(x, describe(line.getCell(x)))
+            }
+        }
+    }
+}
+
+function compareBuffer(a, b, cols, check, accept) {
     for (const key of bufferProps) check(key, a[key], b[key])
     const left = a.getNullCell(), right = b.getNullCell()
     function cells(c, d, y, x) {
@@ -34,11 +64,21 @@ function compareBuffer(a, b, check) {
             continue
         }
         check('isWrapped', l.isWrapped, r.isWrapped, y)
-        check('length', l.length, r.length, y)
+        const kept = uncut.get(l._line)
+        let end = Math.min(l.length, r.length)
+        if (kept && l.length > r.length && r.length === cols && kept.has(r.length)) accept('uncut')
+        else check('length', l.length, r.length, y)
         for (let x = 0; x < Math.min(l.length, r.length); x++) {
-            cells(l.getCell(x, left), r.getCell(x, right), y, x)
+            const c = l.getCell(x, left), d = r.getCell(x, right)
+            if (kept?.has(x) && describe(c) === kept.get(x) && describe(c) !== blank && describe(d) === blank) {
+                accept('uncut')
+                end = Math.min(end, x)
+            } else cells(c, d, y, x)
         }
-        for (const trim of [false, true]) check('translateToString', l.translateToString(trim), r.translateToString(trim), y)
+        if (end < l.length) {
+            // What is trimmed depends on the text past the edge.
+            check('translateToString', l.translateToString(false, 0, end), r.translateToString(false, 0, end), y)
+        } else for (const trim of [false, true]) check('translateToString', l.translateToString(trim), r.translateToString(trim), y)
     }
 }
 
@@ -123,8 +163,8 @@ function observe(term, listen, snapshotProps) {
     }
 }
 
-export async function run({ options, ops }, { reference = ops, only, skip = [], listeners = false, missing = new Set() } = {}) {
-    const opts = { allowProposedApi: true, ...options }
+export async function run({ options, ops }, { reference = ops, only, skip = [], listeners = false, missing = new Set(), accepted = new Set() } = {}) {
+    const opts = { allowProposedApi: true, logLevel: 'off', ...options }
     const ref = new xterm.Terminal(structuredClone(opts)), kvt = new Terminal(opts)
     const enabled = key => (!only || only.includes(key)) && !skip.includes(key)
     function available(name, obj = kvt) {
@@ -140,6 +180,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         return false
     }
     let difference, buffer
+    const accept = name => accepted.add(name)
     function check(key, expected, actual, y, x) {
         if (expected === actual || !enabled(key) || isDeepStrictEqual(expected, actual)) return
         difference = { key, buffer, y, x, expected, actual }
@@ -160,6 +201,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             const [left, right] = await Promise.allSettled([a.apply(reference[index]), b.apply(op)])
             if (right.status === 'rejected') return { key: 'kvt crashes', actual: String(right.reason) }
             if (left.status === 'rejected') return { key: 'xterm.js crashes', expected: String(left.reason) }
+            if (op[0] === 'resize') rememberUncut(ref)
             if (a.hooks.length || b.hooks.length) {
                 check('parser', a.hooks, b.hooks)
                 a.hooks.length = b.hooks.length = 0
@@ -181,7 +223,13 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             b.states.clear()
             for (const key of props) check(key, ref[key], kvt[key])
             for (const key of keys) if (ref.options[key] !== kvt.options[key]) check('options', [key, ref.options[key]], [key, kvt.options[key]])
-            if (markers) check('markers', a.markers(), b.markers())
+            if (markers) {
+                // xterm.js also lists the markers of its own hyperlinks.
+                const [list, registered] = a.markers()
+                const own = list.filter(([id]) => id >= 0)
+                if (own.length < list.length) accept('link markers')
+                check('markers', [own, registered], b.markers())
+            }
             if (!isDeepStrictEqual(a.log, b.log)) {
                 for (const name of listen) {
                     const matches = e => e[0] === name
@@ -193,7 +241,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             for (const name of buffers) {
                 if (name !== 'active' && ref.buffer[name] === ref.buffer.active && kvt.buffer[name] === kvt.buffer.active) continue
                 buffer = name
-                compareBuffer(ref.buffer[name], kvt.buffer[name], check)
+                compareBuffer(ref.buffer[name], kvt.buffer[name], ref.cols, check, accept)
                 buffer = undefined
             }
         }
@@ -209,7 +257,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
 // Delete contiguous chunks down to single operations, then single code points or bytes.
 async function shrink(items, fails) {
     for (let n = items.length; n; n = Math.floor(n / 2)) {
-        for (let i = 0; i + n <= items.length;) {
+        for (let i = 0; i < items.length;) {
             const less = items.slice(0, i).concat(items.slice(i + n))
             if (await fails(less)) items = less
             else i += n
@@ -219,33 +267,44 @@ async function shrink(items, fails) {
 }
 
 export async function reduce({ options, ops }, key, skip) {
-    const filter = { only: [key], skip, listeners: key === 'listeners' }
-    const fails = async ops => (await run({ options, ops }, filter))?.key === key
+    // Order failures require equal per-event streams. Don't reduce them to a
+    // missing event or changed payload. Crashes may need a listener installed.
+    const only = key.endsWith(' crashes') ? undefined : key === 'events' ? [key, ...events] : [key]
+    const filter = { only, skip, listeners: key === 'listeners' }
+    const fails = async (ops, opts = options) => (await run({ options: opts, ops }, filter))?.key === key
     ops = await shrink(ops, fails)
+    if (await fails(ops, {})) options = {}
+    else options = Object.fromEntries(await shrink(Object.entries(options), entries => fails(ops, Object.fromEntries(entries))))
+    // Prefer a readable string if the bug survives a change of decoder. Keep
+    // byte boundaries where the cut itself is essential to the reproduction.
     for (let i = 0; i < ops.length; i++) {
-        if (Array.isArray(ops[i])) continue
-        const pack = typeof ops[i] === 'string' ? chars => chars.join('') : bytes => Buffer.from(bytes)
-        ops[i] = pack(await shrink([...ops[i]], chars => fails(ops.with(i, pack(chars)))))
-    }
-    // Prefer readable repros, but only when the string decoder fails too.
-    for (let i = 0; i < ops.length; i++) {
-        if (!Buffer.isBuffer(ops[i])) continue
-        const text = ops[i].toString()
-        if (Buffer.from(text).equals(ops[i]) && await fails(ops.with(i, text))) ops[i] = text
-    }
-    // Adjacent writes often need no cut. Keep a boundary if the bug depends on it.
-    for (let i = 1; i < ops.length;) {
-        if (typeof ops[i - 1] === 'string' && typeof ops[i] === 'string') {
-            const joined = ops.toSpliced(i - 1, 2, ops[i - 1] + ops[i])
-            if (await fails(joined)) {
-                ops = joined
-                continue
-            }
+        if (Buffer.isBuffer(ops[i]) && isUtf8(ops[i])) {
+            const text = ops.with(i, ops[i].toString())
+            if (await fails(text)) ops = text
         }
-        i++
     }
-    ops = await shrink(ops, fails)
-    if ((await run({ options: {}, ops }, filter))?.key === key) options = {}
+    let before
+    do {
+        before = ops
+        for (let i = 1; i < ops.length;) {
+            if (typeof ops[i - 1] === 'string' && typeof ops[i] === 'string') {
+                const joined = ops.toSpliced(i - 1, 2, ops[i - 1] + ops[i])
+                if (await fails(joined)) {
+                    ops = joined
+                    continue
+                }
+            }
+            i++
+        }
+        for (let i = 0; i < ops.length; i++) {
+            if (Array.isArray(ops[i])) continue
+            const pack = typeof ops[i] === 'string' ? chars => chars.join('') : bytes => Buffer.from(bytes)
+            const chars = [...ops[i]]
+            const less = await shrink(chars, part => fails(ops.with(i, pack(part))))
+            if (less !== chars) ops = ops.with(i, pack(less))
+        }
+        ops = await shrink(ops, fails)
+    } while (before !== ops)
     return { options, ops }
 }
 
@@ -270,8 +329,10 @@ function* files(path, seed) {
 // missing byte. Verify the exact split in isolation and move ONLY the oracle's
 // cut before the character. The full original kvt run must then agree too.
 export async function lostText({ options, ops }, filter) {
+    let witness
+    const reference = ops.slice()
     for (let i = 1; i < ops.length; i++) {
-        const a = ops[i - 1], b = ops[i]
+        const a = reference[i - 1], b = ops[i]
         if (!(a instanceof Uint8Array && b instanceof Uint8Array) || a.at(-1) !== 0x80) continue
         const held = a.at(-2) >= 0xe0 ? 2 : 3
         const prefix = a.slice(-held)
@@ -283,9 +344,11 @@ export async function lostText({ options, ops }, filter) {
         const small = { options: {}, ops: [prefix, suffix] }
         const diff = await run(small, { only: ['cursorX'] })
         if (diff?.expected !== 0 || diff.actual <= 0) continue
-        const reference = ops.toSpliced(i - 1, 2, a.slice(0, -held), Buffer.concat([prefix, b]))
-        if (!await run({ options, ops }, { ...filter, reference })) return small
+        witness ??= small
+        reference[i - 1] = a.slice(0, -held)
+        reference[i] = Buffer.concat([prefix, b])
     }
+    if (witness && !await run({ options, ops }, { ...filter, reference })) return witness
 }
 
 // Overlap independent write timers, never operations on the same terminal.
@@ -293,7 +356,8 @@ export async function lostText({ options, ops }, filter) {
 async function* results(inputs, filter, batchSize) {
     let pending = []
     for (const [id, input] of inputs) {
-        pending.push(run(input, filter).then(diff => [id, input, diff]))
+        const accepted = new Set()
+        pending.push(run(input, { ...filter, accepted }).then(diff => [id, input, diff, accepted]))
         if (pending.length === batchSize) {
             yield* await Promise.all(pending)
             pending = []
@@ -313,6 +377,7 @@ async function main() {
         console.log(`node tools/differential.mjs --class ${classes} --seed 1 --cases 100
     --files FILE|DIR   instead, read a recording or all .in (80x25) and .unit (80x24) files
     --only getChars,getWidth   or --skip isWrapped,onScroll   filter observations
+    --skip events   exclude event comparisons; observations: ${fields}
     --only listeners   compare state during callbacks (enabled by default for --class listeners)
     --all   reduce every failing case and count identical repros (slow)
     --survey   count all failures by first difference instead of stopping to reduce one per class`)
@@ -329,14 +394,17 @@ async function main() {
         for (let i = 0; i < count; i++) yield [seed + i, generate(kind, seed + i)]
     }
     for (const kind of values.files ? ['files'] : values.class.split(',')) {
+        if (!values.files && !classes.includes(kind)) throw Error(`Unknown class ${kind}`)
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
+        const intended = { uncut: 0, 'link markers': 0 }
         let total = 0, crashes = 0, lost = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8
-        for await (const [id, input, diff] of results(inputs, filter, batchSize)) {
+        for await (const [id, input, diff, accepted] of results(inputs, filter, batchSize)) {
             total++
+            for (const name of accepted) intended[name]++
             if (!diff) continue
             if (diff.key === 'xterm.js crashes') {
                 crashes++
@@ -359,7 +427,8 @@ async function main() {
             if (!values.all && !values.survey && diff.key !== 'xterm.js crashes') break
         }
         for (const [label, hits] of repros) console.log(`${hits}×`, label)
-        console.log(kind, total, 'cases,', crashes, 'xterm.js crashes, xterm.js loses text:', lost, 'failures:', Object.fromEntries(failures))
+        console.log(kind, total, 'cases,', crashes, 'xterm.js crashes, xterm.js loses text:', lost,
+            'kept on purpose:', intended, 'failures:', Object.fromEntries(failures))
     }
     if (missing.size) console.log('Not available (skipped):', [...missing].sort().join(', '))
 }
