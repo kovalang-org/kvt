@@ -115,7 +115,9 @@ fn (t: mut Terminal)->marked_control(last: u8) {
             }
         }
         ' ' => {
-            if last == 'q' && first <= 6 {
+            if last == '@' || last == 'A' {
+                t->shift_region(t.left, count, last == 'A')
+            } else if last == 'q' && first <= 6 {
                 t.cursor_shape = u8(first)
             }
         }
@@ -131,9 +133,9 @@ fn (t: mut Terminal)->marked_control(last: u8) {
         }
         '\'' => {
             if last == '}' {
-                t->shift_region(count, true)
+                t->shift_region(t.screen.x, count, true)
             } else if last == '~' {
-                t->shift_region(count, false)
+                t->shift_region(t.screen.x, count, false)
             }
         }
         '$' => {

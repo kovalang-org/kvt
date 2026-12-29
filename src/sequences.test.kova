@@ -215,3 +215,8 @@ test "answers" {
     }
     testing::expect(t.replies.len() <= (Options{ .. }).sequence_bytes)
 }
+
+test "SL and SR shift from the left edge, not the cursor" {
+    expect_screen("abcd\r\nefgh\x1B[2 @", "cd|gh||1,4")
+    expect_screen("abcd\r\nefgh\x1B[ A", " abcd| efgh||1,4")
+}

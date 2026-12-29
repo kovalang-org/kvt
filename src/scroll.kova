@@ -73,16 +73,16 @@ fn (t: mut Terminal)->delete_characters(count: usize) {
     }
 }
 
-// Moves the columns from the cursor's to the right margin, in all rows of the region.
-fn (t: mut Terminal)->shift_region(count: usize, is_insertion: bool) {
+// SL and SR start at the left margin; DECIC and DECDC start at the cursor.
+fn (t: mut Terminal)->shift_region(x: usize, count: usize, is_insertion: bool) {
     if !t.is_in_region() {
         return
     }
     for y in t.top..<t.bottom {
         if is_insertion {
-            t->insert_columns(y, t.screen.x, t.right, count)
+            t->insert_columns(y, x, t.right, count)
         } else {
-            t->delete_columns(y, t.screen.x, t.right, count)
+            t->delete_columns(y, x, t.right, count)
         }
     }
     t.screen.is_wrapping = false
