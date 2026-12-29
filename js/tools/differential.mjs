@@ -41,6 +41,19 @@ const overflowed = new WeakSet()
     }
 }
 
+// With wraparound off, a wide character without room is dropped and leaves the one before it without its second
+// half. xterm.js clears that one when more text comes, but only if the text isn't in the same run.
+const cut = new WeakSet()
+{
+    const proto = Object.getPrototypeOf(new xterm.Terminal()._core._inputHandler), print = proto.print
+    proto.print = function (...args) {
+        const { x, y, ybase, lines } = this._activeBuffer, line = lines.get(ybase + y)
+        if (!this._coreService.decPrivateModes.wraparound && x && x === this._bufferService.cols - 1 &&
+            line.getWidth(x - 1) === 2 && line.getWidth(x)) cut.add(this)
+        return print.apply(this, args)
+    }
+}
+
 function compareBuffer(a, b, check) {
     for (const key of bufferProps) check(key, a[key], b[key])
     const left = a.getNullCell(), right = b.getNullCell()
@@ -368,6 +381,10 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             accept('wrapped past the scrollback')
             return
         }
+        if (cut.has(_inputHandler)) {
+            accept('cut after a dropped character')
+            return
+        }
         return difference
     } finally {
         ref.dispose()
@@ -520,7 +537,8 @@ async function main() {
         const failures = new Map()
         const repros = new Map()
         const intended = { 'fractional scrollback': 0, 'resize while printing': 0,
-            'disposed while switching screens': 0, 'wrapped past the scrollback': 0 }
+            'disposed while switching screens': 0, 'wrapped past the scrollback': 0,
+            'cut after a dropped character': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8
