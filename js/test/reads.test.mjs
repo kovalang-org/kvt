@@ -39,3 +39,17 @@ test('long Latin runs stop at wide cells and clusters, not at the scratch buffer
     assert.equal(line.translateToString(true, 1026, 2052), 'x'.repeat(1025) + 'e\u0301')
     t.dispose()
 })
+
+test('a held line follows its recycled slot; a held cell keeps its contents', async () => {
+    async function probe(Terminal, screen) {
+        const t = new Terminal({ allowProposedApi: true, cols: 3, rows: 2, scrollback: 1 })
+        await write(t, screen + 'abc\r\ndef')
+        const line = t.buffer.active.getLine(0), cell = line.getCell(0), seen = []
+        for (const text of ['\r\n1', '\r\né', '\r\n34567', '\r\nA', '\r\nB']) {
+            await write(t, text)
+            seen.push([line.translateToString(true), line.isWrapped, line.getCell(0).getChars(), cell.getChars()])
+        }
+        return seen
+    }
+    for (const screen of ['', '\x1b[?1049h']) assert.deepEqual(await probe(Terminal, screen), await probe(xterm.Terminal, screen))
+})

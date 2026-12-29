@@ -238,7 +238,15 @@ export class Core {
     }
 
     rawLine(line: number): number {
-        this.current()
+        const state = this.current()
+        // CircularList recycles the oldest line in a full buffer. A retained line follows
+        // that slot, while a cell already read from it remains a copy.
+        if (line < state.oldest && (line >= ALTERNATE) === state.isAlternate) {
+            const capacity = this.rows + (state.isAlternate ? 0 : this.options!.scrollback)
+            if (state.top - state.oldest + this.rows === capacity) {
+                line += Math.ceil((state.oldest - line) / capacity) * capacity
+            }
+        }
         const start = line < ALTERNATE ? this.normalOffset : this.alternateOffset + RAW_ALTERNATE
         // A stale handle must not address a line of the other screen.
         if (line < start) return 2 ** 31
