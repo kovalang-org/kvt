@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { generate, lostText, reduce, run } from '../tools/differential.mjs'
+import { generate, lostText, pastEdge, pastEdgeReport, reduce, run } from '../tools/differential.mjs'
 
 test('seeded ASCII screens on an 80x24 terminal agree with xterm.js', async () => {
     for (let seed = 1; seed <= 8; seed++) {
@@ -45,4 +45,14 @@ test('only the markers of links are accepted', async () => {
     const ops = [['registerMarker'], '\x1b]8;;https://example.org\x07x\x1b]8;;\x07\r\n', ['registerMarker']]
     assert.equal(await run({ options: {}, ops }, { accepted }), undefined)
     assert.deepEqual([...accepted], ['link markers'])
+})
+
+test('a cursor of xterm.js past the edge is accepted only if ours is at the edge', () => {
+    assert.equal(pastEdge(6, 5, 5), true)
+    for (const [expected, actual] of [[6, 1], [6, 4], [5, 4], [4, 5]]) assert.equal(pastEdge(expected, actual, 5), false)
+    assert.equal(pastEdgeReport('\x1b[1;7R', '\x1b[1;6R', 5), true)
+    assert.equal(pastEdgeReport('\x1b[?1;7R', '\x1b[?1;6R', 5), true)
+    assert.equal(pastEdgeReport('\x1b[1;7R', '\x1b[2;6R', 5), false)
+    assert.equal(pastEdgeReport('\x1b[?1;7R', '\x1b[1;6R', 5), false)
+    assert.equal(pastEdgeReport('\x1b[1;7R', '\x1b[1;5R', 5), false)
 })
