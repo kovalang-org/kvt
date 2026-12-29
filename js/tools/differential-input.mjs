@@ -9,7 +9,7 @@ const unicode = ['漢', '가', '😀', 'é', '\u0301', '🇵🇱', '❤️', '�
 
 const groups = ['ascii', 'widths', 'sequences', 'resize', 'colors', 'modes', 'events', 'listeners', 'markers', 'options']
 export const classes = [...groups, 'mixed', 'widths11', 'parser',
-    'viewport', 'reentry', 'windowops', 'badoptions', 'payloads', 'async', 'dispose']
+    'viewport', 'reentry', 'windowops', 'badoptions', 'payloads', 'async', 'dispose', 'waiting']
 
 // Not what a program would set. What is refused must be refused with the same error and leave the old value.
 const odd = [{ scrollback: 1.5 }, { scrollback: -1 }, { scrollback: 3 }, { tabStopWidth: 2.5 }, { tabStopWidth: 0 }, { tabStopWidth: 4 },
@@ -113,6 +113,8 @@ export function generate(kind, seed) {
                 ['options', { windowOptions: { [pick(windowOption)]: true, [pick(windowOption)]: true } }]])
             case 'badoptions': return pick([['options', pick(odd)], ['options', pick(odd)], ['resize', pick([5, 5.5, 0, -1]), pick([3, 3.5, 0])],
                 ['scrollLines', 0.5], ['registerMarker', 0.5], '\t', '\n\n', '\x1b[H\t\x1bH', ['reset']])
+            case 'waiting': return pick([...Array(4)].map(() => (pick(['line', color(), unicode.join(''), '\xff']) + '\r\n').repeat(rand(400)))
+                .concat(report(), report() + 'é\x9b6n' + mode() + report(), '\x1b[?1049h', '\x1b[?1049l', target(), [hook(['true', 'false'])], [['unhook', rand(4)]]))
             case 'payloads': return rand(4) ? sequencePieces() : pick([hook(['true', 'false', 'register', 'disposeSelf']), ['unhook', rand(4)]])
             case 'async': return pick([hook(answers), ['unhook', rand(4)], ['post', pick(['a', '\n', '漢'])], ['post', target()],
                 ['post', target() + 'b' + target()], ['settle']])
@@ -126,6 +128,9 @@ export function generate(kind, seed) {
     const ops = []
     // Without a listener or a look at anything until the end, other paths run.
     if (kind === 'viewport' && rand(2)) ops.push(['quiet'])
+    // With these listeners alone output can still wait.
+    if (kind === 'waiting') options.scrollback = rand(8)
+    if (kind === 'waiting') ops.push(['quiet', 'onBell', 'onData', 'onTitleChange', 'onBufferChange'].filter((_, i) => !i || rand(4)))
     if (kind === 'viewport') options.scrollback = 1 + rand(8)
     // The default object belongs to all terminals of xterm.js.
     if (kind === 'windowops') options.windowOptions = { setWinLines: !!rand(2) }

@@ -101,6 +101,13 @@ pub fn (d: mut Deferred)->read() mut Terminal in d {
     return d.terminal
 }
 
+// The same for a host that doesn't look at the lines, but takes an event out or handles a sequence:
+// it says nothing of whether they will be looked at.
+pub fn (d: mut Deferred)->settled() mut Terminal in d {
+    d->settle()
+    return d.terminal
+}
+
 // What makes an event or an answer never waits: `scan` lets nothing through that does. So these can
 // be taken without reading what waits, and `feed_waited` makes sure of it.
 pub fn (d: mut Deferred)->take_events() List<Event> {
@@ -115,8 +122,12 @@ pub fn (d: mut Deferred)->take_replies() String {
 fn (t: mut Terminal)->feed_waited(bytes: []u8, is_checked: bool) {
     let events: usize = t.events.len()
     let replies: usize = t.replies.len()
+    let pending: u32 = t.pending_events
     t->feed(bytes)
-    if is_checked && (t.events.len() != events || t.replies.len() != replies) {
+    if (
+        is_checked
+        && (t.events.len() != events || t.replies.len() != replies || t.pending_events != pending)
+    ) {
         panic("what makes an event or an answer waited")
     }
 }
@@ -124,18 +135,38 @@ fn (t: mut Terminal)->feed_waited(bytes: []u8, is_checked: bool) {
 pub fn (d: mut Deferred)->feed(bytes: []u8) {
     var i: usize = 0
     for i < bytes.len() {
-        if d.waiting.len() == 0 {
-            if !d->has_room() {
-                // Not in pieces: where they are cut decides when a sweep comes.
-                d.terminal->feed(bytes[i..])
-                return
-            }
-            if !(d->has_scrolled() && d.terminal.can_wait()) {
-                i += d->feed_now(bytes[i..])
-                continue
-            }
-        }
+        i += d->let_wait(bytes[i..])
+        let end: usize = i + d.count_now(bytes.len() - i)
+        d.terminal->feed(bytes[i..<end])
+        i = end
+    }
+}
+
+// As `Terminal.feed_to_hook`. What a handler or a listener is to be told of doesn't wait, so it
+// finds nothing waiting. All is read at once if lines or text by themselves are told of.
+pub fn (d: mut Deferred)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
+    // An event that `resume_hook` made is told of before more is read, also if there is no more.
+    if !h.lets_text_wait() || d.terminal.watches_text() || d.terminal.pending_events != 0 {
+        return d->settled()->feed_to_hook(bytes, mut h)
+    }
+    var i: usize = d.terminal.start_write(bytes, mut h)
+    for i < bytes.len() && h.kind == 0 {
+        i += d->let_wait(bytes[i..])
+        let end: usize = i + d.count_now(bytes.len() - i)
+        i += d.terminal->feed_on_to_hook(bytes[i..<end], mut h)
+    }
+    return i
+}
+
+// Lets the start of `bytes` wait, as far as it can, and returns how many that are. If not all, then
+// nothing waits any more, and the next byte is to be read at once.
+fn (d: mut Deferred)->let_wait(bytes: []u8) usize {
+    var i: usize = 0
+    for i < bytes.len() {
         let before: usize = d.waiting.len()
+        if before == 0 && !(d->has_room() && d->has_scrolled() && d.terminal.can_wait()) {
+            return i
+        }
         let count: usize = min(bytes.len() - i, d.limits.piece)
         if before == 0 {
             d->start_scan()
@@ -155,14 +186,13 @@ pub fn (d: mut Deferred)->feed(bytes: []u8) {
         let start: List<u8> = List<u8>.from(d.waiting[odd..<max(odd, before)])
         d.waiting->keep_first(odd)
         d->settle()
-        d.terminal->feed(start)
-        i += max(odd, before) - before
-        // At least the byte that can't wait.
-        i += d->feed_now(bytes[i..])
+        d.terminal->feed_waited(start, d.limits.is_checked)
         if odd < 2 * d.limits.piece {
             d.seen_top = d.terminal.screen.head
         }
+        return i + max(odd, before) - before
     }
+    return i
 }
 
 // The most that a byte of input adds to `Terminal.table_bytes`, for 100 KB or more.
@@ -191,16 +221,18 @@ fn (d: mut Deferred)->has_room() bool {
     return d.most >= d.limits.least_waiting
 }
 
-// Reads some of `bytes` at once, and returns how many.
-fn (d: mut Deferred)->feed_now(bytes: []u8) usize {
-    var piece: usize = d.limits.piece
-    if d.terminal.on_alternate {
-        // Nothing waits there, so it need not be looked at so often.
-        piece = PIECE
+// How many of `count` bytes to read at once after `let_wait`, before it is asked again.
+fn (d: Deferred).count_now(count: usize) usize {
+    if d.most < d.limits.least_waiting {
+        // Without room for any to wait, not in pieces: where they are cut decides when a sweep
+        // comes.
+        return count
     }
-    let end: usize = min(bytes.len(), piece)
-    d.terminal->feed(bytes[..<end])
-    return end
+    // Nothing waits on the alternate screen, so it need not be looked at so often.
+    if d.terminal.on_alternate {
+        return min(count, PIECE)
+    }
+    return min(count, d.limits.piece)
 }
 
 // Whether so many rows have scrolled away since the last look that more of them would be skipped.
@@ -241,7 +273,7 @@ fn (t: Terminal).can_wait() bool {
         t.parser.is_idle()
         && t.charsets.single == 0
         && !t.on_alternate
-        && t.watched == 0
+        && !t.watches_text()
         && t.top == 0
         && t.bottom == t.screen.height
         && !t.has_side_margins()
@@ -316,9 +348,11 @@ fn (d: mut Deferred)->scan() ?usize {
         var is_cut: bool = false
         var goes_home: bool = false
         var link: usize = 0
+        // Where this block's first such sequence starts. What follows it is scanned again after it.
+        var start: usize = end
         if stop != 0 {
             let bit: usize = math::trailing_zeros(stop)
-            var start: usize = i + bit
+            start = i + bit
             let escapes: u64 = b.esc & bits_below(bit)
             if escapes != 0 {
                 d.last_escape = i + 63 - math::leading_zeros(escapes)
@@ -326,6 +360,16 @@ fn (d: mut Deferred)->scan() ?usize {
             if is_sequence(bytes[d.last_escape..<start]) {
                 start = d.last_escape
             }
+            valid = bits_below(max(start, i) - i)
+        }
+        // Before the sequence, as a switch is read at once.
+        if check_c1 && (b.high & valid) != 0 {
+            odd = find_c1(bytes, i, start)
+            if odd != null {
+                valid &= bits_below(max(odd, i) - i)
+            }
+        }
+        if stop != 0 && odd == null {
             let rest: []u8 = bytes[start..]
             if rest.starts_with("\x1B]8;") {
                 d.is_in_link = true
@@ -353,14 +397,6 @@ fn (d: mut Deferred)->scan() ?usize {
             }
             if is_cut {
                 next = start
-            }
-            valid = bits_below(max(start, i) - i)
-        }
-        if check_c1 && (b.high & valid) != 0 {
-            let control: ?usize = find_c1(bytes, i, end)
-            if control != null && (odd == null || control < odd) {
-                odd = control
-                valid &= bits_below(max(control, i) - i)
             }
         }
         let lines: u64 = b.lines & valid

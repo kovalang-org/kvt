@@ -25,7 +25,7 @@ export js fn watched(t: mut Term, q: mut Input, bytes: []u8, allow_surrogates: b
     // InputText has already held back incomplete characters. Discard malformed bytes before they
     // can enter a payload, but keep literal surrogates from string writes.
     if !allow_surrogates {
-        let first: ?usize = utf8::index_of_invalid(bytes)
+        let first: ?usize = index_of_malformed(bytes)
         if first != null {
             var clean = List<u8>.from(bytes[..<first])
             var start: usize = first + 1
@@ -40,9 +40,32 @@ export js fn watched(t: mut Term, q: mut Input, bytes: []u8, allow_surrogates: b
     return t->observe(mut q, bytes, allow_surrogates)
 }
 
+// Most output is ASCII, which this passes over several times faster than `utf8::index_of_invalid`.
+fn index_of_malformed(bytes: []u8) ?usize {
+    var i: usize = 0
+    for i + 64 <= bytes.len() {
+        let block: []u8 = bytes[i..<(i + 64)]
+        let all: u8x16 = (
+            u8x16.load(block[0..<16])
+            | u8x16.load(block[16..<32])
+            | u8x16.load(block[32..<48])
+            | u8x16.load(block[48..<64])
+        )
+        if (all >= u8x16.filled(0x80)).any() {
+            break
+        }
+        i += 64
+    }
+    let bad: ?usize = utf8::index_of_invalid(bytes[i..])
+    if bad == null {
+        return null
+    }
+    return i + bad
+}
+
 fn (t: mut Term)->observe(q: mut Input, bytes: []u8, allow_surrogates: bool) u32 {
     t.inner->raw_allow_surrogates(allow_surrogates)
-    let n: usize = t.inner->read()->feed_to_hook(bytes, mut q.hooks)
+    let n: usize = t.inner->feed_to_hook(bytes, mut q.hooks)
     if q.hooks.kind != 0 {
         q.rest->clear()
         q.rest->append(bytes[n..])
@@ -56,8 +79,8 @@ export js fn watched_text(t: mut Term, q: mut Input, text: String) u32 {
 }
 
 export js fn resume(t: mut Term, q: mut Input, handled: bool) u32 {
-    t.inner->read()->resume_hook(mut q.hooks, handled)
-    q.at += t.inner->read()->feed_to_hook(q.rest[q.at..], mut q.hooks)
+    t.inner->settled()->resume_hook(mut q.hooks, handled)
+    q.at += t.inner->feed_to_hook(q.rest[q.at..], mut q.hooks)
     if q.hooks.kind == 0 {
         q.rest->clear()
     }
@@ -69,5 +92,5 @@ export js fn header(q: Input) List<u32> {
 }
 
 export js fn payload(t: mut Term, q: Input) List<u8> {
-    return List<u8>.from(t.inner->read().hook_payload(q.hooks).bytes())
+    return List<u8>.from(t.inner->settled().hook_payload(q.hooks).bytes())
 }

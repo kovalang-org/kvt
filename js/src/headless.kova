@@ -199,7 +199,7 @@ export js fn watch(t: mut Term, mask: u32) {
 }
 
 export js fn notification(t: mut Term) List<u8> {
-    let text: String = t.inner->read()->take_notification()
+    let text: String = t.inner->settled()->take_notification()
     return List<u8>.from(text.bytes())
 }
 

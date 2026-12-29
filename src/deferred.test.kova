@@ -555,6 +555,135 @@ test "what never waits" {
     testing::expect(d.waiting.len() == 0)
 }
 
+// Feeds all of `input` as a host with listeners and handlers does, and notes each stop: its kind,
+// what it is about, and the screen it finds.
+fn (d: mut Deferred)->feed_noting(input: []u8, h: mut Hooks, log: mut String) {
+    var i: usize = d->feed_to_hook(input, mut h)
+    for h.kind != 0 {
+        testing::expect(d.waiting.len() == 0)
+        let t: mut Terminal = mut d->settled()
+        log->append("${h.kind} ${t->take_notification():?} ${t.screen_state()}")
+        // Events have none.
+        if (h.kind & 0xFF) != 5 {
+            log->append(t.hook_payload(h))
+        }
+        t->resume_hook(mut h, i % 2 == 0)
+        i += d->feed_to_hook(input[i..], mut h)
+    }
+    testing::expect(i == input.len())
+}
+
+test "listeners and handlers are told the same, whether or not text waits" {
+    let told: [_]String = [
+        "\x07",
+        "\x1B]2;title\x07",
+        "\x1B[6n",
+        "\x1B[c",
+        "\x1B]133;A\x1B\\",
+        "\x1B]8;;a\x07b\x1B]8;;\x07",
+        "\x1BP$qm\x1B\\",
+        "\x1BP1$q\x7Fm\x7F\x7F\x1B\\",
+        "\x1B[?1049h",
+        "\x1B[?1049l",
+        "\x1Bc",
+        "\x1B[31m",
+        "\x1BM",
+        "\u{9B}6n",
+        "\u{E9}",
+        "\x1B[?1h",
+        "\x1B[?1l",
+    ]
+    var rng = random::PredictableGenerator.new(5)
+    var skips: usize = 0
+    for round in 0..<10_000 {
+        let options = Options{
+            columns: rng->below(usize(24)) + 1,
+            rows: rng->below(usize(5)) + 1,
+            scrollback_lines: rng->below(usize(12)),
+            xterm_js: true,
+            unicode: Unicode.V6,
+            ..
+        }
+        var input = ""
+        for _ in 0..<rng->below(usize(12)) {
+            let kind: String = SCROLLING[rng->below(SCROLLING.len())]
+            for _ in 0..<rng->below(usize(100)) {
+                append_piece(kind, mut rng, mut input)
+            }
+            // Several close together, as they share a block of `scan` then.
+            for _ in 0..<(1 + rng->below(usize(5))) {
+                input->append(told[rng->below(told.len())])
+            }
+        }
+        var direct = Deferred.new(Terminal.new(options))
+        direct.limits.unseen = usize.MAX
+        direct.limits.least_waiting = usize.MAX
+        var d = Deferred.new(Terminal.new(options))
+        d->raw_wait_early()
+        d.limits.piece = 1 + rng->below(usize(200))
+        var hooks = Hooks.new()
+        var direct_hooks = Hooks.new()
+        // All that lets text wait, and at times what doesn't.
+        var mask: u32 = u32(rng->below(usize(8))) | (WATCH_BUFFER * u32(rng->below(usize(2))))
+        if rng->below(usize(8)) == 0 {
+            mask |= WATCH_FEED
+        }
+        d->read()->watch(mask)
+        direct->read()->watch(mask)
+        let wanted: [_]u32 = [133, 2, 8]
+        for i, id in wanted {
+            if rng->below(usize(2 + 3 * i)) == 0 {
+                hooks->watch(OSC_HOOK, id, true)
+                direct_hooks->watch(OSC_HOOK, id, true)
+            }
+        }
+        if rng->below(usize(2)) == 0 {
+            let id: u32 = (u32('$') << 8) | u32('q')
+            hooks->watch(DCS_HOOK, id, true)
+            direct_hooks->watch(DCS_HOOK, id, true)
+        }
+        if rng->below(usize(8)) == 0 {
+            hooks->watch(CSI_HOOK, u32('m'), true)
+            direct_hooks->watch(CSI_HOOK, u32('m'), true)
+        }
+        var log = ""
+        var want = ""
+        var from: usize = 0
+        for from < input.len() {
+            let end: usize = min(input.len(), from + 1 + rng->below(usize(1_500)))
+            d->feed_noting(input.bytes()[from..<end], mut hooks, mut log)
+            direct->feed_noting(input.bytes()[from..<end], mut direct_hooks, mut want)
+            from = end
+        }
+        testing::expect(direct.waiting.len() == 0)
+        log->append(d->read()->state_without_numbers())
+        want->append(direct->read()->state_without_numbers())
+        if log != want {
+            panic("${round} ${options.columns}x${options.rows}+${options.scrollback_lines} ${mask} ${input:?}\n${want}\ngot\n${log}")
+        }
+        skips += usize(d.terminal.top_line() < direct.terminal.top_line())
+    }
+    testing::expect(skips > 500)
+}
+
+test "what a handler lets through at the end of a write is told of at once" {
+    var d = Deferred.new(Terminal.new(Options{ rows: 2, scrollback_lines: 2, xterm_js: true, .. }))
+    d->raw_wait_early()
+    d->read()->watch(WATCH_TITLE)
+    var hooks = Hooks.new()
+    hooks->watch(OSC_HOOK, 2, true)
+    for rest in ["", "x\r\n"] {
+        let input: String = "\x1B]2;title\x07${rest}"
+        let taken: usize = d->feed_to_hook(input, mut hooks)
+        testing::expect(hooks.kind == OSC_HOOK)
+        d->settled()->resume_hook(mut hooks, false)
+        testing::expect(d->feed_to_hook(input.bytes()[taken..], mut hooks) == 0)
+        testing::expect(hooks.kind == (5 | (WATCH_TITLE << 8)))
+        d->settled()->resume_hook(mut hooks, true)
+        testing::expect(d->feed_to_hook(rest, mut hooks) == rest.len())
+    }
+}
+
 fn one_column(_: u32, _: u32) u32 {
     return 2
 }

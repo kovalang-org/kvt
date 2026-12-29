@@ -3,7 +3,7 @@ import std::math
 // A checkpoint is a point from which ordinary feeding does everything observable. Nothing is
 // retained by the terminal: if none is found it feeds the whole piece.
 fn (t: mut Terminal)->redraw(bytes: []u8) usize {
-    if !t.is_plain || t.watched != 0 || t.js.infer_wrap {
+    if !t.is_plain || t.watches_text() || t.js.infer_wrap {
         return 0
     }
     let s: mut Screen = mut t.screen

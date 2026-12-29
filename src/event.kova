@@ -72,6 +72,12 @@ const WATCH_SCROLL: u32 = 16
 const WATCH_BUFFER: u32 = 32
 const WATCH_RESET: u32 = 64
 
+// Whether someone is to be told of what text and line feeds do. The others come from sequences of
+// their own, but for the bell.
+fn (t: Terminal).watches_text() bool {
+    return (t.watched & ~(WATCH_BELL | WATCH_TITLE | WATCH_DATA | WATCH_BUFFER)) != 0
+}
+
 pub fn (t: mut Terminal)->watch(mask: u32) {
     t.watched = mask
 }

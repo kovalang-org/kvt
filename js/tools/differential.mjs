@@ -287,7 +287,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
     }
     try {
         const quiet = ops[0]?.[0] === 'quiet'
-        const listen = quiet ? [] : events.filter(name => (name === 'onDispose' || available(name, name === 'onBufferChange' ? kvt.buffer : kvt))
+        const listen = quiet ? ops[0].slice(1) : events.filter(name => (name === 'onDispose' || available(name, name === 'onBufferChange' ? kvt.buffer : kvt))
             && !skip.includes('events') && !skip.includes(name) && (listeners || enabled('events') || enabled(name)))
         const props = ['cols', 'rows', 'modes'].filter(name => available(name))
         const capture = listeners && enabled('listeners') ? props : undefined
