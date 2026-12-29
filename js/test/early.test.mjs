@@ -25,6 +25,7 @@ test('links have the same markers whether or not output waits', async () => {
         'a link that starts in what is skipped': lines(500, i => `a ${i}`) + open('id=x', 'b') + lines(1500, i => `b ${i}`),
         'a link before SGR 0': lines(500, i => `a ${i}`) + open('', 'b') + '\x1b[4m\x1b[m' + lines(1500, i => `b ${i}`),
         'nothing written on the lines': open('', 'a') + lines(2000, () => ''),
+        'a link whose lines are all gone before more is printed': open('id=x', 'a') + 'L' + '\r\n'.repeat(100) + lines(2000, i => `line ${i}`),
         'text that wraps': lines(1000, i => `${open(i % 3 ? 'id=x' : '', i % 2)}${'w'.repeat(i % 50)}`),
     }
     for (const [name, output] of Object.entries(outputs)) for (const start of ['', open('', 's') + 's', open('id=x', 'a') + 's\r\n']) {

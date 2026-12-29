@@ -613,9 +613,24 @@ fn (d: mut Deferred)->skip(least_bytes: usize) usize {
         return 0
     }
     let cut: Cut = d.rows.cuts[i - 1]
+    if d.terminal.js.link_markers && d.has_link_at(cut) {
+        return 0
+    }
     d->bring_pen(cut)
     d.terminal.screen->move_to(d.terminal.screen.height - 1, 0)
     return cut.at
+}
+
+// Whether a link is open at `cut`. Its marks can't be skipped: once those it has are gone from the
+// scrollback it gets no more, and only reading tells when that was.
+fn (d: Deferred).has_link_at(cut: Cut) bool {
+    if cut.link == 0 {
+        return (d.terminal.extended.attrs & LINK) != 0
+    }
+    let text: []u8 = d.waiting[(cut.link + 3)..]
+    let body: String = String.over(text[..<text_length(text, text.len())])
+    let start: ?usize = body.index_of(";")
+    return start != null && start + 1 < body.len()
 }
 
 // Changes the pen from that at the start of `waiting` to that at `cut`.
