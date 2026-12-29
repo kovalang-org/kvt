@@ -180,7 +180,7 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
         let end: usize = i + min(PIECE, bytes.len() - i)
         for i < end && t.pending_events == 0 {
             if t.parser.state == State.Ground && t.parser.needed == 0 {
-                i = t->feed_ground(bytes[..<end], i, h.short != 0)
+                i = t->feed_ground(bytes[..<end], i, h.short != 0, t.watched != 0)
             } else if t.parser.is_in_text() {
                 i = t.parser->feed_text(bytes[..<end], i)
             }

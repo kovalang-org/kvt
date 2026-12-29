@@ -1,0 +1,14 @@
+import std::testing
+
+test "only an observing feed stops the ground loop for a pending notification" {
+    var t = Terminal.new(Options{ xterm_js: true, .. })
+    t->watch(WATCH_BELL)
+    t->feed("\x07")
+    testing::expect(t->feed_ground("abc", 0, false, false) == 3)
+    var hooks = Hooks.new()
+    testing::expect(t->feed_to_hook("def", mut hooks) == 0)
+    testing::expect(hooks.kind == (5 | (WATCH_BELL << 8)))
+    t->resume_hook(mut hooks, true)
+    testing::expect(t->feed_to_hook("def", mut hooks) == 3)
+    testing::expect(t.line_text(0) == "abcdef")
+}

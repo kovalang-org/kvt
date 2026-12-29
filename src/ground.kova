@@ -5,9 +5,14 @@
 const MAX_DIGITS: usize = 18
 
 // Reads from `from` on, in the ground state, up to the first byte that has to go through `step`.
-fn (t: mut Terminal)->feed_ground(bytes: []u8, from: usize, stop_at_escape: bool) usize {
+fn (t: mut Terminal)->feed_ground(
+    bytes: []u8,
+    from: usize,
+    stop_at_escape: bool,
+    observe: bool,
+) usize {
     var i: usize = from
-    for i < bytes.len() && t.pending_events == 0 {
+    for i < bytes.len() && (!observe || t.pending_events == 0) {
         let byte: u8 = bytes[i]
         if (byte -% 0x20) < 0x5F {
             if !t.is_plain {
