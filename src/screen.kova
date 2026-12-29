@@ -164,15 +164,15 @@ fn (s: mut Screen)->move_to(y: usize, x: usize) {
 // Moves the rows above `bottom` up. The top row goes to the scrollback; the oldest row's cells are
 // used again for the new one when the scrollback is full.
 fn (s: mut Screen)->scroll_up(bottom: usize, fill: Cell) {
-    let row: Row
+    let slot: u32
     if s.held == s.scrollback || s.held > s.history {
-        row = s.rows[(s.head -% s.held) & (s.rows.len() - 1)]
+        slot = s.rows[(s.head -% s.held) & (s.rows.len() - 1)].slot
     } else {
         if s.held + s.height == s.rows.len() {
             s->grow()
         }
         s.held += 1
-        row = Row{ slot: s->new_slot(), .. }
+        slot = s->new_slot()
     }
     if s.history < s.scrollback {
         s.history += 1
@@ -186,8 +186,11 @@ fn (s: mut Screen)->scroll_up(bottom: usize, fill: Cell) {
     if bottom != s.height {
         s->shift_down(bottom - 1, s.height)
     }
-    s->row(bottom - 1).* = row
-    s->blank(bottom - 1, fill)
+    // Written whole instead of by `blank`, which would find the row again: 6% of a scroll.
+    s->row(bottom - 1).* = Row{ slot: slot, .. }
+    if fill.bits != 0 {
+        s->fill(bottom - 1, 0, s.columns, fill)
+    }
     s->move_to_row(s.y)
 }
 

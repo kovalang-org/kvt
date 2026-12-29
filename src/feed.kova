@@ -21,7 +21,7 @@ fn (t: mut Terminal)->feed_piece(bytes: []u8) {
             let wrapped: bool = t.screen.is_wrapping
             if linked {
                 let room: usize = t.screen.columns - t.screen.x * usize(!wrapped)
-                end = i + text_length(bytes[i..], room)
+                end = i + ascii_run(bytes[i..<min(i + room, bytes.len())])
             }
             let next: usize = t->feed_ground(bytes[..<end], i, false, false)
             if linked && next > i {

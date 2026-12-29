@@ -350,7 +350,7 @@ fn (t: mut Terminal)->feed_text(bytes: []u8, from: usize) usize {
         if p.pending_c2 {
             return from
         }
-        let i: usize = from + text_length(bytes[from..], bytes.len() - from)
+        let i: usize = from + ascii_run(bytes[from..])
         p->add_text(bytes[from..<i])
         return i
     }
@@ -495,4 +495,23 @@ fn (t: mut Terminal)->paint_code(bytes: []u8, from: usize) usize {
         t.extended = extra
     }
     return end
+}
+
+// How much printable ASCII `text` starts with. Apart from `text_length`, whose one caller is the
+// print loop: with a second one it is no longer inlined there, which cost htop 4%.
+fn ascii_run(text: []u8) usize {
+    let first: u8x16 = u8x16.filled(0x20)
+    let count: u8x16 = u8x16.filled(0x5F)
+    var n: usize = 0
+    for n + 16 <= text.len() {
+        let end: ?usize = ((u8x16.load(text[n..<(n + 16)]) -% first) >= count).first()
+        if end != null {
+            return n + end
+        }
+        n += 16
+    }
+    for n < text.len() && (text[n] -% 0x20) < 0x5F {
+        n += 1
+    }
+    return n
 }
