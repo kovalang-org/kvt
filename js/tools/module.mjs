@@ -1,6 +1,10 @@
 // Turns the module `kova build` writes, which loads its wasm beside itself and takes a promise to,
-// into one that holds the wasm and is there at once, as `new Terminal()` has to be.
+// into one that holds the wasm, packed, and is there at once, as `new Terminal()` has to be.
 import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { deflateRawSync } from 'node:zlib'
+
+const inflate = fileURLToPath(new URL('../lib/inflate.ts', import.meta.url))
 
 export function syncModule(folder, bytes) {
     let text = fs.readFileSync(`${folder}/app.js`, 'utf8')
@@ -43,13 +47,16 @@ export function syncModule(folder, bytes) {
     }
 
     view(Type, at, count) {`)
-    const wasm = withRoom(bytes).toString('base64')
-    return `${text}
-const $wasm = "${wasm}";
+    const wasm = withRoom(bytes)
+    return `import { inflate } from ${JSON.stringify(inflate)};
+${text}
+const $wasm = "${deflateRawSync(wasm, { level: 9 }).toString('base64')}";
 
 function $compile() {
-    return $module ??= new WebAssembly.Module(
-        globalThis.Buffer ? Buffer.from($wasm, "base64") : Uint8Array.from(atob($wasm), (c) => c.charCodeAt(0)));
+    if ($module) return $module;
+    const packed = globalThis.Buffer ? Buffer.from($wasm, "base64") : Uint8Array.from(atob($wasm), (c) => c.charCodeAt(0));
+    const zlib = globalThis.process?.getBuiltinModule?.("node:zlib");
+    return $module = new WebAssembly.Module(zlib ? zlib.inflateRawSync(packed) : inflate(packed, ${wasm.length}));
 }
 `
 }

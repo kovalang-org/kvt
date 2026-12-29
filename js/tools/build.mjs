@@ -17,7 +17,7 @@ fs.writeFileSync(`${wasm}/module.d.ts`,
 const bundle = (outfile, early) => build({
     entryPoints: [`${root}lib/headless.cts`],
     outfile,
-    bundle: true, format: 'cjs', target: 'es2022', logLevel: 'warning',
+    bundle: true, minify: true, format: 'cjs', target: 'es2022', logLevel: 'warning',
     alias: { '#kvt': `${wasm}/module.js` },
     define: { WAIT_EARLY: String(early) },
 })
