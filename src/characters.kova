@@ -2,38 +2,58 @@
 import kvt::width
 
 struct Decoded {
+    // Zero if broken or incomplete: leave it to `step`.
     code_point: u32,
-    // Its bytes; 0 where the text is broken or ends too soon, and `step` has to read it.
     length: usize,
 }
 
-// The first character of `text`, which is outside ASCII.
+// The callers check the lead and length. Zero on a bad continuation. A triple still needs
+// valid_triple unless its width check already excludes overlong encodings and surrogates.
+fn decode_triple(lead: u32, bytes: []u8) u32 {
+    let second: u32 = u32(bytes[1]) ^ 0x80
+    let third: u32 = u32(bytes[2]) ^ 0x80
+    if (second | third) >= 0x40 {
+        return 0
+    }
+    return ((lead & 15) << 12) | (second << 6) | third
+}
+
+fn valid_triple(cp: u32) bool {
+    return cp >= 0x800 && (cp >> 11) != 0x1B
+}
+
+fn decode_pair(lead: u32, byte: u8) u32 {
+    let second: u32 = u32(byte) ^ 0x80
+    if second >= 64 {
+        return 0
+    }
+    return ((lead & 31) << 6) | second
+}
+
+fn decode_four(lead: u32, bytes: []u8) u32 {
+    let second: u32 = u32(bytes[1]) ^ 0x80
+    let third: u32 = u32(bytes[2]) ^ 0x80
+    let fourth: u32 = u32(bytes[3]) ^ 0x80
+    let cp: u32 = ((lead & 7) << 18) | (second << 12) | (third << 6) | fourth
+    if (second | third | fourth) >= 64 || (cp -% 0x10000) >= 0x100000 {
+        return 0
+    }
+    return cp
+}
+
 fn decode_first(text: []u8) Decoded {
     let lead: u32 = u32(text[0])
-    if lead < 0xE0 {
-        if lead >= 0xC2 && text.len() >= 2 {
-            let second: u32 = u32(text[1]) ^ 0x80
-            if second < 0x40 {
-                return Decoded{ code_point: ((lead & 0x1F) << 6) | second, length: 2 }
-            }
+    if (lead -% 0xE0) < 16 && text.len() >= 3 {
+        let cp: u32 = decode_triple(lead, text[..<3])
+        if valid_triple(cp) {
+            return Decoded{ code_point: cp, length: 3 }
         }
-    } else if lead < 0xF0 {
-        if text.len() >= 3 {
-            let second: u32 = u32(text[1]) ^ 0x80
-            let third: u32 = u32(text[2]) ^ 0x80
-            let code_point: u32 = ((lead & 0xF) << 12) | (second << 6) | third
-            if (second | third) < 0x40 && code_point >= 0x800 && (code_point >> 11) != 0x1B {
-                return Decoded{ code_point: code_point, length: 3 }
-            }
-        }
-    } else if lead < 0xF5 && text.len() >= 4 {
-        let second: u32 = u32(text[1]) ^ 0x80
-        let third: u32 = u32(text[2]) ^ 0x80
-        let fourth: u32 = u32(text[3]) ^ 0x80
-        let code_point: u32 = ((lead & 7) << 18) | (second << 12) | (third << 6) | fourth
-        if (second | third | fourth) < 0x40 && code_point >= 0x10000 && code_point < 0x110000 {
-            return Decoded{ code_point: code_point, length: 4 }
-        }
+    }
+    if (lead -% 0xC2) < 30 && text.len() >= 2 {
+        return Decoded{ code_point: decode_pair(lead, text[1]), length: 2 }
+    }
+    if (lead -% 0xF0) < 5 && text.len() >= 4 {
+        return Decoded{ code_point: decode_four(lead, text[..<4]), length: 4 }
     }
     return Decoded{ code_point: 0, length: 0 }
 }
@@ -74,9 +94,10 @@ fn (t: mut Terminal)->print_characters(bytes: []u8, from: usize) usize {
         }
     }
     let one: Decoded = decode_first(bytes[from..])
-    if one.length != 0 {
-        t->take_character(one.code_point)
+    if one.code_point == 0 {
+        return from
     }
+    t->take_character(one.code_point)
     return from + one.length
 }
 
@@ -110,26 +131,62 @@ fn write_characters(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Wri
             preceding = 2
             continue
         }
-        let one: Decoded = decode_first(text[i..])
-        if one.length == 0 {
+        let lead: u32 = u32(text[i])
+        let one: Decoded
+        if (lead -% 0xE0) < 16 {
+            let after: usize = i + 3
+            if after > text.len() {
+                break
+            }
+            let cp: u32 = decode_triple(lead, text[i..<after])
+            if is_wide(cp) {
+                if n + 2 > cells.len() {
+                    break
+                }
+                cells[n].bits = u64(cp) | WIDE | base
+                cells[n + 1].bits = SECOND_HALF | base
+                has_wide = true
+                preceding = 4
+                n += 2
+                i = after
+                continue
+            }
+            if !valid_triple(cp) {
+                break
+            }
+            one = Decoded{ code_point: cp, length: 3 }
+        } else if (lead -% 0xC2) < 30 {
+            if i + 2 > text.len() {
+                break
+            }
+            let cp: u32 = decode_pair(lead, text[i + 1])
+            // Letters from Latin, Greek and Cyrillic. Stop before each set of marks.
+            if (cp -% 0xAF) < 0x251 || (cp -% 0x370) < 0x113 {
+                cells[n].bits = u64(cp) | base
+                i += 2
+                n += 1
+                preceding = 2
+                continue
+            }
+            one = Decoded{ code_point: cp, length: 2 }
+        } else if (lead -% 0xF0) < 5 && i + 4 <= text.len() {
+            one = Decoded{ code_point: decode_four(lead, text[i..<(i + 4)]), length: 4 }
+        } else {
+            break
+        }
+        if one.code_point == 0 {
             break
         }
         let columns: usize
-        // The built-in rules agree on unified ideographs and Hangul syllables: always wide, never
-        // joining. Avoid the table lookups and the choice of rule altogether.
-        if (one.code_point -% 0x4E00) < 0x5200 || (one.code_point -% 0xAC00) < 0x2BA4 {
-            columns = 2
-        } else {
-            match rule {
-                Unicode.Kvt => {
-                    let kind: u8 = width::properties(one.code_point)
-                    if width::may_join(kind) && (i == 0 || !width::joins_only_joined(kind)) {
-                        break
-                    }
-                    columns = width::columns(kind)
+        match rule {
+            Unicode.Kvt => {
+                let kind: u8 = width::properties(one.code_point)
+                if width::may_join(kind) && (i == 0 || !width::joins_only_joined(kind)) {
+                    break
                 }
-                _ => columns = width::xterm(one.code_point, rule.is_v11())
+                columns = width::columns(kind)
             }
+            _ => columns = width::xterm(one.code_point, rule.is_v11())
         }
         if columns == 2 {
             if n + 2 > cells.len() {
@@ -150,4 +207,16 @@ fn write_characters(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Wri
         i += one.length
     }
     return Written{ length: i, columns: n, has_wide: has_wide, preceding: preceding }
+}
+
+// All three built-in rules agree on these non-joining BMP characters. Intersecting two byte masks
+// avoids a branch each time Japanese switches between kana, Han and punctuation. Bit 0: complete
+// pages of ideographs, Yi and Hangul. Bits 1, 2 and 3: the parts of pages 30 (kana and
+// punctuation), FF (fullwidth) and D7 (last Hangul syllables) that are wide. Only the low nibble
+// matters; '0' and '@' have disjoint high bits.
+const PAGES: String = "0000000000000000000000000000000000000000000000002001111111111111111111111111101111111111111111111111111111111111111111111111111111111111111111111111111111111111111100000000111111111111111111111111111111111111111111180000000000000000000000000000000001100004"
+const OFFSET: String = "KOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOMMMMMMMMMMMMMMMMMMMMMMMOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKIIIIKKKKKKKKKCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+
+fn is_wide(cp: u32) bool {
+    return (PAGES[usize(cp >> 8)] & OFFSET[usize(cp & 255)]) != 0
 }
