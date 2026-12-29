@@ -66,3 +66,28 @@ test('operations on a cropped wide cluster stay inside the row', async () => {
         ['\x1b[b'], ['\u0301'], [4], [4, '\x1b[3GX'], ['\r\n', 2], ['\r\n', 2, 6], ['\r\n', 4, 2, 6]
     ]) assert.deepEqual(await read(Terminal, steps), await read(xterm.Terminal, steps), JSON.stringify(steps))
 })
+
+test('with no wrap, overflow clamps the cursor before dropping a wide glyph', async () => {
+    for (const [first, next, cursor, lead, last] of [
+        ['01234', '5界', 5, '4', '5'],
+        ['界界界', 'A', 6, '界', 'A'],
+        ['界界界', '界', 5, '界', ''],
+        ['界界界', '\x1b[6GA', 6, '', 'A']
+    ]) {
+        const t = new Terminal({ allowProposedApi: true, cols: 6 })
+        const write = text => new Promise(done => t.write(text, done))
+        await write('\x1b[?7l' + first)
+        const b = t.buffer.active
+        const before = b.cursorX
+        let moves = 0
+        t.onCursorMove(() => moves++)
+        await write(next)
+        assert.equal(b.cursorX, cursor)
+        assert.equal(moves, Number(before !== cursor))
+        const line = b.getLine(0)
+        assert.equal(line.getCell(4).getChars(), lead)
+        assert.equal(line.getCell(5).getChars(), last)
+        assert.equal(line.getCell(5).getWidth(), 1)
+        t.dispose()
+    }
+})

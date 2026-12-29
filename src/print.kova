@@ -39,6 +39,21 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
         t.screen.x = min(t.screen.x, end - 1)
     }
     if t.screen.x + columns > end {
+        if !is_wrapped && t.options.xterm_js {
+            // xterm.js first clamps the cursor, then drops a wide character that won't fit. A
+            // remaining placeholder becomes a blank.
+            let base: Cell = t->base()
+            let s: mut Screen = mut t.screen
+            if s.is_wrapping {
+                if s.cell(s.y, s.x).is_second_half() {
+                    s->fill(s.y, s.x, s.x + 1, base)
+                }
+                s.is_wrapping = false
+            } else {
+                s->split(s.y, s.x, base)
+            }
+            return
+        }
         if !is_wrapped || end - t.first_column() < columns {
             return
         }
@@ -60,7 +75,11 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
     let base: Cell = t->base()
     let s: mut Screen = mut t.screen
     let x: usize = s.x
-    s->mend(s.y, x, x + columns, base)
+    // With wrap disabled the cursor can still be one past the row. In xterm.js that is not a cut
+    // through the glyph ending there, even though the next narrow character lands on its last cell.
+    if !s.is_wrapping || !s.mends_with_pen {
+        s->mend(s.y, x, x + columns, base)
+    }
     let at: Place = s.line
     s->prepare(at, x, x + columns)
     let line: mut []Cell = mut s.pages[at.page][at.start..<(at.start + s.columns)]
