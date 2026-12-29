@@ -78,7 +78,9 @@ fn (t: mut Terminal)->restore_cursor() {
         t.charsets = saved.charsets
     }
     var pen: Style = saved.pen
-    pen.attrs = (pen.attrs & ~LINK) | (t.pen.attrs & LINK)
+    if !t.options.xterm_js {
+        pen.attrs = (pen.attrs & ~LINK) | (t.pen.attrs & LINK)
+    }
     t->change_pen(pen)
     t->update_plain()
 }
@@ -279,13 +281,10 @@ fn (t: mut Terminal)->clear_tabs(which: usize) {
 
 // LF, VT and FF.
 fn (t: mut Terminal)->new_line() {
-    t.pending_events |= t.watched & WATCH_FEED
-    if t.options.xterm_js && t.screen.y + 1 < t.screen.height && t.screen.y + 1 != t.bottom {
-        t.screen->row(t.screen.y + 1).flags &= ~CONTINUES
-    }
-    t->line_feed()
-    if t.js.infer_wrap {
-        t->infer_wrap()
+    if t.options.xterm_js {
+        t->feed_as_xterm_js()
+    } else {
+        t->line_feed()
     }
     if (t.modes & NEWLINE) != 0 {
         t->carriage_return()

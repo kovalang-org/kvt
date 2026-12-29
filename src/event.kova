@@ -104,9 +104,39 @@ pub fn (t: mut Terminal)->take_splice() List<i32> {
     return List<i32>.from(rows)
 }
 
+// Scroll listeners run before LF clamps a pending wrap to the last column.
+fn (t: mut Terminal)->feed_as_xterm_js() {
+    if (
+        (t.watched & WATCH_SCROLL) != 0
+        && t.screen.is_wrapping
+        && t.screen.x != 0
+        && t.screen.y + 1 == t.bottom
+        && (t.modes & NEWLINE) == 0
+    ) {
+        t->line_feed()
+        t.screen.is_wrapping = true
+        t.after_event = AfterEvent.LineFeed
+        return
+    }
+    t.pending_events |= t.watched & WATCH_FEED
+    if t.screen.y + 1 < t.screen.height && t.screen.y + 1 != t.bottom {
+        t.screen->row(t.screen.y + 1).flags &= ~CONTINUES
+    }
+    t->line_feed()
+    if t.js.infer_wrap {
+        t->infer_wrap()
+    }
+}
+
 // xterm.js calls scroll listeners inside some actions, before they finish.
 enum AfterEvent {
     Done,
+    LineFeed,
+    Modes {
+        restore: bool,
+        is_on: bool,
+        first: usize,
+    },
     Print {
         content: u32,
         columns: usize,
@@ -122,6 +152,19 @@ fn (t: mut Terminal)->finish_event() {
     t.after_event = AfterEvent.Done
     match next {
         AfterEvent.Done => {}
+        AfterEvent.LineFeed => {
+            t.screen.is_wrapping = false
+            if t.js.infer_wrap {
+                t->infer_wrap()
+            }
+            t.pending_events |= t.watched & WATCH_FEED
+        }
+        AfterEvent.Modes => {
+            if next.restore {
+                t->restore_cursor()
+            }
+            t->change_modes_from(next.is_on, true, next.first)
+        }
         AfterEvent.Print => t->put_repeated(next.content, next.columns, next.count)
         AfterEvent.Erase => t->scroll_for_erase(next.rows)
     }

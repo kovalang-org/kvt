@@ -218,7 +218,7 @@ export class Terminal implements ITerminal {
         if (!b.baseY && !b.cursorY) return
         this.core.clear()
         this.marks?.rebase()
-        b.viewportY = 0
+        // clear leaves user scrolling enabled; the pinned line is now at or above the top.
         this.events.scroll.fire(0)
     }
     private forgetBuffer(): void {

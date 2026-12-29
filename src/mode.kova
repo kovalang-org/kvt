@@ -110,10 +110,22 @@ fn (t: mut Terminal)->set_mode(bit: u32, is_on: bool) {
 }
 
 fn (t: mut Terminal)->change_modes(is_on: bool, is_private: bool) {
-    for i in 0..<min(t.parser.count, MAX_PARAMETERS) {
+    t->change_modes_from(is_on, is_private, 0)
+}
+
+fn (t: mut Terminal)->change_modes_from(is_on: bool, is_private: bool, first: usize) {
+    for i in first..<min(t.parser.count, MAX_PARAMETERS) {
         let number: usize = t.parser.number(i, 0)
         let bit: u32 = mode_bit(number, is_private)
         if t.options.xterm_js && t->change_as_xterm_js(number, is_on, is_private) {
+            if t.pending_events != 0 {
+                t.after_event = AfterEvent.Modes{
+                    restore: number == 1049 && !is_on,
+                    is_on: is_on,
+                    first: i + 1,
+                }
+                return
+            }
             continue
         }
         if (bit & MOUSE) != 0 {
@@ -340,7 +352,7 @@ fn (t: mut Terminal)->change_as_xterm_js(number: usize, is_on: bool, is_private:
             return true
         }
         5, 67, 69, 1001, 1005, 1007, 1015, 1035, 2031 => return true
-        1047 => {
+        47, 1047 => {
             t->show_screen(is_on)
             return true
         }
@@ -349,7 +361,7 @@ fn (t: mut Terminal)->change_as_xterm_js(number: usize, is_on: bool, is_private:
                 t->save_cursor()
             }
             t->show_screen(is_on)
-            if !is_on {
+            if !is_on && t.pending_events == 0 {
                 t->restore_cursor()
             }
             return true

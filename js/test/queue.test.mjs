@@ -135,3 +135,16 @@ test('onScroll sees each blank continuation and every row scrolled by ED 2, not 
     assert.deepEqual(calls, [[1, 0, ''], [2, 1, ''], [3, 1, '']])
     assert.equal(b.baseY, 0)
 })
+
+test('listeners see scrolling before LF clamps a full line and before DECRST restores the cursor', async () => {
+    const t = new Terminal({ allowProposedApi: true, rows: 2, cols: 3 })
+    const seen = []
+    t.onScroll(() => seen.push(['scroll', t.buffer.active.cursorX]))
+    t.onLineFeed(() => seen.push(['lf', t.buffer.active.cursorX]))
+    t.buffer.onBufferChange(b => seen.push([b.type, b.cursorX, t.modes.wraparoundMode]))
+    await new Promise(done => t.write('abcdef\n\x1b[?1049h\rX\x1b[?1049;7l', done))
+    assert.deepEqual(seen, [['scroll', 3], ['lf', 2], ['scroll', 2], ['alternate', 2, true],
+        ['scroll', 1], ['normal', 1, true]])
+    assert.equal(t.buffer.normal.cursorX, 2)
+    assert.equal(t.modes.wraparoundMode, false)
+})

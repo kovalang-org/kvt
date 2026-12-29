@@ -28,6 +28,10 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
         } else {
             t->wrap()
         }
+        if t.pending_events != 0 {
+            t.after_event = AfterEvent.Print{ content: content, columns: columns, count: 1 }
+            return
+        }
     }
     var end: usize = t.right_edge()
     if t.screen.x + columns > end {
@@ -44,11 +48,11 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
         } else {
             t->wrap()
         }
+        if t.pending_events != 0 {
+            t.after_event = AfterEvent.Print{ content: content, columns: columns, count: 1 }
+            return
+        }
         end = t.right_edge()
-    }
-    if t.pending_events != 0 {
-        t.after_event = AfterEvent.Print{ content: content, columns: columns, count: 1 }
-        return
     }
     if (t.modes & INSERT) != 0 {
         t->insert_columns(t.screen.y, t.screen.x, end, columns)
