@@ -6,7 +6,7 @@ import { Terminal } from '../dist/headless.mjs'
 import { parseArgs, isDeepStrictEqual } from 'node:util'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { classes, generate, random } from './differential-input.mjs'
+import { classes, generate, random, targets } from './differential-input.mjs'
 export { generate }
 
 const cellMethods = `getChars getWidth getCode getFgColorMode getBgColorMode getFgColor getBgColor
@@ -17,7 +17,7 @@ const events = ['onBell', 'onBinary', 'onCursorMove', 'onData', 'onLineFeed', 'o
     'onResize', 'onScroll', 'onTitleChange', 'onBufferChange', 'onDispose']
 
 export const screen = [...bufferProps, ...cellMethods, 'getLine', 'getCell', 'isWrapped', 'translateToString']
-const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners', 'parser', 'unicode']
+const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners', 'parser', 'unicode', 'throws', 'callback', 'reentry']
 
 // Where xterm.js doesn't wrap lines again, narrowing leaves them their old length and the text past
 // the edge; ours cuts them. Remember what each of its lines kept, by column, to accept that and nothing else.
@@ -121,7 +121,7 @@ function write(term, method, args) {
     })
 }
 
-function observe(term, listen, snapshotProps) {
+function observe(term, listen, snapshotProps, options) {
     const log = [], registered = [], states = new Map(), hooks = []
     function record(name, value) {
         log.push([name, value])
@@ -135,13 +135,73 @@ function observe(term, listen, snapshotProps) {
         if (name === 'onBufferChange') term.buffer.onBufferChange(b => record(name, b.type))
         else term[name](value => record(name, value))
     }
+    const tagged = [], handlers = []
+    let queued = 0
+    const wait = () => new Promise(resolve => setTimeout(resolve, 0))
+    const side = { crash: undefined }
+    // Written without waiting: what follows runs before the data is parsed.
+    function post(data) {
+        const id = queued++
+        const pending = { reject(error) { side.crash ??= error } }
+        writing.run(pending, () => term.write(data, () => {
+            log.push(['callback', id])
+        }))
+    }
+    function act(name, self) {
+        switch (name) {
+            case 'add': on(self.event, 'none'); break
+            case 'disposeSelf': self.disposable?.dispose(); break
+            case 'disposeOther': tagged.find(t => t !== self && !t.gone)?.off(); break
+            case 'input': term.input('z', false); break
+            case 'resize': term.resize(term.cols === 7 ? 9 : 7, term.rows); break
+            case 'scroll': term.scrollLines(-1); break
+            case 'write': post('w'); break
+            case 'dispose': term.dispose()
+        }
+    }
+    function on(event, name) {
+        const id = tagged.length, self = { event, uses: 0, off() { self.gone = true; self.disposable?.dispose() } }
+        tagged.push(self)
+        const source = event === 'onBufferChange' ? term.buffer : term
+        self.disposable = source[event](value => {
+            log.push(['reentry', event, id, event === 'onBufferChange' ? value.type : value])
+            // Twice, so that a nested event meets the listener again, but ends.
+            if (self.uses++ < 2) act(name, self)
+            log.push(['reentry', event, id, 'end'])
+        })
+    }
+    function hook(index, answer) {
+        const [kind, id] = targets[index], self = {}, number = handlers.length
+        handlers.push(self)
+        self.disposable = term.parser[`register${kind}Handler`](id, (...data) => {
+            log.push(['parser', number, term.buffer.active.cursorX, structuredClone(data)])
+            if (answer === 'register' && handlers.length < 8) hook(index, 'false')
+            else act(answer, self)
+            const result = answer.endsWith('true')
+            const done = () => { log.push(['parser', number, 'done']); return result }
+            if (answer.startsWith('async')) return Promise.resolve().then(done)
+            if (answer.startsWith('timer')) return new Promise(resolve => setTimeout(() => resolve(done()), 0))
+            return result
+        })
+    }
     return {
+        side,
         log, states, hooks,
         markers() {
             // IDs are process-global. Compare identity and creation order within this terminal.
             return [term.markers.map(m => [registered.indexOf(m), m.line, m.isDisposed]), registered.map(m => m && [m.line, m.isDisposed])]
         },
         async apply(op) {
+            if (!Array.isArray(op) || op[0] === 'writeln') return this.call(op)
+            try {
+                // xterm.js throws the error of an event listener of its own again from a timer.
+                const pending = { reject(error) { log.push(['throws', `later: ${String(error).split('\n')[0]}`]) } }
+                await writing.run(pending, () => this.call(op))
+            } catch (error) {
+                log.push(['throws', String(error)])
+            }
+        },
+        async call(op) {
             const [method, ...args] = Array.isArray(op) ? op : ['write', op]
             switch (method) {
                 case 'write': case 'writeln': return write(term, method, args)
@@ -161,7 +221,22 @@ function observe(term, listen, snapshotProps) {
                     }
                     break
                 }
-                case 'options': term.options = structuredClone(args[0]); break
+                case 'options': term.options = structuredClone(args[0]); return wait()
+                case 'windowOption': if (options.windowOptions) term.options.windowOptions[args[0]] = args[1]; break
+                case 'quiet': break
+                case 'post': post(args[0]); break
+                case 'on': on(...args); break
+                case 'off': tagged[args[0]]?.off(); break
+                case 'hook': hook(...args); break
+                case 'unhook': handlers[args[0]]?.disposable.dispose(); break
+                case 'settle':
+                    // Done once nothing has happened for some turns of the timers.
+                    for (let still = 0; still < 6; still++) {
+                        const before = log.length
+                        await wait()
+                        if (log.length !== before) still = 0
+                    }
+                    break
                 case 'registerMarker': {
                     const marker = term.registerMarker(...args)
                     const id = registered.push(marker) - 1
@@ -181,7 +256,7 @@ const broken = term => [term.buffer.active, term.buffer.normal].some(b => b.base
 
 export async function run({ options, ops }, { reference = ops, only, skip = [], listeners = false, missing = new Set(), accepted = new Set() } = {}) {
     const opts = { allowProposedApi: true, logLevel: 'off', ...options }
-    const ref = new xterm.Terminal(structuredClone(opts)), kvt = new Terminal(opts)
+    const ref = new xterm.Terminal(structuredClone(opts)), kvt = new Terminal(structuredClone(opts))
     const enabled = key => (!only || only.includes(key)) && !skip.includes(key)
     function available(name, obj = kvt) {
         try {
@@ -195,6 +270,9 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         missing.add(name)
         return false
     }
+    // Also of a resize that a listener does.
+    ref.onResize(() => rememberUncut(ref))
+    void ref.buffer // Made at the first look, which warns if that is after dispose().
     let difference, buffer
     const accept = name => accepted.add(name)
     function check(key, expected, actual, y, x) {
@@ -203,21 +281,26 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         throw difference
     }
     try {
-        const listen = events.filter(name => (name === 'onDispose' || available(name, name === 'onBufferChange' ? kvt.buffer : kvt))
+        const quiet = ops[0]?.[0] === 'quiet'
+        const listen = quiet ? [] : events.filter(name => (name === 'onDispose' || available(name, name === 'onBufferChange' ? kvt.buffer : kvt))
             && !skip.includes('events') && !skip.includes(name) && (listeners || enabled('events') || enabled(name)))
         const props = ['cols', 'rows', 'modes'].filter(name => available(name))
         const capture = listeners && enabled('listeners') ? props : undefined
-        const a = observe(ref, listen, capture), b = observe(kvt, listen, capture)
+        const a = observe(ref, listen, capture, opts), b = observe(kvt, listen, capture, opts)
         const keys = available('options') ? Object.keys(ref.options).filter(key => available(key, kvt.options)) : []
         const buffers = !screen.some(enabled) ? [] : ['active', 'normal', 'alternate'].filter(name => available(name, kvt.buffer))
-        const markers = available('markers')
+        // A look at the markers makes ours keep track of lines.
+        const text = ops.map(op => Array.isArray(op) ? '' : op.toString()).join('')
+        const markers = (text.includes(']8;') || ops.some(op => op[0] === 'registerMarker')) && available('markers')
         const unicode = available('unicode')
         for (const [index, op] of ops.entries()) {
-            if (Array.isArray(op) && op[0] !== 'disposeMarker' && !available(op[0])) continue
+            if (Array.isArray(op) && op[0] in xterm.Terminal.prototype && !available(op[0])) continue
             const [left, right] = await Promise.allSettled([a.apply(reference[index]), b.apply(op)])
             if (right.status === 'rejected') return { key: 'kvt crashes', actual: String(right.reason) }
             if (left.status === 'rejected') return { key: 'xterm.js crashes', expected: String(left.reason) }
-            if (op[0] === 'resize') rememberUncut(ref)
+            if (b.side.crash) return { key: 'kvt crashes', actual: String(b.side.crash) }
+            if (a.side.crash) return { key: 'xterm.js crashes', expected: String(a.side.crash) }
+            if (quiet && index < ops.length - 1) continue
             if (a.hooks.length || b.hooks.length) {
                 check('parser', a.hooks, b.hooks)
                 a.hooks.length = b.hooks.length = 0
@@ -263,7 +346,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
                     accept('cursor past edge')
                     reply[1] = replies[i][1]
                 }
-                for (const name of listen) {
+                for (const name of new Set([...a.log, ...b.log].map(e => e[0]))) {
                     const matches = e => e[0] === name
                     check(name, a.log.filter(matches), b.log.filter(matches))
                 }
@@ -278,7 +361,8 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             }
         }
     } catch (error) {
-        if (error !== difference) throw error
+        // Reading a disposed terminal can throw.
+        if (error !== difference) return { key: 'kvt crashes', actual: String(error.stack).slice(0, 300) }
         return broken(ref) ? { ...difference, key: 'xterm.js breaks its buffer', field: difference.key } : difference
     } finally {
         ref.dispose()

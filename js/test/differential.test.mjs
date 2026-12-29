@@ -70,3 +70,9 @@ test('the move of a cursor past the edge is accepted, a missing move elsewhere i
     assert.deepEqual([...accepted], ['cursor past edge'])
     assert.equal((await run({ options, ops: ['12345\x1b[0m\u0301\u0301'] }))?.key, 'cursorX')
 })
+
+test('seeded async handlers and scrolled viewports agree with xterm.js', async () => {
+    for (const kind of ['async', 'viewport']) {
+        for (let seed = 1; seed <= 8; seed++) assert.equal(await run(generate(kind, seed)), undefined, `${kind} ${seed}`)
+    }
+})

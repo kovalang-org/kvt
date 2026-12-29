@@ -8,7 +8,28 @@ const text = ['a', ' xy', 'ABCD', '0123456789', '\r\n']
 const unicode = ['漢', '가', '😀', 'é', '\u0301', '🇵🇱', '❤️', '👩‍💻', '가', '\u200d', 'Ａ', '界界界']
 
 const groups = ['ascii', 'widths', 'sequences', 'resize', 'colors', 'modes', 'events', 'listeners', 'markers', 'options']
-export const classes = [...groups, 'mixed', 'widths11', 'parser']
+export const classes = [...groups, 'mixed', 'widths11', 'parser',
+    'viewport', 'reentry', 'windowops', 'badoptions', 'payloads', 'async', 'dispose']
+
+// Not what a program would set. What is refused must be refused with the same error and leave the old value.
+const odd = [{ scrollback: 1.5 }, { scrollback: -1 }, { scrollback: 3 }, { tabStopWidth: 2.5 }, { tabStopWidth: 0 }, { tabStopWidth: 4 },
+    { lineHeight: 0.5 }, { lineHeight: 1.5 }, { fontSize: 12.5 }, { cursorWidth: 1.7 }, { cursorWidth: 0 }, { cursorStyle: 'x' },
+    { cursorStyle: null }, { cursorStyle: 'bar' }, { minimumContrastRatio: 30 }, { minimumContrastRatio: 4.56 }, { scrollSensitivity: 0 },
+    { fastScrollSensitivity: -1 }, { fontWeight: 1.5 }, { fontWeight: 'x' }, { fontWeight: 1001 }, { cols: 5 }, { rows: 5.5 },
+    { wordSeparator: null }, { windowsPty: null }, { theme: null }, { convertEol: 1 }, { scrollback: '4' }]
+const reports = [11, 13, 14, '14;2', 15, 16, 18, 19, 20, 21, 22, '22;1', 23, '23;2']
+const windowOption = ['getWinSizeChars', 'getWinSizePixels', 'getCellSizePixels', 'getWinPosition', 'getWinState',
+    'getScreenSizeChars', 'getScreenSizePixels', 'getIconTitle', 'getWinTitle', 'pushTitle', 'popTitle']
+const listened = ['onBell', 'onData', 'onLineFeed', 'onScroll', 'onResize', 'onTitleChange', 'onCursorMove', 'onWriteParsed', 'onBufferChange']
+const acts = ['none', 'none', 'add', 'disposeSelf', 'disposeOther', 'input', 'resize', 'scroll', 'write']
+const answers = ['true', 'false', 'async true', 'async false', 'timer true', 'timer false']
+const payload = ['abc', 'x;y', '\x7f', '\ud83d', '\udc00', '😀', 'é', '漢', '\x80', '1']
+const malformed = [[0xff], [0xc3], [0xe2, 0x82], [0xed, 0xa0, 0x80], [0xc0, 0x80], [0xf5, 0x80], [0x80], [0xf0, 0x9f]]
+
+// What handlers are registered for: kind, identifier, and a sequence that reaches them.
+export const targets = [['Csi', { final: 'm' }, '\x1b[1;4:3m'], ['Csi', { prefix: '?', final: 'h' }, '\x1b[?2004h'], ['Esc', { final: 'D' }, '\x1bD'],
+    ['Osc', 2, '\x1b]2;title\x07'], ['Osc', 777, '\x1b]777;a;b\x1b\\'], ['Dcs', { intermediates: '$', final: 'q' }, '\x1bP$qm\x1b\\'],
+    ['Dcs', { intermediates: '+', final: 'q' }, '\x1bP1;2+qx\x1b\\']]
 
 export function random(seed) {
     return n => {
@@ -49,6 +70,27 @@ export function generate(kind, seed) {
     ])
     if (kind === 'options' || kind === 'mixed') Object.assign(options, option())
     if (kind === 'markers') options.scrollback = rand(8)
+    const on = list => ['on', pick(listened), pick(list)]
+    const hook = list => ['hook', rand(targets.length), pick(list)]
+    const target = () => pick(targets)[2]
+    const fire = () => pick(['\x07', '\x07\x07', '\n\n\n', '\x1b[5n', '\x1b[6n', '\x1b]2;t\x07', '\x1b[?1049h', '\x1b[?1049l', 'ab'])
+    // One sequence cut into several writes, with handlers registered and disposed between them.
+    function sequencePieces() {
+        const [start, end] = pick([['\x1b]2;', '\x07'], ['\x1b]777;', '\x1b\\'], ['\x1bP$q', '\x1b\\'], ['\x1bP1;2+q', '\x1b\\'],
+            ['\x1b]777;', '\x18'], ['\x1b[1;', '3m'], ['\x1b_', '\x1b\\']])
+        const bytes = !!rand(2), list = [start]
+        for (let n = rand(4); n; n--) list.push(bytes && rand(2) ? Buffer.from(pick(malformed)) : pick(payload))
+        list.push(end, 'z')
+        const whole = bytes ? Buffer.concat(list.map(item => Buffer.from(item))) : list.join('')
+        const out = []
+        for (let i = 0; i < whole.length;) {
+            const next = rand(3) ? whole.length : i + 1 + rand(whole.length - i)
+            out.push(whole.slice(i, next))
+            i = next
+            if (i < whole.length && rand(2)) out.push(rand(2) ? hook(['true', 'false']) : ['unhook', rand(4)])
+        }
+        return { list: out }
+    }
     function action(group) {
         switch (group) {
             case 'ascii': return pick(['\r', '\n', ' ', 'ab', 'CD'])
@@ -63,12 +105,30 @@ export function generate(kind, seed) {
             case 'listeners': return pick([report(), '\x07b', '\x1b[6nc', '\x1b]2;title\x07d', '\x1b[?1049hA', '\x1b[?1049lB', '\ne'])
             case 'events': return rand(4) ? report() : pick([['input', 'a'], ['writeln', 'hi'], ['resize', ...size()]])
             case 'options': return pick([['options', option()], ['resize', ...size()], ['clear'], ['reset'], '\n', '\x1b[5 q'])
+            case 'viewport': return pick(['\n\n\n', '\n', '\x1bc', '\x1b[!p', '\x1b[?1049h', '\x1b[?1049l', '\x1b[3J', ['scrollLines', -1],
+                ['scrollToTop'], ['scrollToBottom'], ['scrollToLine', rand(4)], ['clear'], ['reset'], ['input', 'a'], ['resize', ...size()]])
+            case 'reentry': return pick([on(acts), on(acts), ['off', rand(4)], fire(), fire(), fire(), ['input', 'a'], ['resize', ...size()]])
+            case 'windowops': return pick([`\x1b[${pick(reports)}t`, `\x1b[${pick(reports)}t`, '\x1b]2;t\x07',
+                ['windowOption', pick(windowOption), !!rand(3)],
+                ['options', { windowOptions: { [pick(windowOption)]: true, [pick(windowOption)]: true } }]])
+            case 'badoptions': return pick([['options', pick(odd)], ['options', pick(odd)], ['resize', pick([5, 5.5, 0, -1]), pick([3, 3.5, 0])],
+                ['scrollLines', 0.5], ['registerMarker', 0.5], '\t', '\n\n', '\x1b[H\t\x1bH', ['reset']])
+            case 'payloads': return rand(4) ? sequencePieces() : pick([hook(['true', 'false', 'register', 'disposeSelf']), ['unhook', rand(4)]])
+            case 'async': return pick([hook(answers), ['unhook', rand(4)], ['post', pick(['a', '\n', '漢'])], ['post', target()],
+                ['post', target() + 'b' + target()], ['settle']])
+            case 'dispose': return pick([on([...acts, 'dispose']), hook([...answers, 'dispose']), ['post', target()], ['post', fire()],
+                ['post', 'abc'], ['dispose'], ['settle'], ['input', 'a'], ['resize', ...size()]])
             case 'mixed': return action(pick(groups))
             case 'parser': return pick(['\x1b[1;4:3;31m', '\x1b[m', '\x1b]2;漢\x07', '\x1bD', '\x1bP1:2;3$qhello\x1b\\'])
             default: throw Error(`Unknown class ${group}`)
         }
     }
     const ops = []
+    // Without a listener or a look at anything until the end, other paths run.
+    if (kind === 'viewport' && rand(2)) ops.push(['quiet'])
+    if (kind === 'viewport') options.scrollback = 1 + rand(8)
+    // The default object belongs to all terminals of xterm.js.
+    if (kind === 'windowops') options.windowOptions = {}
     if (kind === 'widths11') ops.push(['unicode', '11'])
     if (kind === 'parser') ops.push(['parser', !!rand(2), !!rand(2)])
     let pending = ''
@@ -84,6 +144,10 @@ export function generate(kind, seed) {
     for (let n = 5 + rand(30); n; n--) {
         const op = rand(2) ? pick(text) : action(kind)
         if (typeof op === 'string') pending += op
+        else if (op.list) {
+            flush()
+            ops.push(...op.list)
+        }
         else {
             flush()
             ops.push(op)
@@ -91,5 +155,6 @@ export function generate(kind, seed) {
         if (!rand(6)) flush()
     }
     flush()
+    if (['reentry', 'async', 'dispose'].includes(kind)) ops.push(['settle'])
     return { options, ops }
 }
