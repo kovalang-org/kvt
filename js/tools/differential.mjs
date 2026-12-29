@@ -1,4 +1,6 @@
+import { isUtf8 } from 'node:buffer'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import unicode11 from '@xterm/addon-unicode11'
 import xterm from '@xterm/headless'
 import { Terminal } from '../dist/headless.mjs'
 import { parseArgs, isDeepStrictEqual } from 'node:util'
@@ -15,7 +17,7 @@ const events = ['onBell', 'onBinary', 'onCursorMove', 'onData', 'onLineFeed', 'o
     'onResize', 'onScroll', 'onTitleChange', 'onBufferChange', 'onDispose']
 
 export const screen = [...bufferProps, ...cellMethods, 'getLine', 'getCell', 'isWrapped', 'translateToString']
-const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners']
+const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners', 'parser', 'unicode']
 
 function compareBuffer(a, b, check) {
     for (const key of bufferProps) check(key, a[key], b[key])
@@ -68,7 +70,7 @@ function write(term, method, args) {
 }
 
 function observe(term, listen, snapshotProps) {
-    const log = [], registered = [], states = new Map()
+    const log = [], registered = [], states = new Map(), hooks = []
     function record(name, value) {
         log.push([name, value])
         if (snapshotProps) {
@@ -82,7 +84,7 @@ function observe(term, listen, snapshotProps) {
         else term[name](value => record(name, value))
     }
     return {
-        log, states,
+        log, states, hooks,
         markers() {
             // IDs are process-global. Compare identity and creation order within this terminal.
             return [term.markers.map(m => [registered.indexOf(m), m.line, m.isDisposed]), registered.map(m => m && [m.line, m.isDisposed])]
@@ -91,6 +93,22 @@ function observe(term, listen, snapshotProps) {
             const [method, ...args] = Array.isArray(op) ? op : ['write', op]
             switch (method) {
                 case 'write': case 'writeln': return write(term, method, args)
+                case 'unicode':
+                    term.loadAddon(new unicode11.Unicode11Addon())
+                    term.unicode.activeVersion = args[0]
+                    break
+                case 'parser': {
+                    const [async, consume] = args
+                    for (const [kind, id] of [['Csi', { final: 'm' }], ['Dcs', { intermediates: '$', final: 'q' }],
+                        ['Esc', { final: 'D' }], ['Osc', 2]]) {
+                        term.parser[`register${kind}Handler`](id, (...data) => {
+                            const { cursorX, cursorY } = term.buffer.active
+                            hooks.push([kind, cursorX, cursorY, ...data])
+                            return async ? Promise.resolve(consume) : consume
+                        })
+                    }
+                    break
+                }
                 case 'options': term.options = structuredClone(args[0]); break
                 case 'registerMarker': {
                     const marker = term.registerMarker(...args)
@@ -105,7 +123,7 @@ function observe(term, listen, snapshotProps) {
     }
 }
 
-export async function run({ options, ops }, { only, skip = [], listeners = false, missing = new Set() } = {}) {
+export async function run({ options, ops }, { reference = ops, only, skip = [], listeners = false, missing = new Set() } = {}) {
     const opts = { allowProposedApi: true, ...options }
     const ref = new xterm.Terminal(structuredClone(opts)), kvt = new Terminal(opts)
     const enabled = key => (!only || only.includes(key)) && !skip.includes(key)
@@ -136,11 +154,20 @@ export async function run({ options, ops }, { only, skip = [], listeners = false
         const keys = available('options') ? Object.keys(ref.options).filter(key => available(key, kvt.options)) : []
         const buffers = !screen.some(enabled) ? [] : ['active', 'normal', 'alternate'].filter(name => available(name, kvt.buffer))
         const markers = available('markers')
-        for (const op of ops) {
+        const unicode = available('unicode')
+        for (const [index, op] of ops.entries()) {
             if (Array.isArray(op) && op[0] !== 'disposeMarker' && !available(op[0])) continue
-            const [left, right] = await Promise.allSettled([a.apply(op), b.apply(op)])
+            const [left, right] = await Promise.allSettled([a.apply(reference[index]), b.apply(op)])
             if (right.status === 'rejected') return { key: 'kvt crashes', actual: String(right.reason) }
             if (left.status === 'rejected') return { key: 'xterm.js crashes', expected: String(left.reason) }
+            if (a.hooks.length || b.hooks.length) {
+                check('parser', a.hooks, b.hooks)
+                a.hooks.length = b.hooks.length = 0
+            }
+            if (unicode) {
+                check('unicode', ref.unicode.activeVersion, kvt.unicode.activeVersion)
+                check('unicode', ref.unicode.versions, kvt.unicode.versions)
+            }
             // Compare matching occurrences separately from event counts and order.
             for (const [event, states] of a.states) {
                 const other = b.states.get(event) ?? []
@@ -239,6 +266,42 @@ function* files(path, seed) {
     }
 }
 
+// xterm.js 6 mistakes a held-back continuation with zero payload for a
+// missing byte. Verify the exact split in isolation and move ONLY the oracle's
+// cut before the character. The full original kvt run must then agree too.
+export async function lostText({ options, ops }, filter) {
+    for (let i = 1; i < ops.length; i++) {
+        const a = ops[i - 1], b = ops[i]
+        if (!(a instanceof Uint8Array && b instanceof Uint8Array) || a.at(-1) !== 0x80) continue
+        const held = a.at(-2) >= 0xe0 ? 2 : 3
+        const prefix = a.slice(-held)
+        if (prefix.length !== held || prefix[0] < 0xe0) continue
+        const length = prefix[0] < 0xf0 ? 3 : 4
+        if (held >= length || b.length < length - held) continue
+        const suffix = b.slice(0, length - held)
+        if (!isUtf8(Buffer.concat([prefix, suffix]))) continue
+        const small = { options: {}, ops: [prefix, suffix] }
+        const diff = await run(small, { only: ['cursorX'] })
+        if (diff?.expected !== 0 || diff.actual <= 0) continue
+        const reference = ops.toSpliced(i - 1, 2, a.slice(0, -held), Buffer.concat([prefix, b]))
+        if (!await run({ options, ops }, { ...filter, reference })) return small
+    }
+}
+
+// Overlap independent write timers, never operations on the same terminal.
+// Report in seed order even when a shorter case finishes first.
+async function* results(inputs, filter, batchSize) {
+    let pending = []
+    for (const [id, input] of inputs) {
+        pending.push(run(input, filter).then(diff => [id, input, diff]))
+        if (pending.length === batchSize) {
+            yield* await Promise.all(pending)
+            pending = []
+        }
+    }
+    yield* await Promise.all(pending)
+}
+
 async function main() {
     const { values } = parseArgs({ options: {
         class: { type: 'string', default: classes.join(',') },
@@ -269,15 +332,24 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        let total = 0, crashes = 0
-        for (const [id, input] of values.files ? files(values.files, seed) : cases(kind)) {
+        let total = 0, crashes = 0, lost = 0
+        const inputs = values.files ? files(values.files, seed) : cases(kind)
+        const batchSize = values.files || count < 8 ? 1 : 8
+        for await (const [id, input, diff] of results(inputs, filter, batchSize)) {
             total++
-            const diff = await run(input, filter)
             if (!diff) continue
             if (diff.key === 'xterm.js crashes') {
                 crashes++
                 if (crashes > 1 && !values.all) continue
-            } else process.exitCode = 1
+            } else {
+                const split = diff.key === 'kvt crashes' ? undefined : await lostText(input, filter)
+                if (split) {
+                    if (!lost || values.all) console.log(kind, id, 'xterm.js loses text', JSON.stringify(split))
+                    lost++
+                    continue
+                }
+                process.exitCode = 1
+            }
             if (!failures.has(diff.key)) console.log(kind, id, JSON.stringify(diff).slice(0, 500))
             if (diff.key !== 'xterm.js crashes') failures.set(diff.key, (failures.get(diff.key) ?? 0) + 1)
             if (values.survey && !diff.key.endsWith(' crashes')) continue
@@ -287,7 +359,7 @@ async function main() {
             if (!values.all && !values.survey && diff.key !== 'xterm.js crashes') break
         }
         for (const [label, hits] of repros) console.log(`${hits}×`, label)
-        console.log(kind, total, 'cases,', crashes, 'xterm.js crashes, failures:', Object.fromEntries(failures))
+        console.log(kind, total, 'cases,', crashes, 'xterm.js crashes, xterm.js loses text:', lost, 'failures:', Object.fromEntries(failures))
     }
     if (missing.size) console.log('Not available (skipped):', [...missing].sort().join(', '))
 }

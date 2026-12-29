@@ -7,7 +7,8 @@ const osc = ['0;one', '1;two', '2;three', '4;1;?', '4;2;#fed', '8;id=x;https://e
 const text = ['a', ' xy', 'ABCD', '0123456789', '\r\n']
 const unicode = ['漢', '가', '😀', 'é', '\u0301', '🇵🇱', '❤️', '👩‍💻', '가', '\u200d', 'Ａ', '界界界']
 
-export const classes = ['ascii', 'widths', 'sequences', 'resize', 'colors', 'modes', 'events', 'listeners', 'markers', 'options', 'mixed']
+const groups = ['ascii', 'widths', 'sequences', 'resize', 'colors', 'modes', 'events', 'listeners', 'markers', 'options']
+export const classes = [...groups, 'mixed', 'widths11', 'parser']
 
 export function random(seed) {
     return n => {
@@ -51,7 +52,7 @@ export function generate(kind, seed) {
     function action(group) {
         switch (group) {
             case 'ascii': return pick(['\r', '\n', ' ', 'ab', 'CD'])
-            case 'widths': return pick(unicode)
+            case 'widths11': case 'widths': return pick(unicode)
             case 'colors': return color()
             case 'resize': return rand(3) ? pick(['\r', '\n', 'ab', 'CD']) : ['resize', ...size()]
             case 'sequences': return sequence()
@@ -62,11 +63,14 @@ export function generate(kind, seed) {
             case 'listeners': return pick([report(), '\x07b', '\x1b[6nc', '\x1b]2;title\x07d', '\x1b[?1049hA', '\x1b[?1049lB', '\ne'])
             case 'events': return rand(4) ? report() : pick([['input', 'a'], ['writeln', 'hi'], ['resize', ...size()]])
             case 'options': return pick([['options', option()], ['resize', ...size()], ['clear'], ['reset'], '\n', '\x1b[5 q'])
-            case 'mixed': return action(pick(classes.slice(0, -1)))
+            case 'mixed': return action(pick(groups))
+            case 'parser': return pick(['\x1b[1;4:3;31m', '\x1b[m', '\x1b]2;漢\x07', '\x1bD', '\x1bP1:2;3$qhello\x1b\\'])
             default: throw Error(`Unknown class ${group}`)
         }
     }
     const ops = []
+    if (kind === 'widths11') ops.push(['unicode', '11'])
+    if (kind === 'parser') ops.push(['parser', !!rand(2), !!rand(2)])
     let pending = ''
     function flush() {
         if (!pending) return
