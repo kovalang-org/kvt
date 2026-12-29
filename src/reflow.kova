@@ -277,13 +277,11 @@ fn (r: Reflow).is_blank(line: BufferLine) bool {
 fn (r: mut Reflow)->narrow(s: Screen, columns: usize, has_cursor_line: bool) {
     var insertions = List<Insertion>.new()
     var inserted: usize = 0
-    var next: usize = r.lines.len()
+    // Rows put in take lines off the end, but xterm.js still wraps those with the ones above.
+    var length: usize = r.lines.len()
+    var next: usize = length
     for next > 0 {
         next -= 1
-        if next >= r.lines.len() {
-            // Taken off the end for rows put in below.
-            continue
-        }
         let end: usize = next + 1
         if !r.lines[next].is_wrapped && r.trimmed(s, r.lines[next]) <= columns {
             continue
@@ -301,18 +299,16 @@ fn (r: mut Reflow)->narrow(s: Screen, columns: usize, has_cursor_line: bool) {
         }
         inserted += more
         var gone: usize = 0
-        if r.base == 0 && r.y + 1 != r.lines.len() {
+        if r.base == 0 && r.y + 1 != length {
             gone = r.y + more - min(r.y + more, r.most)
         } else {
-            gone = r.lines.len() + more - min(r.lines.len() + more, r.most)
+            gone = length + more - min(length + more, r.most)
         }
         for _ in min(gone, more)..<more {
             if r.base == 0 && r.y + 1 < r.screen.height {
                 r.y += 1
-                r.lines->pop()
-            } else if (
-                r.base == 0 || r.base + r.screen.height < min(r.most, r.lines.len() + inserted)
-            ) {
+                length -= min(length, 1)
+            } else if r.base == 0 || r.base + r.screen.height < min(r.most, length + inserted) {
                 if r.view == r.base {
                     r.view += 1
                 }
@@ -321,6 +317,7 @@ fn (r: mut Reflow)->narrow(s: Screen, columns: usize, has_cursor_line: bool) {
         }
         r.saved = min(r.saved + more, r.base + r.screen.height - 1)
     }
+    r.lines->keep_first(length)
     if inserted > 0 {
         r->insert(insertions, inserted)
     }

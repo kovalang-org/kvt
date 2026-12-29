@@ -82,6 +82,13 @@ fn (t: mut Terminal)->join(code_point: u32, kind: u8, forced: u32) bool {
         x -= 1
     }
     let cell: Cell = t.screen.cell(y, x)
+    if forced != 0 && cell.is_empty() {
+        // The character before went elsewhere, as in a resize. xterm.js then puts the mark here.
+        let at: Place = t.screen.line
+        t.screen->prepare(at, x, x + 1)
+        t.screen.pages[at.page][at.start + x] = Cell{ bits: cell.emptied().bits | u64(code_point) }
+        return true
+    }
     if (
         cell.is_empty()
         || (forced == 0 && !cell.is_cluster() && !width::can_follow(cell.code_point(), kind))
@@ -151,8 +158,9 @@ fn (t: mut Terminal)->widen(x: usize) {
     if (t.modes & INSERT) != 0 {
         t->insert_columns(t.screen.y, x + 1, end, 1, t->fill_of_text())
     }
+    let base: Cell = t->base()
     let s: mut Screen = mut t.screen
-    s->mend(s.y, x + 1, x + 2, s.cell(s.y, x).emptied())
+    s->mend(s.y, x + 1, x + 2, base)
     let at: Place = s.line
     s->prepare(at, x + 1, x + 2)
     let line: mut []Cell = mut s.pages[at.page][at.start..<(at.start + s.columns)]
