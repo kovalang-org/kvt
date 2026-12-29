@@ -11,10 +11,14 @@ function integers(...values: number[]): void {
     for (const v of values) if (isNaN(v) || v % 1 !== 0) throw new Error('This API only accepts integers')
 }
 
+let warnedSync = false
+
 export class Terminal implements ITerminal {
     #core: Core
     #internal?: ReturnType<typeof internals>
-    get _core() { return this.#internal ??= internals(this.#core) }
+    get _core() {
+        return this.#internal ??= internals(this.#core, this.#events.data, (data, limit) => this.#writeSync(data, limit))
+    }
     #settings: Options
     #publicOptions: () => Options
     #buffers?: { active: Buffer, normal: Buffer, alternate: Buffer, onBufferChange: IBufferNamespace['onBufferChange'] }
@@ -122,9 +126,31 @@ export class Terminal implements ITerminal {
         this.#write(data)
         this.#write('\r\n', done)
     }
+    #draining = false
+    #syncCalls = 0
+    #writeSync(data: string | Uint8Array, limit?: number): void {
+        if (this.#core.failure) throw this.#core.failure
+        if (!warnedSync && this.#core.warnSlowHandlers) {
+            warnedSync = true
+            const message = 'writeSync is unreliable and will be removed soon.'
+            if (this.#settings.logger) this.#settings.logger.warn(message)
+            else console.warn('xterm.js: ' + message)
+        }
+        if (limit !== undefined && this.#syncCalls > limit) {
+            this.#syncCalls = 0
+            return
+        }
+        this.#syncCalls++
+        this.#pending += data.length
+        this.#queue.push({ data })
+        // Finish pending writes in order. Never reenter a parser or replay its current chunk.
+        if (!this.#draining) this.#drain(0, Infinity)
+    }
     // Keep the current write queued through its callback: more writes can arrive from there or
     // from a parser handler. Only an asynchronous handler yields within one write.
     #drain(count = 0, start = performance.now(), resume?: boolean): void {
+        if (this.#draining && resume === undefined) return
+        this.#draining = true
         while (count < this.#queue.length) {
             const { data, done } = this.#queue[count++]
             if (resume === undefined && this.#events.cursorMove.active) {
@@ -157,7 +183,9 @@ export class Terminal implements ITerminal {
             this.#queue = this.#queue.slice(count)
             setTimeout(() => this.#drain())
         } else this.#queue.length = 0
-        this.#events.writeParsed.fire()
+        this.#draining = false
+        this.#syncCalls = 0
+        if (start !== Infinity) this.#events.writeParsed.fire()
     }
     input(data: string, wasUserInput = true): void { this.#input(data, wasUserInput) }
     #input(data: string, wasUserInput = true): void {

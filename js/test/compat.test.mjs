@@ -97,6 +97,29 @@ for (const [name, Terminal] of Object.entries({ xterm: xterm.Terminal, local: Lo
         assert.equal(t.buffer.active.cursorY, 1)
         assert.ok(!Object.keys(t).includes('pending'))
     })
+
+    test(`${name}: ProgressAddon can borrow the data emitter constructor`, async () => {
+        const t = new Terminal({ allowProposedApi: true })
+        const change = new t._core._onData.constructor()
+        const calls = []
+        change.event(value => calls.push(value))
+        t.parser.registerOscHandler(9, data => { change.fire(data); return true })
+        await write(t, '\x1b]9;4;1;75\x07')
+        assert.deepEqual(calls, ['4;1;75'])
+        change.dispose()
+    })
+
+    test(`${name}: writeSync drains pending writes in order, including nested writes`, () => {
+        const t = new Terminal({ allowProposedApi: true, logLevel: 'off' })
+        const calls = []
+        t.onWriteParsed(() => calls.push('parsed'))
+        t.onCursorMove(() => calls.push('move'))
+        t.write('a', () => calls.push('a'))
+        t.onBell(() => t._core.writeSync('c'))
+        t._core.writeSync(new Uint8Array([7, 98]))
+        assert.equal(t.buffer.active.getLine(0).translateToString(true), 'abc')
+        assert.deepEqual(calls, ['move', 'a', 'move', 'move'])
+    })
 }
 
 test('a rejected wasm option cannot poison subsequent configuration', () => {

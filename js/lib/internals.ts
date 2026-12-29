@@ -1,8 +1,12 @@
 import { Cell } from './cell.ts'
 import type { Core } from './core.ts'
+import type { Emitter } from './events.ts'
 
-export function internals(core: Core) {
+export function internals(core: Core, data: Emitter<string>, writeSync: (data: string | Uint8Array, limit?: number) => void) {
     return {
+        // ProgressAddon borrows the constructor to create its own onChange event.
+        _onData: data,
+        writeSync,
         _store: { get isDisposed() { return core.isDisposed } },
         // Unicode11Addon tests the active provider via the core width service.
         unicodeService: core.unicode,
