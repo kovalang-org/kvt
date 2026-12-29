@@ -20,7 +20,7 @@ Terminal emulation with `kvt` (Kova), `foot` (C), `alacritty_terminal` (Rust), `
 `@kovalang/kvt-headless` is a drop-in replacement for `@xterm/headless` 6.0.0, compiled to WebAssembly. It runs in Node.js and browsers, with no dependencies.
 
 ```sh
-npm install @kovalang/kvt-headless   # not on npm yet: see Build from Source
+npm install @kovalang/kvt-headless
 ```
 
 ```js
@@ -140,12 +140,12 @@ Run is the geometric mean of the 12 workloads, each 4 MiB fed to a warmed-up ter
 
 | Package | Run | Peak Memory | Package Size |
 | --- | --- | --- | --- |
-| **@kovalang/kvt-headless** | **3.0 ms** (1x) | 81 MB | **148 KB** (1x) |
-| [wongtty](https://www.npmjs.com/package/wongtty) | 29 ms (9.5x) | 85 MB | 496 KB (3.4x) |
-| [@gkoreli/ghostty-vt-js](https://www.npmjs.com/package/@gkoreli/ghostty-vt-js) | 29 ms (9.5x) | 88 MB | 704 KB (4.8x) |
+| **@kovalang/kvt-headless** | **3.0 ms** (1x) | 81 MB | **150 KB** (1x) |
+| [wongtty](https://www.npmjs.com/package/wongtty) | 29 ms (9.5x) | 85 MB | 496 KB (3.3x) |
+| [@gkoreli/ghostty-vt-js](https://www.npmjs.com/package/@gkoreli/ghostty-vt-js) | 29 ms (9.5x) | 88 MB | 704 KB (4.7x) |
 | [kitty-vt-wasm](https://www.npmjs.com/package/kitty-vt-wasm) | 49 ms (16x) | 93 MB | 278 KB (1.9x) |
-| [@coder/libghostty-vt-node](https://www.npmjs.com/package/@coder/libghostty-vt-node) | 51 ms (17x) | **69 MB** | 4,995 KB (34x) |
-| [@wterm/ghostty](https://www.npmjs.com/package/@wterm/ghostty) | 53 ms (18x) | 101 MB | 483 KB (3.3x) |
+| [@coder/libghostty-vt-node](https://www.npmjs.com/package/@coder/libghostty-vt-node) | 51 ms (17x) | **69 MB** | 4,995 KB (33x) |
+| [@wterm/ghostty](https://www.npmjs.com/package/@wterm/ghostty) | 53 ms (18x) | 101 MB | 483 KB (3.2x) |
 | [@wterm/core](https://www.npmjs.com/package/@wterm/core) | 82 ms (27x) | 80 MB | 244 KB (1.6x) |
 | [@xterm/headless](https://www.npmjs.com/package/@xterm/headless) | 143 ms (48x) | 109 MB | 478 KB (3.2x) |
 
@@ -165,7 +165,7 @@ tools/kova build --release   # the C library and the command, in kova-out/releas
 tools/kova test --release
 ```
 
-For the npm package, also run this with Node.js, then `npm install` the `.tgz` it makes:
+For the npm package, also run this with Node.js:
 
 ```sh
 cd js && npm ci && npm run build && npm pack

@@ -18,7 +18,7 @@ Or change no code, and install this package under the old name:
 npm install @xterm/headless@npm:@kovalang/kvt-headless
 ```
 
-This also serves dependencies that import `@xterm/headless`, when they resolve to that install. If a dependency asks for a version range that this package's version is outside of, npm gives it its own copy of xterm.js, or refuses to install when the range is a peer dependency. Then add an override to your `package.json`:
+This also serves dependencies that import `@xterm/headless`, when they resolve to that install. The major and minor version are those of the xterm.js it replaces, so `^6.0.0` accepts it; the patch number is its own. If a dependency asks for a range that this package's version is outside of, npm gives it its own copy of xterm.js, or refuses to install when the range is a peer dependency. Then add an override to your `package.json`:
 
 ```json
 "overrides": { "@xterm/headless": "$@xterm/headless" }

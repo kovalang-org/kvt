@@ -1,3 +1,9 @@
+## @kovalang/kvt-headless 6.0.0
+
+The first release on npm of the drop-in replacement for `@xterm/headless`. Its major and minor version are those of the xterm.js whose API it has, so that it can be installed under the old name where a package asks for `^6.0.0`. See the [JavaScript guide](docs/js.md).
+
+Since the preview in kvt 0.2.2, output that scrolls away unseen is also skipped when the host listens to `onData`, which makes such a terminal about 5x faster on vtebench.
+
 ## kvt 0.2.2
 
 - **Faster:** output that scrolls away before anyone looks at the screen is no longer drawn. In C, `kvt_feed` keeps it until you read the terminal; events and replies still come at once. In Kova, `Deferred` does the same. Rows that nobody saw get no line numbers, so later rows have lower numbers than before. Colour changes, cursor movement and Chinese, Japanese and Korean text take fewer steps too.
@@ -5,7 +11,7 @@
 - Resizing no longer hangs after a combining mark on a character at the right edge.
 - Terminals keep working after more than a billion lines, also when a resize wraps text across that limit.
 - A combining mark after a full row no longer wraps the cursor early. OSC strings accept DEL, and a C1 control starts a sequence with no parameters left over from the last one.
-- **JavaScript (preview):** [js](js) has a drop-in replacement for `@xterm/headless`, built from source. It isn't on npm yet.
+- **JavaScript (preview):** [js](js) has a drop-in replacement for `@xterm/headless`, built from source.
 - Build from source with Kova 0.3.3. `kvt.h` is unchanged.
 
 ## kvt 0.2.1

@@ -82,7 +82,7 @@ Memory and single operations, lower is better:
 | Add and read 10,000 lines, ms | 1.8 | 5.5 | **0.73** | 2.4 | 4.3 | 6.2 | 49 | 34 |
 | Narrow 10,000 lines, ms | 8.1 | 9.5 | 5.4 | 5.4 | 10 | **5.3** | 6.8 | 25 |
 
-Package size is the npm download, the compressed package with those it depends on: 148 KB for kvt and 478 KB for xterm.js, which includes its source maps. In a browser xterm.js is smaller: both bundles are about 183 KB, but gzip makes that 46 KB for xterm.js and 120 KB for kvt, whose WebAssembly is already packed.
+Package size is the npm download, the compressed package with those it depends on: 150 KB for kvt and 478 KB for xterm.js, which includes its source maps. In a browser xterm.js is smaller: both bundles are about 185 KB, but gzip makes that 46 KB for xterm.js and 121 KB for kvt, whose WebAssembly is already packed.
 
 ### Run it
 
