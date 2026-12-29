@@ -3,6 +3,11 @@ import type { Core } from './core.ts'
 
 export function internals(core: Core) {
     return {
+        // SerializeAddon 0.15 (VS Code) includes DECSTBM in replay data.
+        get buffer() {
+            const [scrollTop, scrollBottom] = core.scrollRegion()
+            return { scrollTop, scrollBottom }
+        },
         // SerializeAddon restores the cursor style after the last cell. Headless has no _themeService.
         _inputHandler: {
             get _curAttrData() {

@@ -80,3 +80,8 @@ pub fn (t: mut Terminal)->raw_pen() u32 {
 pub fn (t: Terminal).raw_modes() u32 {
     return t.modes
 }
+
+// Zero-based, inclusive bounds as in xterm.js's buffer.
+pub fn (t: Terminal).raw_scroll_region() List<u32> {
+    return List<u32>.from([u32(t.top), u32(t.bottom - 1)])
+}

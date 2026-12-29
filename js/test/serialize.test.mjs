@@ -14,3 +14,13 @@ test('serialize restores the pen even after an SGR with no following text', asyn
     }
     term.dispose()
 })
+
+test('the scroll region read by serialize uses inclusive bounds', async () => {
+    const term = new Terminal({ rows: 10 })
+    for (const [sequence, top, bottom] of [['', 0, 9], ['2;8', 1, 7], ['', 0, 9]]) {
+        await new Promise(done => term.write(`\x1b[${sequence}r`, done))
+        assert.equal(term._core.buffer.scrollTop, top)
+        assert.equal(term._core.buffer.scrollBottom, bottom)
+    }
+    term.dispose()
+})

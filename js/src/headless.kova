@@ -56,6 +56,10 @@ export js fn cells(t: Term, first: usize, count: usize) List<u32> {
     return out
 }
 
+export js fn scroll_region(t: Term) List<u32> {
+    return t.inner.raw_scroll_region()
+}
+
 export js fn pen(t: mut Term) u32 {
     return t.inner->raw_pen()
 }

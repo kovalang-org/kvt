@@ -176,6 +176,8 @@ export class Core {
     wrapped(line: number): boolean { return this.lib.wrapped(this.term, this.rawLine(line)) }
     cluster(line: number, x: number): string { return this.lib.cluster(this.term, this.rawLine(line), x) }
 
+    scrollRegion(): Uint32Array { return this.lib.scroll_region(this.term) }
+
     penOffset(): number {
         const number = this.lib.pen(this.term)
         this.current()
