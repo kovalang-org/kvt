@@ -15,20 +15,25 @@ export class InputText {
         const out = new Uint8Array(3 * data.length)
         let n = 0
         for (let i = 0; i < data.length; i++) {
-            let c = data.codePointAt(i)!
-            if (c >= 0x10000) {
-                i++
-                out[n++] = 0xf0 | c >> 18
-                out[n++] = 0x80 | c >> 12 & 63
-            } else if (c >= 0xd800 && c < 0xdc00) {
+            // Check the slice boundary before reading a pair. On V8 an optimized codePointAt
+            // can otherwise take the low surrogate just beyond the end of a sliced string.
+            let c = data.charCodeAt(i)
+            if (c >= 0xd800 && c < 0xdc00) {
                 if (++i === data.length) {
                     this.high = String.fromCharCode(c)
                     break
                 }
-                out[n++] = 0xed
-                out[n++] = 0x80 | c >> 6 & 63
-                out[n++] = 0x80 | c & 63
-                c = data.charCodeAt(i)
+                const next = data.charCodeAt(i)
+                if (next >= 0xdc00 && next < 0xe000) {
+                    c = 0x10000 + ((c - 0xd800) << 10) + next - 0xdc00
+                    out[n++] = 0xf0 | c >> 18
+                    out[n++] = 0x80 | c >> 12 & 63
+                } else {
+                    out[n++] = 0xed
+                    out[n++] = 0x80 | c >> 6 & 63
+                    out[n++] = 0x80 | c & 63
+                    c = next
+                }
             }
             if (c < 128) out[n++] = c
             else {

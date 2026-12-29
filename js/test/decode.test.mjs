@@ -16,3 +16,13 @@ test('string and byte decoders retain separate partial characters across writes'
     }
     assert.equal(await screen(Terminal), await screen(xterm.Terminal))
 })
+
+test('a high surrogate at the end of a slice waits for the next write', async () => {
+    const term = new Terminal({ allowProposedApi: true })
+    const text = 'a long string with an emoji 👩'
+    await new Promise(done => term.write(text.slice(0, -1), done))
+    assert.equal(term.buffer.active.cursorX, text.length - 2)
+    await new Promise(done => term.write(text.slice(-1), done))
+    assert.equal(term.buffer.active.getLine(0).translateToString(true), text)
+    term.dispose()
+})
