@@ -72,7 +72,9 @@ fn (s: mut Screen)->resize_js(
     }
     let x: usize = s.x + usize(s.is_wrapping)
     r->fit_rows(s, height, how.adds_rows)
-    if how.is_wrapping && columns > s.columns {
+    if columns == s.columns || (!how.is_wrapping && columns < s.columns) {
+        r->keep_lengths(s)
+    } else if how.is_wrapping && columns > s.columns {
         r->widen(s, columns, how.has_cursor_line)
     } else if how.is_wrapping && columns < s.columns {
         r->narrow(s, columns, how.has_cursor_line)
@@ -87,6 +89,43 @@ fn (s: mut Screen)->resize_js(
     }
     view.* = r.view
     return r->finish(mut s, columns, height, x)
+}
+
+// Without reflow, only widening resizes existing BufferLines (even a partial widening sets their
+// length to the new width). Pack longer rows into pages of their own. Their trailing blanks are
+// real cells, so `used` doubles as the length until the slot is reused. Nothing changes in the
+// normal allocator, the row layout or the printing bounds.
+fn (r: mut Reflow)->keep_lengths(s: Screen) {
+    var page = List<Cell>.new()
+    for line in mut r.lines {
+        if line.source == NO_LINE {
+            continue
+        }
+        let y: usize = line.source -% s.history
+        let length: usize = s.line_length(y)
+        if length <= r.screen.columns {
+            continue
+        }
+        if page.len() + length > PAGE_CELLS {
+            r.screen.pages->push(own page)
+            page = List<Cell>.new()
+        }
+        let start: usize = page.len()
+        line.is_made = true
+        line.row = Row{
+            slot: u32((r.screen.pages.len() << 16) | start),
+            used: u16(length),
+            flags: s.row(y).flags & HAS_WIDE,
+        }
+        page->append(s.cells(y))
+        for page.len() < start + length {
+            page->push(Cell{ bits: 0 })
+        }
+    }
+    if page.len() != 0 {
+        r.screen.free = page.len()
+        r.screen.pages->push(own page)
+    }
 }
 
 // Whether line `i` from the oldest goes on from the one above.

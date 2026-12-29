@@ -75,7 +75,12 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
     }
     // A leading mark has no width, so it moves nothing.
     if (t.modes & INSERT) != 0 && (content & u32(LEADING_MARK)) == 0 {
-        t->insert_columns(t.screen.y, t.screen.x, end, columns, t->fill_of_text())
+        let fill: Cell = t->fill_of_text()
+        t->insert_columns(t.screen.y, t.screen.x, end, columns, fill)
+        // Insert mode also removes a wide lead shifted to the viewport edge, unlike ICH.
+        if t.options.xterm_js && t.screen.cell(t.screen.y, end - 1).is_wide() {
+            t.screen->fill(t.screen.y, end - 1, end, fill)
+        }
     }
     let base: Cell = t->base()
     let s: mut Screen = mut t.screen
@@ -215,6 +220,9 @@ fn (t: mut Terminal)->put_row(content: u32, columns: usize, count: usize) usize 
     let times: usize = min(count, (end - x) / columns)
     let to: usize = x + times * columns
     if (t.modes & INSERT) != 0 {
+        if usize(t.screen.row(t.screen.y).used) > end && t.options.xterm_js {
+            return 0
+        }
         t->insert_columns(t.screen.y, x, end, times * columns, t->fill_of_text())
     }
     let bits: u64 = t->base().bits

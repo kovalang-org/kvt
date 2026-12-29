@@ -111,6 +111,11 @@ fn (s: Screen).row(y: usize) Row in s {
     return s.rows[(s.head +% y) & (s.rows.len() -% 1)]
 }
 
+// Under xterm_js a line can extend beyond the viewport after a resize without reflow.
+fn (s: Screen).line_length(y: usize) usize {
+    return max(s.columns, usize(s.row(y).used))
+}
+
 // The cells of a row that may not be empty, from column 0 on.
 fn (s: Screen).cells(y: usize) []Cell in s {
     let place: Place = s.place(y)
@@ -225,7 +230,13 @@ fn (s: mut Screen)->grow() {
     s.rows = own rows
 }
 
-// Empties a whole row.
+// Fill an existing line (ED, DECALN), keeping its identity and length.
+fn (s: mut Screen)->fill_line(y: usize, fill: Cell) {
+    s->fill(y, 0, s.line_length(y), fill)
+    s->row(y).flags &= TAG
+}
+
+// Reuse the slot for a new line at the current width.
 fn (s: mut Screen)->blank(y: usize, fill: Cell) {
     let row: mut Row = mut s->row(y)
     row.used = 0
@@ -250,7 +261,7 @@ fn (s: mut Screen)->erase(y: usize, from: usize, to: usize, fill: Cell) {
 fn (s: mut Screen)->fill(y: usize, from: usize, to: usize, fill: Cell) {
     let place: Place = s.place(y)
     let used: usize = usize(s.rows[place.row].used)
-    if fill.bits == 0 && to >= used {
+    if fill.bits == 0 && to >= used && used <= s.columns {
         s.rows[place.row].used = u16(min(from, used))
         return
     }
@@ -288,7 +299,7 @@ fn (s: mut Screen)->clear_cut(y: usize, from: usize, to: usize, fill: Cell) {
     }
     for x in [from, to] {
         if x != 0 {
-            let end: usize = s.cell(y, x - 1).end_in_row(x - 1, s.columns)
+            let end: usize = s.cell(y, x - 1).end_in_row(x - 1, s.line_length(y))
             if end > x {
                 s->fill(y, x - 1, end, fill)
             }
@@ -310,7 +321,7 @@ fn (s: mut Screen)->mend(from: usize, to: usize, base: Cell) {
 // been overwritten already.
 fn (s: mut Screen)->split(x: usize, base: Cell) {
     let place: Place = s.line
-    if x == 0 || x >= usize(s.rows[place.row].used) {
+    if x == 0 || x >= usize(s.rows[place.row].used) || x >= s.columns {
         return
     }
     let is_pens: bool = s.mends_with_pen

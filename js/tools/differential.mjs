@@ -27,37 +27,7 @@ const events = ['onBell', 'onBinary', 'onCursorMove', 'onData', 'onLineFeed', 'o
 export const screen = [...bufferProps, ...cellMethods, 'getLine', 'getCell', 'isWrapped', 'translateToString']
 const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners', 'parser', 'unicode', 'throws', 'callback', 'reentry', 'disposed']
 
-// Where xterm.js doesn't wrap lines again, narrowing leaves them their old length and the text past
-// the edge; ours cuts them. Remember what each of its lines kept, by column, to accept that and nothing else.
-const describe = cell => JSON.stringify(cellMethods.map(key => cell[key]()))
-const blank = describe(new xterm.Terminal({ allowProposedApi: true }).buffer.normal.getLine(0).getCell(0))
-const uncut = new WeakMap()
-let watched = false
-
-function rememberUncut(term) {
-    for (const buffer of [term.buffer.normal, term.buffer.alternate]) {
-        for (let y = 0; y < buffer.length; y++) {
-            const line = buffer.getLine(y), kept = line._line
-            // Wrapping again moves cells between lines, so nothing remembered holds any more.
-            if (buffer._buffer._isReflowEnabled) uncut.delete(kept)
-            else if (line.length > term.cols) {
-                if (!watched) {
-                    // A line that scrolls out is used again for a new one.
-                    const proto = Object.getPrototypeOf(kept), copyFrom = proto.copyFrom
-                    proto.copyFrom = function (...args) {
-                        uncut.delete(this)
-                        return copyFrom.apply(this, args)
-                    }
-                    watched = true
-                }
-                if (!uncut.has(kept)) uncut.set(kept, new Map())
-                for (let x = term.cols; x < line.length; x++) uncut.get(kept).set(x, describe(line.getCell(x)))
-            }
-        }
-    }
-}
-
-function compareBuffer(a, b, cols, check, accept) {
+function compareBuffer(a, b, check) {
     for (const key of bufferProps) check(key, a[key], b[key])
     const left = a.getNullCell(), right = b.getNullCell()
     function cells(c, d, y, x) {
@@ -72,21 +42,11 @@ function compareBuffer(a, b, cols, check, accept) {
             continue
         }
         check('isWrapped', l.isWrapped, r.isWrapped, y)
-        const kept = uncut.get(l._line)
-        let end = Math.min(l.length, r.length)
-        if (kept && l.length > r.length && r.length === cols && kept.has(r.length)) accept('uncut')
-        else check('length', l.length, r.length, y)
+        check('length', l.length, r.length, y)
         for (let x = 0; x < Math.min(l.length, r.length); x++) {
-            const c = l.getCell(x, left), d = r.getCell(x, right)
-            if (kept?.has(x) && describe(c) === kept.get(x) && describe(c) !== blank && describe(d) === blank) {
-                accept('uncut')
-                end = Math.min(end, x)
-            } else cells(c, d, y, x)
+            cells(l.getCell(x, left), r.getCell(x, right), y, x)
         }
-        if (end < l.length) {
-            // What is trimmed depends on the text past the edge.
-            check('translateToString', l.translateToString(false, 0, end), r.translateToString(false, 0, end), y)
-        } else for (const trim of [false, true]) check('translateToString', l.translateToString(trim), r.translateToString(trim), y)
+        for (const trim of [false, true]) check('translateToString', l.translateToString(trim), r.translateToString(trim), y)
     }
 }
 
@@ -287,8 +247,6 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         missing.add(name)
         return false
     }
-    // Also of a resize that a listener does.
-    ref.onResize(() => rememberUncut(ref))
     void ref.buffer // Made at the first look, which warns if that is after dispose().
     let difference, buffer, sides = []
     const accept = name => accepted.add(name)
@@ -372,7 +330,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             for (const name of buffers) {
                 if (name !== 'active' && ref.buffer[name] === ref.buffer.active && kvt.buffer[name] === kvt.buffer.active) continue
                 buffer = name
-                compareBuffer(ref.buffer[name], kvt.buffer[name], ref.cols, check, accept)
+                compareBuffer(ref.buffer[name], kvt.buffer[name], check)
                 buffer = undefined
             }
         }
@@ -541,7 +499,7 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        const intended = { uncut: 0, 'fractional scrollback': 0, 'resize while printing': 0,
+        const intended = { 'fractional scrollback': 0, 'resize while printing': 0,
             'disposed while switching screens': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)

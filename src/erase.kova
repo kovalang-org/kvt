@@ -47,7 +47,7 @@ fn (t: mut Terminal)->erase_part(part: usize, is_selective: bool) {
         (part == 0 && y == 0 && x == 0)
         || (part == 1 && y + 1 == t.screen.height && x + 1 == t.screen.columns)
     )
-    if is_whole {
+    if is_whole && !t.options.xterm_js {
         t->erase_rows(0, t.screen.height, is_selective)
         return
     }
@@ -114,7 +114,7 @@ fn (t: mut Terminal)->erase_in_line(part: usize, is_selective: bool) {
 fn (t: mut Terminal)->erase_characters(count: usize) {
     let x: usize = t.screen.x
     let flags: u16 = t.screen.row(t.screen.y).flags
-    t->erase_columns(t.screen.y, x, min(x + count, t.screen.columns), false)
+    t->erase_columns(t.screen.y, x, min(x + count, t.screen.line_length(t.screen.y)), false)
     if t.options.xterm_js {
         t.screen->row(t.screen.y).flags |= flags & CONTINUES
     }
@@ -124,14 +124,12 @@ fn (t: mut Terminal)->erase_rows(from: usize, to: usize, is_selective: bool) {
     let fill: Cell = t->erased()
     for y in from..<to {
         if is_selective {
-            t->erase_columns(y, 0, t.screen.columns, true)
+            t->erase_columns(y, 0, t.screen.line_length(y), true)
             if t.options.xterm_js {
                 t.screen->row(y).flags &= ~CONTINUES
             }
         } else {
-            let tag: u16 = t.screen.row(y).flags & TAG
-            t.screen->blank(y, fill)
-            t.screen->row(y).flags |= tag
+            t.screen->fill_line(y, fill)
         }
     }
     t.screen.is_wrapping = false

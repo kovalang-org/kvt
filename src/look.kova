@@ -67,8 +67,9 @@ fn (s: mut Screen)->look(number: u64) {
             continue
         }
         let row: Row = s.rows[line & (length - 1)]
-        let now = SeenRow{ used: row.used, flags: row.flags & ~HAS_WIDE }
-        let cells: []Cell = s.cells(line -% s.head)
+        let used: usize = min(usize(row.used), s.columns)
+        let now = SeenRow{ used: u16(used), flags: row.flags & ~HAS_WIDE }
+        let cells: []Cell = s.cells(line -% s.head)[..<used]
         let place: usize = line % s.height
         let start: usize = place * s.columns
         let end: usize = start + cells.len()

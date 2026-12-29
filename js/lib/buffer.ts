@@ -24,7 +24,10 @@ export class BufferLine implements IBufferLine {
     }
 
     get isWrapped(): boolean { return this.core.wrapped(this.line) }
-    get length(): number { return this.core.cols }
+    get length(): number {
+        if (this.version !== this.core.version) this.read()
+        return Math.max(this.core.cols, this.used)
+    }
 
     // Small enough that engines put it into the caller's loop: `special` has all that is rare.
     getCell(x: number, cell?: IBufferCell): IBufferCell | undefined {
@@ -56,12 +59,12 @@ export class BufferLine implements IBufferLine {
         if (into.bg & HAS_EXTENDED) into.extended = this.core.extended[style / 2]
     }
 
-    translateToString(trimRight = false, start = 0, end = this.core.cols): string {
+    translateToString(trimRight = false, start = 0, end = this.length): string {
         const core = this.core
         if (this.version !== core.version) this.read()
         const { at, used } = this
         // xterm.js shows blanks past the last column too, and never returns from an infinite one.
-        if (end === Infinity) end = core.cols
+        if (end === Infinity) end = this.length
         if (trimRight) {
             // xterm.js trims the whole line before slicing. Its last character contributes its
             // actual width, even for a leading mark (zero) or a wide character (two).

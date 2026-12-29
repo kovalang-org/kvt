@@ -31,13 +31,10 @@ test('reduction keeps an essential byte cut and discards unrelated writes', asyn
     assert.deepEqual(small.ops, [Buffer.from([226, 128]), Buffer.from([148])])
 })
 
-test('only the text xterm.js keeps past a cut edge is accepted', async () => {
-    const accepted = new Set(), options = { cols: 13, rows: 3 }
-    const ops = ['\x1b[?1049h0123456789abc', ['resize', 8, 3], ['resize', 13, 3]]
-    assert.equal(await run({ options, ops }, { accepted }), undefined)
-    assert.deepEqual([...accepted], ['uncut'])
-    // A shift moves the kept text into the part both show: that is reported.
-    assert.equal((await run({ options, ops: [...ops, '\x1b[H\x1b[4P'] }))?.key, 'getChars')
+test('retained cells shift back into view after a resize without reflow', async () => {
+    const options = { cols: 13, rows: 3 }
+    const ops = ['\x1b[?1049h0123456789abc', ['resize', 8, 3], '\x1b[H\x1b[4P', ['resize', 13, 3]]
+    assert.equal(await run({ options, ops }), undefined)
 })
 
 test('link markers and registered markers have the same order', async () => {

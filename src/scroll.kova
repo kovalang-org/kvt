@@ -117,12 +117,12 @@ fn (t: mut Terminal)->shift_region(x: usize, count: usize, is_insertion: bool) {
     if !t.is_in_region() {
         return
     }
-    var from: usize = x
-    if t.options.xterm_js && t.screen.is_wrapping {
-        // xterm.js takes the column past the edge modulo the width.
-        from = 0
-    }
     for y in t.top..<t.bottom {
+        var from: usize = x
+        if t.options.xterm_js {
+            // At pending wrap only the lines without retained cells start at zero.
+            from %= t.screen.line_length(y)
+        }
         if is_insertion {
             t->insert_columns(y, from, t.right, count, t->erased())
         } else {
@@ -138,7 +138,11 @@ fn (t: mut Terminal)->shift_region(x: usize, count: usize, is_insertion: bool) {
 }
 
 // Moves the columns from `x` up to `end` to the right.
-fn (t: mut Terminal)->insert_columns(y: usize, x: usize, end: usize, count: usize, fill: Cell) {
+fn (t: mut Terminal)->insert_columns(y: usize, x: usize, edge: usize, count: usize, fill: Cell) {
+    var end: usize = edge
+    if t.options.xterm_js {
+        end = t.screen.line_length(y)
+    }
     if x >= end {
         return
     }
@@ -149,7 +153,7 @@ fn (t: mut Terminal)->insert_columns(y: usize, x: usize, end: usize, count: usiz
     s->clear_cut(y, end - shift, end, fill)
     let place: Place = s.place(y)
     s->prepare(place, end, end)
-    let line: mut []Cell = mut s.pages[place.page][place.start..<(place.start + s.columns)]
+    let line: mut []Cell = mut s.pages[place.page][place.start..<(place.start + end)]
     line[(x + shift)..<end] = line[x..<(end - shift)]
     if t.options.xterm_js && x + shift < end && first.is_second_half() {
         // xterm.js moves the half of a wide character it cut.
@@ -159,7 +163,11 @@ fn (t: mut Terminal)->insert_columns(y: usize, x: usize, end: usize, count: usiz
     s->fill(y, x, x + shift, fill)
 }
 
-fn (t: mut Terminal)->delete_columns(y: usize, x: usize, end: usize, count: usize) {
+fn (t: mut Terminal)->delete_columns(y: usize, x: usize, edge: usize, count: usize) {
+    var end: usize = edge
+    if t.options.xterm_js {
+        end = t.screen.line_length(y)
+    }
     if x >= end {
         return
     }
@@ -170,7 +178,7 @@ fn (t: mut Terminal)->delete_columns(y: usize, x: usize, end: usize, count: usiz
     s->clear_cut(y, x + shift, end, fill)
     let place: Place = s.place(y)
     s->prepare(place, end, end)
-    let line: mut []Cell = mut s.pages[place.page][place.start..<(place.start + s.columns)]
+    let line: mut []Cell = mut s.pages[place.page][place.start..<(place.start + end)]
     line[x..<(end - shift)] = line[(x + shift)..<end]
     if x + shift < end && (line[end - shift - 1].bits & WIDTH) == SKIPPED {
         line[end - shift - 1] = line[end - shift - 1].emptied()

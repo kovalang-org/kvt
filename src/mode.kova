@@ -245,7 +245,9 @@ fn (t: mut Terminal)->change_line_size(byte: u8) {
                 pen->underline_with(BARE_UNDERLINE)
             }
             let fill = Cell{ bits: (u64(t.styles->number(pen)) << 32) | u64('E') }
-            t.screen->blank_rows(0, t.screen.height, fill)
+            for y in 0..<t.screen.height {
+                t.screen->fill_line(y, fill)
+            }
             t->go_to(0, 0)
         }
         return
@@ -332,7 +334,11 @@ pub fn (t: mut Terminal)->reset() {
     t.screen.keyboard = 0
     t.has_double_rows = false
     // Not by `erase_display`, which scrolls instead with `scroll_on_erase`.
-    t->erase_rows(0, t.screen.height, false)
+    if t.options.xterm_js {
+        t.screen->blank_rows(0, t.screen.height, Cell{ bits: 0 })
+    } else {
+        t->erase_rows(0, t.screen.height, false)
+    }
     t.screen.cleared = min(t.screen.cleared, t.screen.head)
     t->erase_display(3, false)
     // `reset_softly` counted the scrollback too.
