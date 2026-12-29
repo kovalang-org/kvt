@@ -23,3 +23,14 @@ test('the JS and wasm sides must agree on the dimensions', () => {
     t.resize(2, 32767)
     assert.equal(t.rows, 32767)
 })
+
+test('erasing a cropped wide character does not write past the row', async () => {
+    const t = new Terminal({ allowProposedApi: true, rows: 1, cols: 3, scrollback: 0 })
+    await new Promise(done => t.write('a界', done))
+    t.resize(2, 1)
+    const line = t.buffer.active.getLine(0)
+    assert.equal(line.getCell(1).getWidth(), 2)
+    await new Promise(done => t.write('\x1b[41m\x1b[2K', done))
+    assert.equal(line.translateToString(), '  ')
+    assert.equal(line.getCell(1).getWidth(), 1)
+})

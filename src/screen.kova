@@ -281,7 +281,9 @@ fn (s: mut Screen)->clear_cut(y: usize, from: usize, to: usize, fill: Cell) {
         return
     }
     for x in [from, to] {
-        if x != 0 && s.cell(y, x - 1).is_wide() {
+        // xterm.js keeps the first half when resizing crops the second. At the edge there is no cut
+        // through the row and no cell on the other side to erase.
+        if x != 0 && x < s.columns && s.cell(y, x - 1).is_wide() {
             s->fill(y, x - 1, x + 1, fill)
         }
     }
