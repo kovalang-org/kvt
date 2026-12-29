@@ -2,7 +2,7 @@
 // time.
 
 // Bits 0 to 20 of a cell's first number are its code point, or with `RAW_CLUSTER` it has several:
-// `Terminal.cluster_text` gives those. 0 is an empty one.
+// `Terminal.raw_cluster` gives those. 0 is an empty one.
 pub const RAW_CLUSTER: u32 = 1 << 21
 
 // From here on, its columns: 0 for the second half of a wide one.
@@ -33,6 +33,16 @@ pub fn (t: Terminal).copy_raw(first: usize, out: mut []u32) {
             row[2 * x + 1] = 0
         }
     }
+}
+
+// Code points rather than UTF-8: xterm.js can join even an unpaired surrogate to a character.
+pub fn (t: Terminal).raw_cluster(cell: Cell) List<u32> {
+    if !cell.is_cluster() || usize(cell.code_point()) >= t.clusters.list.len() {
+        return List<u32>.new()
+    }
+    var points: [CLUSTER_PLACES]u32 = [CLUSTER_PLACES]u32.filled(0)
+    let from: usize = t.clusters.unpack(u32(cell.bits & CONTENT), mut points)
+    return List<u32>.from(points[from..])
 }
 
 // How many styles have a number. New ones come after them, until `raw_sweeps` changes: then all of

@@ -35,7 +35,14 @@ fn Clusters.new() Clusters {
 // Appends the text of a character of one or several code points, as in bits 0 to 28 of a cell.
 fn (c: Clusters).append(content: u32, out: mut String) {
     var points: [CLUSTER_PLACES]u32 = [CLUSTER_PLACES]u32.filled(0)
-    var from: usize = CLUSTER_PLACES
+    let from: usize = c.unpack(content, mut points)
+    for code_point in points[from..] {
+        utf8::push(mut out, code_point)
+    }
+}
+
+fn (c: Clusters).unpack(content: u32, points: mut []u32) usize {
+    var from: usize = points.len()
     var rest: u32 = content
     for from > 1 && (u64(rest) & CLUSTER) != 0 {
         let cluster: Cluster = c.list[usize(u64(rest) & CODE_POINT)]
@@ -45,9 +52,7 @@ fn (c: Clusters).append(content: u32, out: mut String) {
     }
     from -= 1
     points[from] = rest
-    for code_point in points[from..] {
-        utf8::push(mut out, code_point)
-    }
+    return from
 }
 
 // The bytes of such a character.

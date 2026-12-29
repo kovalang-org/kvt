@@ -87,13 +87,12 @@ export js fn wrapped(t: Term, line: usize) bool {
     return t.inner.raw_continuation(line)
 }
 
-export js fn cluster(t: Term, line: usize, x: usize) String {
+export js fn cluster(t: Term, line: usize, x: usize) List<u32> {
     let row: []kvt::Cell = t.inner.cells(line)
-    var out = ""
     if x < row.len() {
-        t.inner.append_text(row[x], mut out)
+        return t.inner.raw_cluster(row[x])
     }
-    return out
+    return List<u32>.new()
 }
 
 export js fn clear(t: mut Term) {

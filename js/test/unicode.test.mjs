@@ -42,8 +42,9 @@ test('a JavaScript provider sees translated print data and the preceding state, 
     } })
     t.unicode.activeVersion = 'custom'
     await write(t, 'a')
-    await write(t, 'b\x1b[0m漢')
-    assert.deepEqual(calls, [[97, 0], [98, 12], [0x6f22, 0]])
+    await write(t, '\ud800\x1b[0m漢')
+    assert.deepEqual(calls, [[97, 0], [0xd800, 12], [0x6f22, 0]])
+    assert.equal(t.buffer.active.getLine(0).getCell(0).getChars(), 'a\ud800')
     assert.equal(t.buffer.active.cursorX, 4)
     t.dispose()
 })
