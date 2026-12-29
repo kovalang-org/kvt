@@ -280,7 +280,11 @@ fn (d: mut Deferred)->scan() ?usize {
             // One that the terminal takes for no link must not hide the one before.
             let start: usize = d.now.link - 1
             let text: []u8 = bytes[(start + 2)..<(i - usize(bytes[i] == '\\'))]
-            if text.len() > d.terminal.parser.most_text || !text[2..].contains(';') {
+            if (
+                text.len() > d.terminal.parser.most_text
+                || !text[2..].contains(';')
+                || (is_js && is_named_end(String.over(text[2..])))
+            ) {
                 return start
             }
             i += 1

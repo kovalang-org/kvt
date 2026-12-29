@@ -215,3 +215,25 @@ test('a link left open over any number of lines keeps its markers', () => {
         assert.deepEqual(ours, theirs)
     }
 })
+
+test('an OSC 8 with an id but no address leaves the link open', async () => {
+    for (const end of ['id=1;', 'x;', ' ;', ';', '']) for (const id of ['', 'id=1']) {
+        await same({}, `\x1b]8;${id};u\x07a\x1b]8;${end}\x07b\r\nc`)
+    }
+})
+
+test('hyperlink markers after the lines of an open link are gone', () => {
+    const open = '\x1b]8;id=1;u\x07'
+    for (const text of [
+        `\r\n\r\n\r\n${open}\x1b[A\x1b[Ti`, `\r\n\r\n\r\n${open}\x1b[A\x1b[Ti\r\nk${open}l`,
+        `${open}a\x1b]8;;\x07\r\n\r\n\r\n${open}\x1b[A\x1b[Ti`, `\r\n\r\n${open}a\x1b[Ab${'\x1b[4;1H\n'.repeat(4)}c`,
+        `${open}x中x`, `${open}x中\r\nx`,
+    ]) for (const cols of [2, 6]) {
+        const [ours, theirs] = [Terminal, xterm.Terminal].map(Class => {
+            const t = new Class({ allowProposedApi: true, cols, rows: 4, scrollback: 2, logLevel: 'off' })
+            t._core.writeSync(text)
+            return t.markers.map(m => m.line)
+        })
+        assert.deepEqual(ours, theirs, JSON.stringify(text))
+    }
+})

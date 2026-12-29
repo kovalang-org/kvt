@@ -30,7 +30,7 @@ fn (t: mut Terminal)->act_on(text: String) {
         8 => {
             // What comes before the address only says which pieces of text are one link.
             let start: ?usize = rest.index_of(";")
-            if start != null {
+            if start != null && !(t.options.xterm_js && is_named_end(rest)) {
                 let address: String = rest[(start + 1)..]
                 if t.js.link_markers && usize.MAX == usize(u32.MAX) {
                     t->mark_link(rest[..<start], address)
@@ -70,6 +70,12 @@ fn (t: mut Terminal)->act_on(text: String) {
             t->note(Event.Command{ number: number, text: rest.clone(), at: at })
         }
     }
+}
+
+// Whether this is an OSC 8 with an id but no address, which leaves the link in xterm.js open.
+// `text` is what follows `8;`.
+fn is_named_end(text: String) bool {
+    return text.index_of(";") == text.len() - 1 && text[..<(text.len() - 1)].trim().len() != 0
 }
 
 fn (t: mut Terminal)->open_link(address: String) {
@@ -120,12 +126,7 @@ fn (s: mut Screen)->record_link(continued: bool, key: u64) {
     }
     let line: u32 = u32(s.head + s.y)
     let n: usize = s.link_marks.len()
-    // The link service removes the entry with its last marker. Further printing does not reopen it,
-    // even if the pen still contains the URL.
-    if (
-        continued
-        && (s.link_marks[n - 4] == line || usize(s.link_marks[n - 4]) < s.head - s.history)
-    ) {
+    if continued && (s.link_marks[n - 4] == line || s->is_link_gone()) {
         return
     }
     // A new link can be opened on every retained line. Keep twice that window so dropping a batch
@@ -145,6 +146,48 @@ fn (s: mut Screen)->record_link(continued: bool, key: u64) {
         s.link_marks = List<u32>.from(s.link_marks[first..])
     }
     s.link_marks->append([line, u32(continued), u32(key & 0xFFFFFFFF), u32(key >> 32)])
+}
+
+// Whether no line is left of the link opened last. The link service removes a link with its last
+// marker. Further printing does not reopen it, even if the pen still contains the URL.
+fn (s: mut Screen)->is_link_gone() bool {
+    let n: usize = s.link_marks.len()
+    if s.has_link_mark(n - 4) {
+        return false
+    }
+    var first: usize = n - 4
+    for s.link_marks[first + 1] != 0 {
+        first -= 4
+        if s.has_link_mark(first) {
+            return false
+        }
+    }
+    let low: u32 = s.link_marks[first + 2]
+    let high: u32 = s.link_marks[first + 3]
+    if (low | high) != 0 {
+        // A named link has the lines of each time it was opened.
+        var is_kept: bool = false
+        var i: usize = first
+        for i != 0 {
+            i -= 4
+            is_kept = is_kept || s.has_link_mark(i)
+            if s.link_marks[i + 1] == 0 {
+                if is_kept && s.link_marks[i + 2] == low && s.link_marks[i + 3] == high {
+                    return false
+                }
+                is_kept = false
+            }
+        }
+    }
+    // An unnamed link without a line, so that the next look ends here.
+    s.link_marks->keep_first(first)
+    s.link_marks->append([u32.MAX, 0, 0, 0])
+    return true
+}
+
+fn (s: Screen).has_link_mark(i: usize) bool {
+    let line: u32 = s.link_marks[i]
+    return line != u32.MAX && usize(line) >= s.head - s.history
 }
 
 pub fn (t: mut Terminal)->take_link_marks() List<u32> {

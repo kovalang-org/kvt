@@ -22,6 +22,11 @@ fn (t: mut Terminal)->feed_piece(bytes: []u8) {
             if linked {
                 let room: usize = t.screen.columns - t.screen.x * usize(!wrapped)
                 end = i + ascii_run(bytes[i..<min(i + room, bytes.len())])
+                if wrapped && end != i {
+                    // The mark comes before the wrap. A wide character that wrapped itself left
+                    // none.
+                    t.screen->record_link(true, 0)
+                }
             }
             let next: usize = t->feed_ground(bytes[..<end], i, false, false)
             if linked && next > i {
