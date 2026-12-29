@@ -513,14 +513,19 @@ pub fn (t: Terminal).resize_changes() List<i32> {
 // Stops go on from the last there is.
 fn extend_tabs(tabs: mut List<bool>, columns: usize, width: usize) {
     let had: usize = tabs.len()
-    if had == 0 || had >= columns {
+    if had == 0 {
         return
     }
-    var stop: usize = had - 1
+    var stop: usize = min(columns, had - 1)
     for stop > 0 && !tabs[stop] {
         stop -= 1
     }
-    for i in had..<columns {
-        tabs->push((i - stop) % width == 0)
+    for tabs.len() < columns {
+        tabs->push(false)
+    }
+    // BufferSet.setupTabStops starts at the preceding stop, even on narrowing.
+    for stop < columns {
+        tabs[stop] = true
+        stop += width
     }
 }

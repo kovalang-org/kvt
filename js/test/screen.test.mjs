@@ -148,3 +148,7 @@ describe('Buffer', () => {
         }
     })
 })
+
+test('resize restores stops from the last tab even when the buffer narrows', async () => {
+    assert.equal(await run({ options: {}, ops: ['\x1b[3g', ['resize', 16, 4], '\t'] }), undefined)
+})
