@@ -103,3 +103,18 @@ test('a leading mark at pending wrap occupies a retained cell and advances the l
         assert.equal(await run({ options: { cols: 14, rows: 3, windowsMode }, ops }), undefined)
     }
 })
+
+test('DECDC moves a retained cell onto the right edge of an old ConPTY line', async () => {
+    const options = { windowsPty: { backend: 'conpty', buildNumber: 19041 } }
+    assert.equal(await run({ options, ops: ['012345678', ['resize', 8, 4], "\x9b'~"] }), undefined)
+})
+
+test('disposal does not change how alternate lines resize', async () => {
+    for (const fromListener of [false, true]) {
+        const ops = [['post', '\x1b[?1049h'], ['settle']]
+        if (fromListener) ops.unshift(['on', 'onCursorMove', 'dispose'])
+        else ops.push(['dispose'])
+        ops.push(['resize', 7, 5])
+        assert.equal(await run({ options: {}, ops }), undefined)
+    }
+})
