@@ -142,7 +142,10 @@ fn (t: mut Terminal)->marked_control(last: u8) {
             }
         }
         '\'' => {
-            let x: usize = t.screen.x + usize(t.options.xterm_js && t.screen.is_wrapping)
+            var x: usize = t.screen.x
+            if t.options.xterm_js {
+                x = t.raw_cursor_x()
+            }
             if last == '}' {
                 t->shift_region(x, count, true)
             } else if last == '~' {

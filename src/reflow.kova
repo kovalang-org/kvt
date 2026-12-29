@@ -70,7 +70,7 @@ fn (s: mut Screen)->resize_js(
     for i in 0..<length {
         r.lines->push(BufferLine{ source: i, is_wrapped: s.is_continued(i), .. })
     }
-    let x: usize = s.x + usize(s.is_wrapping)
+    let x: usize = s.js_cursor_x()
     r->fit_rows(s, height, how.adds_rows)
     if columns == s.columns || (!how.is_wrapping && columns < s.columns) {
         r->keep_lengths(s)

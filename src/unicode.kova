@@ -61,9 +61,16 @@ fn (t: mut Terminal)->print_unicode(code: u32) {
     }
     // A leading mark has width zero but still occupies a cell and advances the cursor.
     if columns == 0 {
-        // At x == cols the zero-width glyph fits, but its cell is outside the line. The next glyph
-        // wraps even if it too has width zero. Keep the physical index in bounds.
+        // At x == cols the zero-width glyph fits, but its cell only exists if the line was narrowed
+        // without reflow. The next glyph wraps even if it too has width zero.
         if t.screen.is_wrapping && t.options.xterm_js && !t.screen.past_edge {
+            let x: usize = t.screen.columns
+            if x < t.screen.line_length(t.screen.y) {
+                let base: Cell = t->base()
+                let at: Place = t.screen.line
+                t.screen->cut_before(at, x, base)
+                t.screen.pages[at.page][at.start + x].bits = base.bits | LEADING_MARK | u64(code)
+            }
             t.screen.past_edge = true
         } else if !t.screen.is_wrapping || t.options.xterm_js {
             t->put(code | u32(LEADING_MARK), 1)

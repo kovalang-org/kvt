@@ -96,3 +96,10 @@ test('DECCOLM respects consuming and falling-through parser handlers across a pa
     }
     assert.deepEqual(await parse(Terminal), await parse(xterm.Terminal))
 })
+
+test('a leading mark at pending wrap occupies a retained cell and advances the logical cursor', async () => {
+    for (const windowsMode of [false, true]) for (const after of [['resize', 12, 3], '\n', '\x1b[1K', "\x1b[2'}"]) {
+        const ops = ['abcdefghi', ['resize', 5, 3], '\r12345\x1b[4l\u200d', after]
+        assert.equal(await run({ options: { cols: 14, rows: 3, windowsMode }, ops }), undefined)
+    }
+})

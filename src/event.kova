@@ -145,7 +145,12 @@ fn (t: mut Terminal)->feed_as_xterm_js() {
     if t.screen.y + 1 < t.screen.height && t.screen.y + 1 != t.bottom {
         t.screen->row(t.screen.y + 1).flags &= ~CONTINUES
     }
+    // LF subtracts one column at or beyond the edge. A leading mark can put the cursor two columns
+    // past the last cell, in which case wrap is still pending.
+    let pending: bool = t.screen.is_wrapping && t.screen.past_edge
     t->line_feed()
+    t.screen.is_wrapping = pending
+    t.screen.past_edge = false
     if t.js.infer_wrap {
         t->infer_wrap()
     }
@@ -176,7 +181,8 @@ fn (t: mut Terminal)->finish_event() {
     match next {
         AfterEvent.Done => {}
         AfterEvent.LineFeed => {
-            t.screen.is_wrapping = false
+            t.screen.is_wrapping = t.screen.is_wrapping && t.screen.past_edge
+            t.screen.past_edge = false
             if t.js.infer_wrap {
                 t->infer_wrap()
             }

@@ -9,6 +9,7 @@ fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
 
 // The cursor stays past the last column.
 fn (t: mut Terminal)->erase_display_as_xterm_js(part: usize, is_selective: bool) {
+    t.screen.past_edge = false
     let y: usize = t.screen.y
     if part == 2 && t.js.scroll_on_erase {
         var end: usize = t.screen.height
@@ -85,6 +86,7 @@ fn (t: mut Terminal)->erase_line(part: usize, is_selective: bool) {
 }
 
 fn (t: mut Terminal)->erase_line_as_xterm_js(part: usize, is_selective: bool) {
+    t.screen.past_edge = false
     let is_wrapping: bool = t.screen.is_wrapping
     if part == 0 && is_wrapping {
         return
