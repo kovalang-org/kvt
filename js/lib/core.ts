@@ -13,6 +13,7 @@ import { Unicode } from './unicode.ts'
 // `STATE` and `LINES` of src/headless.kova.
 const STATE = 9
 const LINES = 32
+const SHORT = 256
 // Use the 64-bit line space here; wasm periodically subtracts LINE_SHIFT from a screen.
 const ALTERNATE = 2 ** 48
 const RAW_ALTERNATE = 2 ** 30
@@ -58,6 +59,9 @@ export class Core {
     // All of the wasm's memory: another one after a call that made it larger, which leaves the one before empty.
     // Signed, as engines keep numbers from 2**31 on as doubles: `>>> 0` where one can be so large.
     memory!: Int32Array
+    private bytes!: Uint8Array
+    // Where `Term.short` starts in it.
+    private short: number
     // Where in it `Term.seen` starts, and the first of the lines that it tells of.
     private seen: number
     private firstSeen = -1
@@ -75,11 +79,15 @@ export class Core {
             this.failure = error
             this.version++ // invalidate held BufferLines as well as state
             cancel()
-        }, memory => { this.memory = memory }, () => this.windowFlags)
+        }, memory => {
+            this.memory = memory
+            this.bytes = new Uint8Array(memory.buffer)
+        }, () => this.windowFlags)
         this.cols = cols
         this.rows = rows
         this.term = this.lib.open(cols, rows, scrollback)
         this.seen = this.lib.seen(this.term) >>> 2
+        this.short = this.lib.short(this.term)
     }
 
     private handlers?: Parser
@@ -102,6 +110,11 @@ export class Core {
 
     // A promise holds the write queue at this input until all its handlers have finished.
     feed(data: string | Uint8Array): void | Promise<boolean> {
+        if (data.length <= SHORT && !this.handlers?.active && !this.watchEvents && this.decoder.isIdle && this.putShort(data)) {
+            this.lib.feed_short(this.term, data.length)
+            this.changed()
+            return
+        }
         // Only ill-formed strings become bytes that may encode lone surrogates.
         const fromString = typeof data === 'string'
         data = this.decoder.decode(data)
@@ -120,6 +133,17 @@ export class Core {
         const level = this.options?.logLevel
         return level !== 'off' && level !== 'error'
     }
+    // Puts a short input where the wasm reads it, unless it isn't all ASCII.
+    private putShort(data: string | Uint8Array): boolean {
+        const { bytes, short } = this
+        for (let i = 0; i < data.length; i++) {
+            const c = typeof data === 'string' ? data.charCodeAt(i) : data[i]
+            if (c > 127) return false
+            bytes[short + i] = c
+        }
+        return true
+    }
+
     get windowFlags(): number { return windowFlags(this.options!) }
     configure(o: Options): void {
         this.options = o

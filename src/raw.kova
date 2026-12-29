@@ -34,6 +34,12 @@ pub fn raw_address(list: []usize) usize {
     return address_of(place)
 }
 
+// The same for bytes.
+pub fn raw_bytes_address(list: []u8) usize {
+    let place: Ptr<u8> = ptr::of(list[0])
+    return address_of(place)
+}
+
 fn address_of(place: AnyPtr) usize {
     var held: AnyPtr = place
     let number: Ptr<usize> = ptr::cast(ptr::of(mut held))

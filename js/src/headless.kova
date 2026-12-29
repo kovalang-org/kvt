@@ -8,10 +8,16 @@ pub struct Term {
     // What `look` finds, which JavaScript reads where it lies: a call that returns a list costs
     // more than all else here. Never made longer.
     seen: List<usize>,
+    // Where JavaScript puts a short input, for `feed_short`: passing it as an argument would cost
+    // more than reading it. Never made longer.
+    short: List<u8>,
 }
 
 // The numbers in `Term.seen` before those of the lines.
 const STATE: usize = 9
+
+// The most bytes of a short input.
+const SHORT: usize = 256
 
 // The lines looked at by one call: about a screen.
 const LINES: usize = 32
@@ -33,11 +39,21 @@ export js fn open(columns: usize, rows: usize, scrollback: usize) Term {
             },
         ),
         seen: List<usize>.filled(STATE + 2 * LINES, 0),
+        short: List<u8>.filled(SHORT, 0),
     }
 }
 
 export js fn seen(t: Term) usize {
     return kvt::raw_address(t.seen)
+}
+
+export js fn short(t: Term) usize {
+    return kvt::raw_bytes_address(t.short)
+}
+
+// Feeds the first `count` bytes of `Term.short`, which are ASCII.
+export js fn feed_short(t: mut Term, count: usize) {
+    t.inner->feed(t.short[..<count])
 }
 
 export js fn feed(t: mut Term, bytes: []u8, allow_surrogates: bool) {

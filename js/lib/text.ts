@@ -3,6 +3,9 @@ export class InputText {
     private high = ''
     private tail?: Uint8Array
 
+    // Whether the next input begins with nothing kept of the last.
+    get isIdle(): boolean { return this.high === '' && this.tail === undefined }
+
     decode(data: string | Uint8Array): string | Uint8Array {
         if (typeof data !== 'string') return this.bytes(data)
         if (this.high) {
