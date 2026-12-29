@@ -3,6 +3,8 @@
 // sequence that does so stands here, and in place of its expected values the whole screen is compared with xterm.js's.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import xterm from '@xterm/headless'
+import { Terminal } from '../dist/headless.mjs'
 import { run, screen } from '../tools/differential.mjs'
 
 const same = async (options, ...ops) =>
@@ -195,5 +197,21 @@ test('hyperlink markers follow alternate rows that scrolled off before a resize 
         await same({ cols: 5, rows: 5 }, ...open, next, '\x1b[L')
         // Growing with the cursor higher up, xterm.js puts its screen past the end of its lines.
         if (!(next[2] > 3)) await same({ cols: 5, rows: 5 }, ...open, '\x1b[2;1Hb', next, '\x1b[L')
+    }
+})
+
+test('a link left open over any number of lines keeps its markers', () => {
+    const lines = '\n'.repeat(100)
+    for (const id of ['', 'id=a']) {
+        const [ours, theirs] = [Terminal, xterm.Terminal].map(Class => {
+            const t = new Class({ allowProposedApi: true, cols: 10, rows: 5, scrollback: 20, logLevel: 'off' })
+            t._core.writeSync(`\x1b]8;${id};u\x07`)
+            for (let i = 0; i < 1400; i++) t._core.writeSync(`x${lines.replaceAll('\n', 'x\n')}`)
+            // Reopens the link that has an id.
+            t._core.writeSync(`\x1b]8;;\x07\x1b]8;${id};u\x07y`)
+            return t.markers.map(m => m.line)
+        })
+        assert.equal(theirs.length, 25)
+        assert.deepEqual(ours, theirs)
     }
 })

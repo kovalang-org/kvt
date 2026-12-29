@@ -132,7 +132,17 @@ fn (s: mut Screen)->record_link(continued: bool, key: u64) {
     // never cuts into such a stream, even with a large history.
     let window: usize = max(32768, s.history + s.height)
     if n / 8 >= window {
-        s.link_marks = List<u32>.from(s.link_marks[(n - 4 * window)..])
+        // What stays may continue a link opened earlier. Carry its opening entry over in the slot
+        // before.
+        let first: usize = n - 4 * window - 4
+        var opened: usize = first
+        for s.link_marks[opened + 1] != 0 {
+            opened -= 4
+        }
+        for i in 0..<4 {
+            s.link_marks[first + i] = s.link_marks[opened + i]
+        }
+        s.link_marks = List<u32>.from(s.link_marks[first..])
     }
     s.link_marks->append([line, u32(continued), u32(key & 0xFFFFFFFF), u32(key >> 32)])
 }
