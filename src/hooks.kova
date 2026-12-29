@@ -118,6 +118,12 @@ fn (h: mut Hooks)->text(state: State, text: String) bool {
     if state != State.Device {
         return false
     }
+    let id: u32 = h->dcs_header(text)
+    return id != 0 && h->matches(DCS_HOOK, id)
+}
+
+// Built-in and registered handlers select by identifier, never by parameters.
+fn (h: mut Hooks)->dcs_header(text: String) u32 {
     h->start()
     var intermediate: bool = false
     for i, byte in text.bytes() {
@@ -130,19 +136,22 @@ fn (h: mut Hooks)->text(state: State, text: String) bool {
             for h.offset < text.len() && text[h.offset] == 0x7F {
                 h.offset += 1
             }
-            return byte < 0x7F && h->matches(DCS_HOOK, (h.collect << 8) | u32(byte))
+            if byte >= 0x7F {
+                return 0
+            }
+            return (h.collect << 8) | u32(byte)
         }
         if byte < '0' {
             intermediate = true
         } else if intermediate || (byte >= '<' && (h.collect != 0 || h.params.len() != 0)) {
-            return false
+            return 0
         } else if byte < '<' {
             h->parameter(byte)
             continue
         }
         h.collect = (h.collect << 8) | u32(byte)
     }
-    return false
+    return 0
 }
 
 fn (h: mut Hooks)->short_sequence(state: State, byte: u8) bool {

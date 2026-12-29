@@ -148,3 +148,13 @@ test('listeners see scrolling before LF clamps a full line and before DECRST res
     assert.equal(t.buffer.normal.cursorX, 2)
     assert.equal(t.modes.wraparoundMode, false)
 })
+
+test('DECRQSS ignores DCS parameters, including when a handler declines', async () => {
+    const t = new Terminal({ allowProposedApi: true })
+    const replies = []
+    t.onData(s => replies.push(s))
+    await new Promise(done => t.write('\x1bP1$q\x1b\\', done))
+    t.parser.registerDcsHandler({ intermediates: '$', final: 'q' }, () => false)
+    await new Promise(done => t.write('\x1bP1;2:3$\x01q\x7fm\x1b\\\x1bP?1$qm\x1b\\', done))
+    assert.deepEqual(replies, ['\x1bP0$r\x1b\\', '\x1bP1$r0m\x1b\\'])
+})

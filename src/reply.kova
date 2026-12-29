@@ -121,11 +121,12 @@ fn (t: mut Terminal)->report_mode(is_private: bool) {
 // DECRQSS: the only DCS sequence that is read.
 fn (t: mut Terminal)->report_setting() {
     let text: String = String.over(t.parser.text)
-    if !text.starts_with("$q") {
-        return
-    }
     if t.options.xterm_js {
-        match text[2..] {
+        var header = Hooks.new()
+        if header->dcs_header(text) != ((u32('$') << 8) | u32('q')) {
+            return
+        }
+        match text[header.offset..] {
             "m" => t->reply("\x1BP1$r0m\x1B\\")
             "r" => t->reply("\x1BP1$r${t.top + 1};${t.bottom}r\x1B\\")
             " q" => t->reply("\x1BP1$r${t.js.cursor_style - u32(t.js.cursor_blink)} q\x1B\\")
@@ -133,6 +134,9 @@ fn (t: mut Terminal)->report_setting() {
             "\"p" => t->reply("\x1BP1$r61;1\"p\x1B\\")
             _ => t->reply("\x1BP0$r\x1B\\")
         }
+        return
+    }
+    if !text.starts_with("$q") {
         return
     }
     var setting = ""
