@@ -15,16 +15,17 @@ const collect = globalThis.gc ?? (() => Bun.gc(true))
 const count = Number(process.argv[2] ?? 10000)
 for (let i = 1; i <= count; i++) {
     new Terminal()
-    if (i % 100 === 0) {
-        await new Promise(resolve => setImmediate(resolve))
-        collect()
-    }
+    // A WeakRef itself protects its target until the end of this turn. Let the
+    // runtime collect normally between samples.
+    if (i % 10 === 0) await new Promise(resolve => setImmediate(resolve))
     if (i % 1000 === 0 || i === count) {
+        collect()
         await new Promise(resolve => setImmediate(resolve))
         collect()
         const kept = memories.filter(m => m.deref() !== undefined).length
         console.log({ made: i, kept, rss: process.memoryUsage().rss })
-        assert.equal(memories.length, i)
+        assert.equal(memories.length, i % 1000 || 1000)
+        memories.length = 0
         assert.ok(kept <= 1)
     }
 }
