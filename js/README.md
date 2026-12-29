@@ -12,7 +12,14 @@ terminal.write('hello', () => {
 })
 ```
 
+## Character widths
+
+The default is Unicode 6. Load `@xterm/addon-unicode11` and set `terminal.unicode.activeVersion = '11'` for Unicode 11. Version `11` uses the built-in table when printing. Other registered providers, including `@xterm/addon-unicode-graphemes`, run their `charProperties` or `wcwidth` in JavaScript. As with xterm.js, enable `allowProposedApi` to use `terminal.unicode`.
+
 ## Differences from xterm.js
+
+- Set `terminal.unicode.activeVersion = 'kvt'` for kvt's own grapheme rules. This extra choice is not listed in `versions`. Combined characters are limited to 64 UTF-8 bytes per cell.
+- A zero-width mark that cannot join at a pending wrap is dropped. The cursor and its position report stay at the wrap boundary instead of advancing past it as in xterm.js; another such mark still does not wrap.
 
 - A side longer than 32,767 cells throws an `Error` at construction or resize.
 - The screen, scrollback and temporary allocations must fit in one 32-bit WebAssembly memory. A burst can grow it permanently. Freed space is reused; the garbage collector can reclaim the whole memory when the terminal and its views are no longer reachable, even without `dispose()`.

@@ -60,3 +60,14 @@ test('trim the whole line by the width of the last character before slicing', as
     assert.equal(line(3).translateToString(true), '\u0301')
     t.dispose()
 })
+
+test('a mark after a control at the right edge leaves the wrap pending', async () => {
+    const t = new Terminal({ allowProposedApi: true, cols: 5, rows: 3 })
+    await write(t, '12345\x1b[0m\u0301')
+    assert.equal(t.buffer.active.cursorY, 0)
+    assert.equal(t.buffer.active.cursorX, 5)
+    assert.equal(t.buffer.active.getLine(0).translateToString(), '12345')
+    await write(t, 'X')
+    assert.equal(t.buffer.active.getLine(1).translateToString(true), 'X')
+    t.dispose()
+})

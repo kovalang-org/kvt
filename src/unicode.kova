@@ -59,7 +59,10 @@ fn (t: mut Terminal)->print_unicode(code: u32) {
     }
     // A leading mark has width zero but still occupies a cell and advances the cursor.
     if columns == 0 {
-        t->put(code | u32(LEADING_MARK), 1)
+        // With a wrap pending there is no cell left for it. Only a spacing character wraps.
+        if !t.screen.is_wrapping {
+            t->put(code | u32(LEADING_MARK), 1)
+        }
     } else {
         t->put(code, columns)
     }
