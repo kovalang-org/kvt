@@ -69,7 +69,13 @@ export class Markers {
     }
     splice(): void {
         const [from, end, shift] = this.core.markerSplice()
-        for (const m of this.list.slice()) {
+        const marks = this.list.slice()
+        // ED 1 and 2 clear the rows from the last to the first. ED 0 starts below the cursor's row, so never at the top.
+        if (!shift && end - from > 1) {
+            const down = from === this.core.top - this.core.oldest ? -1 : 1
+            marks.sort((a, b) => down * (a.line - b.line))
+        }
+        for (const m of marks) {
             if (m.line < from || m.line >= end) continue
             m.line += shift
             if (!shift || m.line < from || m.line >= end) m.dispose()

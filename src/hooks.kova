@@ -247,6 +247,10 @@ fn (h: mut Hooks)->short_sequence(state: State, byte: u8) bool {
 // Returns the number of bytes taken. Where `kind` is not zero, call `resume_hook` before feeding
 // more bytes, even at the very end of a write.
 pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
+    if ((h.kind >> 8) & LINK_LINE) == 0 {
+        // Between writes and in other events the host can resize or edit the lines.
+        h.link_line = usize.MAX
+    }
     h.kind = 0
     var i: usize = 0
     // xterm.js starts a fresh DCS_PUT run on each write. DEL only survives inside a run.
