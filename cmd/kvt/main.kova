@@ -41,10 +41,11 @@ fn main(args: []String, io: std::Io) u8!std::IoError {
         deferred->take_replies()
         deferred->take_events()
     }
+    // Also with -q, which benchmarks time: what waited is part of the work.
+    let terminal: kvt::Terminal = deferred->read()
     if output == Output.Nothing {
         return 0
     }
-    let terminal: kvt::Terminal = deferred->read()
     var out = std::BufferedWriter<fs::FileWriter>.new(fs::FileWriter.stdout(io))
     let top: usize = terminal.top_line()
     for line in top..<(top + terminal.rows()) {
