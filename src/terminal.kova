@@ -21,6 +21,8 @@ pub struct Options {
     // Whether mode 1007 is on until the program changes it, so that the wheel scrolls programs such
     // as `less` that don't ask for the mouse: see `input::MouseEvent`.
     pub wheel_sends_arrows: bool = true,
+    // Use xterm.js screen semantics instead of xterm's.
+    pub xterm_js: bool = false,
 }
 
 pub struct Terminal {

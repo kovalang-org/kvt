@@ -207,6 +207,7 @@ export c fn kvt_new(options: ?Ptr<KvtOptions>, options_size: usize) ?Kvt {
                 scrollback_bytes: or_default(o.scrollback_bytes, defaults.scrollback_bytes),
                 sequence_bytes: limit,
                 wheel_sends_arrows: (o.flags & KVT_OPTION_NO_WHEEL_ARROWS) == 0,
+                ..
             },
         ),
         reader: message::Reader.new(),

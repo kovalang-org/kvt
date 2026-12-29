@@ -8,7 +8,13 @@ pub struct Term {
 export js fn open(columns: usize, rows: usize, scrollback: usize) Term {
     return Term{
         inner: kvt::Terminal.new(
-            kvt::Options{ columns: columns, rows: rows, scrollback_lines: scrollback, .. },
+            kvt::Options{
+                columns: columns,
+                rows: rows,
+                scrollback_lines: scrollback,
+                xterm_js: true,
+                ..
+            },
         ),
     }
 }

@@ -77,13 +77,13 @@ fn (t: mut Terminal)->plain_control(last: u8) {
         's' => {
             if (t.modes & SIDE_MARGINS) != 0 {
                 t->set_side_margins()
-            } else if t.parser.count == 0 {
+            } else if t.parser.count == 0 || t.options.xterm_js {
                 t->save_cursor()
             }
         }
         't' => t->report_size(first)
         'u' => {
-            if t.parser.count == 0 {
+            if t.parser.count == 0 || t.options.xterm_js {
                 t->restore_cursor()
             }
         }
