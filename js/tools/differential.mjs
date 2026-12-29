@@ -251,6 +251,12 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
                 check('markers', [own, registered], b.markers())
             }
             if (!isDeepStrictEqual(a.log, b.log)) {
+                const move = a.log.findIndex(e => e[0] === 'onCursorMove')
+                if (move >= 0 && !b.log.some(e => e[0] === 'onCursorMove')
+                    && pastEdge(ref.buffer.active.cursorX, kvt.buffer.active.cursorX, ref.cols)) {
+                    accept('cursor past edge')
+                    a.log.splice(move, 1)
+                }
                 const replies = b.log.filter(e => e[0] === 'onData')
                 for (const [i, reply] of a.log.filter(e => e[0] === 'onData').entries()) {
                     if (!replies[i] || !pastEdgeReport(reply[1], replies[i][1], ref.cols)) continue

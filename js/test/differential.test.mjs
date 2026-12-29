@@ -63,3 +63,10 @@ test('a buffer xterm.js breaks is told from a difference', async () => {
     assert.equal(diff?.key, 'xterm.js breaks its buffer')
     assert.equal(diff.field, 'baseY')
 })
+
+test('the move of a cursor past the edge is accepted, a missing move elsewhere is not', async () => {
+    const accepted = new Set(), options = { cols: 5, rows: 3 }
+    assert.equal(await run({ options, ops: ['12345\x1b[0m', '\u0301'] }, { accepted }), undefined)
+    assert.deepEqual([...accepted], ['cursor past edge'])
+    assert.equal((await run({ options, ops: ['12345\x1b[0m\u0301\u0301'] }))?.key, 'cursorX')
+})
