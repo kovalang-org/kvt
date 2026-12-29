@@ -27,6 +27,8 @@ struct Screen {
     x: usize = 0,
     // The last column has been written: the next character goes to the next row.
     is_wrapping: bool = false,
+    // Only meaningful while wrapping: xterm.js can advance one more column for a leading mark.
+    past_edge: bool = false,
     shifts: u32 = 0,
     rows: List<Row>,
     head: usize = 0,

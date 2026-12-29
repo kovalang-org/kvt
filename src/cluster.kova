@@ -168,5 +168,6 @@ fn (t: mut Terminal)->widen(x: usize) {
     line[x].bits |= WIDE
     s->row(s.y).flags |= HAS_WIDE
     s.is_wrapping = x + 2 == end
+    s.past_edge = false
     s.x = min(x + 2, end - 1)
 }

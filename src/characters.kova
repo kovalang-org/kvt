@@ -67,6 +67,7 @@ fn (t: mut Terminal)->print_characters(bytes: []u8, from: usize) usize {
                 s.rows[line.row].flags |= HAS_WIDE
             }
             s.is_wrapping = end == s.columns
+            s.past_edge = false
             s.x = min(end, s.columns - 1)
             t.preceding = written.preceding
             return from + written.length

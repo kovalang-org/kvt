@@ -202,6 +202,7 @@ fn (t: mut Terminal)->show_screen(is_alternate: bool) {
     mem::swap(mut t.screen, mut t.other)
     t.screen->move_to(t.other.y, t.other.x)
     t.screen.is_wrapping = t.other.is_wrapping
+    t.screen.past_edge = t.other.past_edge
     if t.options.xterm_js {
         t->swap_margins(is_alternate)
     }

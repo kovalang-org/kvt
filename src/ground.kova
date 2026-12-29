@@ -146,6 +146,7 @@ fn (t: mut Terminal)->print_run(bytes: []u8, from: usize) usize {
     if end == s.columns {
         s.x = end - 1
         s.is_wrapping = true
+        s.past_edge = false
     } else {
         s.x = end
     }

@@ -71,6 +71,7 @@ fn (t: mut Terminal)->restore_cursor() {
     }
     t.screen->move_to(saved.y, saved.x)
     t.screen.is_wrapping = saved.is_wrapping
+    t.screen.past_edge = false
     t->set_mode(ORIGIN, saved.has_origin)
     if t.options.xterm_js {
         t.charsets.sets[usize(IN_USE)] = saved.charsets.sets[usize(IN_USE)]

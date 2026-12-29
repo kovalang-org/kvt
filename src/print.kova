@@ -49,6 +49,7 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
                     s->fill(s.y, s.x, s.x + 1, base)
                 }
                 s.is_wrapping = false
+                s.past_edge = false
             } else {
                 s->split(s.x, base)
             }
@@ -92,6 +93,7 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
         line[x].bits = base.bits | u64(content)
     }
     s.is_wrapping = x + columns >= end
+    s.past_edge = false
     s.x = min(x + columns, end - 1)
 }
 
@@ -231,6 +233,7 @@ fn (t: mut Terminal)->put_row(content: u32, columns: usize, count: usize) usize 
         s->row(s.y).flags |= HAS_WIDE
     }
     s.is_wrapping = to == end
+    s.past_edge = false
     s.x = min(to, end - 1)
     return times
 }

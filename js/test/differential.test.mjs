@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { generate, lostText, pastEdge, pastEdgeReport, reduce, run } from '../tools/differential.mjs'
+import { generate, lostText, reduce, run } from '../tools/differential.mjs'
 
 test('seeded ASCII screens on an 80x24 terminal agree with xterm.js', async () => {
     for (let seed = 1; seed <= 8; seed++) {
@@ -47,16 +47,6 @@ test('only the markers of links are accepted', async () => {
     assert.deepEqual([...accepted], ['link markers'])
 })
 
-test('a cursor of xterm.js past the edge is accepted only if ours is at the edge', () => {
-    assert.equal(pastEdge(6, 5, 5), true)
-    for (const [expected, actual] of [[6, 1], [6, 4], [5, 4], [4, 5]]) assert.equal(pastEdge(expected, actual, 5), false)
-    assert.equal(pastEdgeReport('\x1b[1;7R', '\x1b[1;6R', 5), true)
-    assert.equal(pastEdgeReport('\x1b[?1;7R', '\x1b[?1;6R', 5), true)
-    assert.equal(pastEdgeReport('\x1b[1;7R', '\x1b[2;6R', 5), false)
-    assert.equal(pastEdgeReport('\x1b[?1;7R', '\x1b[1;6R', 5), false)
-    assert.equal(pastEdgeReport('\x1b[1;7R', '\x1b[1;5R', 5), false)
-})
-
 test('a buffer xterm.js breaks is told from a difference', async () => {
     const options = { cols: 80, rows: 24, scrollback: 0 }
     const diff = await run({ options, ops: ['D0123456789\n', ['resize', 5, 3]] })
@@ -64,11 +54,11 @@ test('a buffer xterm.js breaks is told from a difference', async () => {
     assert.equal(diff.field, 'baseY')
 })
 
-test('the move of a cursor past the edge is accepted, a missing move elsewhere is not', async () => {
-    const accepted = new Set(), options = { cols: 5, rows: 3 }
-    assert.equal(await run({ options, ops: ['12345\x1b[0m', '\u0301'] }, { accepted }), undefined)
-    assert.deepEqual([...accepted], ['cursor past edge'])
-    assert.equal((await run({ options, ops: ['12345\x1b[0m\u0301\u0301'] }))?.key, 'cursorX')
+test('leading marks cross the wrap boundary and report the extra column', async () => {
+    const options = { cols: 5, rows: 3 }
+    for (const ops of [['12345\x1b[0m', '\u0301', '\x1b[6n\x1b[?6n', '\u0301'], ['12345\x1b[0m\u0301\u0301']]) {
+        assert.equal(await run({ options, ops }), undefined)
+    }
 })
 
 test('seeded async handlers and scrolled viewports agree with xterm.js', async () => {

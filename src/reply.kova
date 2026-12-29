@@ -38,7 +38,7 @@ fn (t: mut Terminal)->report_status(is_private: bool) {
             var y: usize = t.screen.y + 1
             var x: usize = t.screen.x + 1
             if t.options.xterm_js {
-                x += usize(t.screen.is_wrapping)
+                x = t.raw_cursor_x() + 1
             }
             if !t.options.xterm_js && (t.modes & ORIGIN) != 0 {
                 y -= min(t.top, t.screen.y)

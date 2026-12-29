@@ -57,20 +57,8 @@ function rememberUncut(term) {
     }
 }
 
-// Marks that can't join at a pending wrap move the cursor of xterm.js past the place of a pending wrap,
-// its own maximum; ours stays there.
-export const pastEdge = (expected, actual, cols) => expected > cols && actual === cols
-
-export function pastEdgeReport(expected, actual, cols) {
-    const [a, b] = [expected, actual].map(data => /^(\x1b\[\??\d+;)(\d+)R$/.exec(data))
-    return !!a && !!b && a[1] === b[1] && pastEdge(a[2] - 1, b[2] - 1, cols)
-}
-
 function compareBuffer(a, b, cols, check, accept) {
-    for (const key of bufferProps) {
-        if (key === 'cursorX' && pastEdge(a[key], b[key], cols)) accept('cursor past edge')
-        else check(key, a[key], b[key])
-    }
+    for (const key of bufferProps) check(key, a[key], b[key])
     const left = a.getNullCell(), right = b.getNullCell()
     function cells(c, d, y, x) {
         if (!c || !d) return check('getCell', !!c, !!d, y, x)
@@ -378,10 +366,6 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
                 const other = b.states.get(event) ?? []
                 for (let i = 0; i < Math.min(states.length, other.length); i++) {
                     for (const key of Object.keys(states[i])) {
-                        if (key === 'cursorX' && pastEdge(states[i][key], other[i][key], ref.cols)) {
-                            accept('cursor past edge')
-                            continue
-                        }
                         check('listeners', [event, key, states[i][key]], [event, key, other[i][key]])
                     }
                 }
@@ -398,18 +382,6 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
                 check('markers', [own, registered], b.markers())
             }
             if (!isDeepStrictEqual(a.log, b.log)) {
-                const move = a.log.findIndex(e => e[0] === 'onCursorMove')
-                if (move >= 0 && !b.log.some(e => e[0] === 'onCursorMove')
-                    && pastEdge(ref.buffer.active.cursorX, kvt.buffer.active.cursorX, ref.cols)) {
-                    accept('cursor past edge')
-                    a.log.splice(move, 1)
-                }
-                const replies = b.log.filter(e => e[0] === 'onData')
-                for (const [i, reply] of a.log.filter(e => e[0] === 'onData').entries()) {
-                    if (!replies[i] || !pastEdgeReport(reply[1], replies[i][1], ref.cols)) continue
-                    accept('cursor past edge')
-                    reply[1] = replies[i][1]
-                }
                 for (const name of new Set([...a.log, ...b.log].map(e => e[0]))) {
                     const matches = e => e[0] === name
                     check(name, a.log.filter(matches), b.log.filter(matches))
@@ -583,7 +555,7 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        const intended = { uncut: 0, 'link markers': 0, 'cursor past edge': 0, 'fractional scrollback': 0, 'after dispose': 0, 'resize while printing': 0 }
+        const intended = { uncut: 0, 'link markers': 0, 'fractional scrollback': 0, 'after dispose': 0, 'resize while printing': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8
