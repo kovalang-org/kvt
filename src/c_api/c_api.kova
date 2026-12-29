@@ -1,4 +1,4 @@
-// kvt for C, and for every language that calls C. c/README.md has the manner and examples.
+// kvt for C, and for every language that calls C. docs/c.md has the manner and examples.
 import kvt
 import kvt::image
 import kvt::message

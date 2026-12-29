@@ -1,4 +1,4 @@
-# kvt for C
+# Using kvt from C
 
 kvt as a C library, for C, C++ and every language that calls C. From the root of the repository, with a C compiler:
 
@@ -42,7 +42,7 @@ A window does this, over and over:
 3. Write `kvt_output` to the program, and tell `kvt_output_sent` how much of it the system took.
 4. Once for each frame, unless `is_updating`: `kvt_look`, `kvt_state`, and for each row that `kvt_has_changed`, or for all if `top_line` is another, `kvt_cells`.
 
-`test/window.c` is that in 120 lines, with its own output for a window. Keys, the mouse and pasted text go in with `kvt_key`, `kvt_mouse` and `kvt_paste`, whose bytes come out of `kvt_output`, in order with the terminal's answers.
+[`c/test/window.c`](../c/test/window.c) is that in 120 lines, with its own output for a window. Keys, the mouse and pasted text go in with `kvt_key`, `kvt_mouse` and `kvt_paste`, whose bytes come out of `kvt_output`, in order with the terminal's answers.
 
 ## Images
 

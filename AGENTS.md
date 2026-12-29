@@ -10,7 +10,7 @@ The core of a terminal emulator in Kova, a library and a command: it reads what 
 - `tools/width-table` writes `src/width/table.kova`. When Kova's `std::unicode` moves to another Unicode version, the tests of `src/width` fail: set the version there and run it.
 - `src/testdata/libvterm` holds libvterm's tests as bytes and screens, written by `tools/libvterm/cases` (format: `src/stored.test.kova`; what is left out: `PORTING.md`). `src/input/testdata` holds cases of keys, mouse and paste (format: `src/input/input.test.kova`).
 - Optional (Python 3.10+): `tools/differential` compares kvt with other terminals on random mixes of sequences, and on files cut at several places. Supply a second executable implementing `COLUMNS ROWS FILE -s`; no external terminal adapters are included. A previous kvt build works.
-- `src/c_api/` is the library for C (`c/README.md`): after a change to it run `c/test/run`. `c/test/fuzz.c` uses all of the library in random order, also to find faults in the modules behind it.
+- `src/c_api/` is the library for C (`docs/c.md`): after a change to it run `c/test/run`. `c/test/fuzz.c` uses all of the library in random order, also to find faults in the modules behind it.
 - `examples/` is a package of its own: run `../tools/kova test` there too.
 - Commits follow Conventional Commits (`fix(parser): …`), with the why in the body.
 

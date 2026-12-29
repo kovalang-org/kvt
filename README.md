@@ -1,54 +1,86 @@
 # kvt
 
-**A terminal emulator core in pure Kova, 7x faster than libghostty-vt on [vtebench](https://github.com/alacritty/vtebench), with a C ABI.**
+**A terminal emulator core in pure Kova, 7x faster than libghostty-vt. For JavaScript, C and Kova.**
+
+<p align="center">
+<a href="https://github.com/kovalang-org/kvt/blob/main/js/bench/README.md">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-dark.svg">
+  <img src="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-light.svg" width="640" alt="Compile speed against run speed of terminal cores written in Kova, C, Rust, Zig, Go and Blood, relative to foot. kvt compiles 28x faster than foot and runs 13x faster. The times are in the first table under Benchmarks.">
+</picture>
+</a>
+</p>
+
+Terminal emulation with `kvt` (Kova), `foot` (C), `alacritty_terminal` (Rust), `libghostty-vt` (Zig), `cvt` (Go) and `blood-vt` (Blood). Speed by wall time relative to `foot`. See [Benchmarks](#benchmarks).
 
 ## Quick Start
 
-### C Library
+### JavaScript
 
-Each [release](https://github.com/kovalang-org/kvt/releases) has a `kvt-<version>-<platform>.tar.gz` archive with `kvt.h`, static and shared libraries and a `pkg-config` file. You can link it without installing Kova.
+`@kovalang/kvt-headless` is a drop-in replacement for `@xterm/headless` 6.0.0, compiled to WebAssembly. It runs in Node.js and browsers, with no dependencies.
 
 ```sh
-v=0.2.2 p=linux-x86_64   # or linux-arm64, macos-arm64
-d=kvt-$v-$p
-curl -fLO https://github.com/kovalang-org/kvt/releases/download/v$v/$d.tar.gz
-curl -fLO https://github.com/kovalang-org/kvt/releases/download/v$v/SHA256SUMS
-sha256sum --ignore-missing -c SHA256SUMS   # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
-tar xzf "$d.tar.gz"
+npm install @kovalang/kvt-headless   # not on npm yet: see Build from Source
 ```
 
-Save this as `main.c`:
+```js
+import { Terminal } from '@kovalang/kvt-headless' // was '@xterm/headless'
+
+const terminal = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
+terminal.write('loading\r\x1b[2Kready', () => {
+    console.log(terminal.buffer.active.getLine(0).translateToString(true)) // ready
+})
+```
+
+To switch without changing code, install it under the old name:
+
+```sh
+npm install @xterm/headless@npm:@kovalang/kvt-headless
+```
+
+The [JavaScript guide](https://github.com/kovalang-org/kvt/blob/main/docs/js.md) covers addons, character widths and differences from xterm.js.
+
+### C
+
+**Download a [release](https://github.com/kovalang-org/kvt/releases)**, which has the header, static and shared libraries and a `pkg-config` file:
+
+```sh
+d=kvt-0.2.2-linux-x86_64   # or linux-arm64, macos-arm64
+curl -fL https://github.com/kovalang-org/kvt/releases/download/v0.2.2/$d.tar.gz | tar xz
+```
+
+**Save this as `main.c`**:
 
 ```c
 #include <kvt.h>
 #include <stdio.h>
 
 int main(void) {
-    KvtOptions opts = {.columns = 80, .rows = 2};
-    Kvt *t = kvt_new(&opts, sizeof opts);
+    KvtOptions options = {.columns = 80, .rows = 2};
+    Kvt *t = kvt_new(&options, sizeof options);
     if (!t) return 1;
-    const char bytes[] = "loading\r\033[2Kready\r\n$ ";
-    kvt_feed(t, bytes, sizeof bytes - 1);
-    char text[128];
+    const char output[] = "loading\r\033[2Kready\r\n$ ";
+    kvt_feed(t, output, sizeof output - 1);
+
+    char text[512];
     kvt_dump(t, kvt_screen(t), KVT_DUMP_TEXT);
-    size_t n = kvt_text(t, text, sizeof text);
+    size_t size = kvt_text(t, text, sizeof text);
     kvt_free(t);
-    if (n > sizeof text) return 1;
-    fwrite(text, 1, n, stdout);
-    putchar('\n');
+    if (size > sizeof text) return 1;
+    printf("%.*s\n", (int)size, text);
 }
 ```
 
+**Build and run it**:
+
 ```sh
-cc -std=c11 -I"$d" main.c "$d/libkvt.a" -lm -pthread -o app
-./app
+cc -I$d main.c $d/libkvt.a -lm -pthread -o app
+./app    # `ready`, then `$`: the escape codes erased `loading`
 ```
 
-The carriage return moves the cursor back to the left edge. `ESC [ 2 K` clears the line, so you see `ready` above `$`, with no trace of `loading`. The [C guide](c/README.md) shows how to read individual cells and send replies back to the program.
+The [C guide](https://github.com/kovalang-org/kvt/blob/main/docs/c.md) covers cells, colours, images and Python.
 
-### From Kova
-
-In a Kova v0.3.3 package, add the dependency, save the example as `src/main.kova` and run `kova run`.
+### Kova
 
 ```sh
 kova add https://github.com/kovalang-org/kvt@0.2.2
@@ -66,81 +98,83 @@ fn main(io: std::Io) !std::IoError {
 }
 ```
 
-See the [guide](docs/guide.md) for the event loop, scrollback limits and kitty graphics.
+The [Kova guide](https://github.com/kovalang-org/kvt/blob/main/docs/guide.md) covers the event loop and everything below.
+
+## Features
+
+The C and Kova libraries have all of these. The JavaScript package has the API of `@xterm/headless`.
+
+- **Skips what nobody sees**: output that scrolls out of the scrollback before you read it is never processed, while events and replies still arrive. In Kova, use `kvt::Deferred` for this.
+- **Redraws only what changed**: ask which lines changed since your last frame.
+- **Modern Unicode**: flags, emoji families and combining marks each take one cell.
+- **Reflow on resize**: long lines wrap again, in the scrollback too, and selections can follow their text.
+- **Keyboard, mouse and paste**: turns input into the bytes a program expects, including kitty's keyboard protocol.
+- **Images**: kitty's graphics protocol, also inside tmux.
+- **Shell integration**: jump between prompts, or get the last command's output and exit status.
+- **Select, search and export**: by word, line or block; as text, HTML or escape codes.
+- **Easy to embed**: no callbacks, threads or dependencies, and memory stays bounded whatever a program prints.
 
 ## Benchmarks
 
-We measured kvt 0.2.2 with Kova 0.3.3 and blood-vt with Blood 0.0.26 on 29 December 2026, and the other programs on 27 December. Median of three measurements on an AMD Ryzen 5 8600G running Linux. Wall time with 4 CPUs allowed for builds and 1 CPU for runs. To run them yourself, use [`bench/build_vs_run`](https://github.com/kovalang-org/kova/tree/main/bench/build_vs_run) in the Kova repository.
+kvt 0.2.2 on an AMD Ryzen 5 8600G running Linux, on the 12 workloads of [vtebench](https://github.com/alacritty/vtebench), the Alacritty terminal's benchmark suite.
 
-<p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/pareto-dark.svg">
-  <img src="docs/pareto-light.svg" width="640" alt="Release build and run speeds by wall time (4 CPUs to build, 1 CPU to run) relative to foot. Figures in the table below.">
-</picture>
-</p>
+For methodology, results per workload and reproduction steps, see [js/bench/README.md](https://github.com/kovalang-org/kvt/blob/main/js/bench/README.md).
 
-Further right means faster to build and higher means faster to run, both relative to foot (C) on logarithmic scales.
+### Native
 
-Each core reads the 12 [vtebench](https://github.com/alacritty/vtebench) inputs in 64 KiB chunks. The timings don't include drawing. The screen is 80 × 24 with 10,000 lines of scrollback. The Unicode input omits 316 characters for which the cores disagree on width or joining.
+Compile is a clean release build. Run is the geometric mean of the 12 workloads, each in a new process. `kvt (WASM)` is the npm package in Node.js.
 
-Run time is the geometric mean over the 12 inputs. kvt never reads what has scrolled out of the scrollback before the screen is read, which is most of the output in five of the scrolling inputs. There it is 28 to 50 times faster than libghostty-vt, and 1.1 to 3.3 times on the other seven. The final screens are the same. A wrong screen costs at least as much wall time as the slowest correct one. That affects cvt on one input.
+| Program | Language | Compile | Run |
+| --- | --- | --- | --- |
+| **kvt** | Kova | **0.079 s** (1x) | **0.019 s** (1x) |
+| **kvt (WASM)** | Kova | 4.20 s (53x) | 0.099 s (5.14x) |
+| [blood-vt](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/vt) | Blood | 4.54 s (58x) | 0.119 s (6.21x) |
+| [libghostty-vt](https://github.com/ghostty-org/ghostty) | Zig | 34.9 s (443x) | 0.133 s (6.95x) |
+| [foot](https://codeberg.org/dnkl/foot) | C | 2.22 s (28x) | 0.242 s (13x) |
+| [alacritty_terminal](https://github.com/alacritty/alacritty) | Rust | 7.12 s (90x) | 0.284 s (15x) |
+| [cvt](https://github.com/charmbracelet/cvt) | Go | 1.36 s (17x) | 1.01 s (53x) |
 
-| Program | Language | Build wall time | Run wall time | Compile memory | Right / 12 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| **kvt** | Kova | **0.0788 s** (1×) | **0.0192 s** (1×) | 89 MB (1×) | 12 |
-| [blood-vt](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/vt) | Blood | 4.54 s (57.6×) | 0.119 s (6.21×) | 321 MB (3.61×) | 12 |
-| [libghostty-vt](https://github.com/ghostty-org/ghostty) | Zig | 34.9 s (443×) | 0.133 s (6.95×) | 784 MB (8.81×) | 12 |
-| [foot](https://codeberg.org/dnkl/foot) | C | 2.22 s (28.1×) | 0.242 s (12.6×) | **86 MB** (0.966×) | 12 |
-| [alacritty_terminal](https://github.com/alacritty/alacritty) | Rust | 7.12 s (90.3×) | 0.284 s (14.8×) | 399 MB (4.48×) | 12 |
-| [cvt](https://github.com/charmbracelet/cvt) | Go | 1.36 s (17.3×) | 1.01 s (52.7×) | 135 MB (1.52×) | 11 |
+### JavaScript
 
-Lower is better; in brackets, how many times kvt's. Compile time is a clean release build, and compile memory the peak of its largest process. Each build is the terminal core and a command that feeds it the input, not a GUI.
+Run is the geometric mean of the 12 workloads, each 4 MiB fed to a warmed-up terminal in Node.js 24. Package size is the npm download, with dependencies.
 
-The wall time of each input, in milliseconds:
-
-| Test | kvt | blood-vt | libghostty-vt | foot | alacritty_terminal | cvt |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `cursor_motion` | **62** | 115 | 123 | 137 | 169 | 557 |
-| `dense_cells` | **33** | 130 | 108 | 161 | 211 | 529 |
-| `light_cells` | 135 | **130** | 184 | 1,653 | 1,688 | 5,053 |
-| `medium_cells` | **58** | 107 | 154 | 188 | 209 | 690 |
-| `scrolling` | **7.2** | 130 | 201 | 185 | 142 | 946 |
-| `scrolling_bottom_region` | **4.6** | 178 | 230 | 171 | 167 | 921 |
-| `scrolling_bottom_small_region` | **3.1** | 114 | 143 | 127 | 214 | 494 |
-| `scrolling_fullscreen` | **71** | 93 | 103 | 762 | 1,425 | 4,900 |
-| `scrolling_top_region` | **3.1** | 110 | 143 | 110 | 317 | 601 |
-| `scrolling_top_small_region` | **3.0** | 115 | 131 | 119 | 208 | 491 |
-| `sync_medium_cells` | **63** | 120 | 160 | 377 | 226 | 1,125 |
-| `unicode` | **37** | 107 | 42 | 390 | 204 | wrong |
-
-## Compatibility
-
-When terminals disagree, [xterm](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html) decides. [PORTING.md](PORTING.md) lists deliberate differences. In particular, kvt reads UTF-8 only, groups joined emoji into one cell and rewraps the main screen and scrollback on resize. The alternate screen doesn't rewrap.
-
-The C API has [a few omissions](c/README.md#not-there), including the full history of shell commands.
-
-## Credits
-
-kvt takes tests from Paul Evans's [libvterm](https://www.leonerd.org.uk/code/libvterm/). The keyboard, mouse and paste tests also draw on [Ghostty](https://github.com/ghostty-org/ghostty) by Mitchell Hashimoto and contributors, as does the table for image placeholders. The parser follows [Blood's vt](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/vt), the cell layout follows Ghostty and the row table follows [foot](https://codeberg.org/dnkl/foot).
+| Package | Run | Peak Memory | Package Size |
+| --- | --- | --- | --- |
+| **@kovalang/kvt-headless** | **3.0 ms** (1x) | 81 MB | **148 KB** (1x) |
+| [wongtty](https://www.npmjs.com/package/wongtty) | 29 ms (9.5x) | 85 MB | 496 KB (3.4x) |
+| [@gkoreli/ghostty-vt-js](https://www.npmjs.com/package/@gkoreli/ghostty-vt-js) | 29 ms (9.5x) | 88 MB | 704 KB (4.8x) |
+| [kitty-vt-wasm](https://www.npmjs.com/package/kitty-vt-wasm) | 49 ms (16x) | 93 MB | 278 KB (1.9x) |
+| [@coder/libghostty-vt-node](https://www.npmjs.com/package/@coder/libghostty-vt-node) | 51 ms (17x) | **69 MB** | 4,995 KB (34x) |
+| [@wterm/ghostty](https://www.npmjs.com/package/@wterm/ghostty) | 53 ms (18x) | 101 MB | 483 KB (3.3x) |
+| [@wterm/core](https://www.npmjs.com/package/@wterm/core) | 82 ms (27x) | 80 MB | 244 KB (1.6x) |
+| [@xterm/headless](https://www.npmjs.com/package/@xterm/headless) | 143 ms (48x) | 109 MB | 478 KB (3.2x) |
 
 ## Status
 
-The APIs may change before 1.0. Releases cover Linux (x86-64 and arm64) and macOS 15 or later (Apple silicon). The C library needs glibc 2.34 or later on Linux.
+- **Platforms**: Linux (x86-64 and arm64, glibc 2.34 or later), macOS 15 or later (Apple silicon), and WebAssembly for Node.js 16.20 or later and browsers.
+- **Follows xterm**: the few deliberate differences are in [PORTING.md](https://github.com/kovalang-org/kvt/blob/main/PORTING.md). Text is always UTF-8.
+- **Bug reports are welcome**: open an issue with your version, platform and the smallest input that shows it.
 
-Found a bug? Open an issue with the version, your platform, the smallest input that shows it, and what you expected.
+## Build from Source
 
-### Build From Source
-
-You need a C compiler and [Kova](https://github.com/kovalang-org/kova) v0.3.3. From the repository root:
+You need a C compiler and [Kova](https://github.com/kovalang-org/kova) 0.3.3:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/v0.3.3/install.sh | KOVA_VERSION=0.3.3 sh
-tools/kova build --release
+tools/kova build --release   # the C library and the command, in kova-out/release/
 tools/kova test --release
 ```
 
-The build writes the command, header and libraries to `kova-out/release/`. The [C tests](c/test/run) cover C11, C++ and Python and include a run with Clang’s sanitizers.
+For the npm package, also run this with Node.js, then `npm install` the `.tgz` it makes:
+
+```sh
+cd js && npm ci && npm run build && npm pack
+```
+
+## Credits
+
+kvt builds on the designs of [Blood's vt](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/vt) (parser), [Ghostty](https://github.com/ghostty-org/ghostty) (cells) and [foot](https://codeberg.org/dnkl/foot) (rows), and on tests from [libvterm](https://www.leonerd.org.uk/code/libvterm/), Ghostty and [xterm.js](https://github.com/xtermjs/xterm.js).
 
 ## License
 
-[MIT](LICENSE). Include [NOTICES](NOTICES) when redistributing the command or libraries.
+[MIT](https://github.com/kovalang-org/kvt/blob/main/LICENSE).

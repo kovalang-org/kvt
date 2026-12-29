@@ -134,7 +134,7 @@ describe('Buffer', () => {
             }
         }
     })
-    // Not where one line takes more rows than there is room for above it: see README.md, `scrollback`.
+    // Not where one line takes more rows than there is room for above it: see docs/js.md, `scrollback`.
     test('lines that wrap, and unwrap again', async () => {
         const texts = ['abcdefghij\r\n0123456789\r\n', 'ab\tcd\r\n', 'a\t'.repeat(9) + '\r\n', '汉语'.repeat(6) + '\r\n\r\nx',
             'e\u0301'.repeat(12) + '\r\n', 'abcdefghij'.repeat(5), '\x1b[44mabc\x1b[K\r\nabcdefghijklmnop\x1b[K\r\n', 'x\r\n'.repeat(9) + 'abcdefghij'.repeat(4) + '\r\n']

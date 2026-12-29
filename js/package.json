@@ -25,7 +25,7 @@
   },
   "files": ["dist", "LICENSE", "NOTICES"],
   "scripts": {
-    "prepack": "node -e \"for (const file of ['LICENSE', 'NOTICES']) require('node:fs').copyFileSync('../' + file, file)\"",
+    "prepack": "node -e \"for (const file of ['LICENSE', 'NOTICES', 'README.md']) require('node:fs').copyFileSync('../' + file, file)\"",
     "build": "node tools/build.mjs",
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"

@@ -14,8 +14,8 @@ test('the packed package works by itself and installed as @xterm/headless', t =>
     const file = `file:./${archive}`
     fs.writeFileSync(`${cwd}/package.json`, JSON.stringify({ dependencies: { '@kovalang/kvt-headless': file, '@xterm/headless': file } }))
     execFileSync('npm', ['install', '--offline', '--ignore-scripts', '--no-audit'], { cwd })
-    for (const notice of ['LICENSE', 'NOTICES']) {
-        assert.deepEqual(fs.readFileSync(`${cwd}/node_modules/@kovalang/kvt-headless/${notice}`), fs.readFileSync(`../${notice}`))
+    for (const name of ['LICENSE', 'NOTICES', 'README.md']) {
+        assert.deepEqual(fs.readFileSync(`${cwd}/node_modules/@kovalang/kvt-headless/${name}`), fs.readFileSync(`../${name}`))
     }
 
     // Both addons import @xterm/xterm's types, not the headless package's.

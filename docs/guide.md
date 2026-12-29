@@ -1,6 +1,6 @@
 # Using kvt from Kova
 
-Start with the [example in the README](../README.md#from-kova). The snippets below use `terminal` for your `kvt::Terminal`. Functions such as `draw_line` and `ring` belong to your window. For a complete example, see [window](../examples/cmd/window).
+Start with the [example in the README](../README.md#kova). The snippets below use `terminal` for your `kvt::Terminal`. Functions such as `draw_line` and `ring` belong to your window. For a complete example, see [window](../examples/cmd/window).
 
 ## Feeding
 
@@ -188,4 +188,4 @@ The scrollback keeps `scrollback_lines` (10,000) or what fits in `scrollback_byt
 
 The test command `kvt COLUMNS ROWS FILE` prints the final screen and cursor position. Put `-s` after the filename for individual cells.
 
-See [PORTING.md](../PORTING.md) for differences from xterm and the [C guide](../c/README.md) for C and Python.
+See [PORTING.md](../PORTING.md) for differences from xterm and the [C guide](c.md) for C and Python.

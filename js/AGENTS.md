@@ -19,7 +19,7 @@ An npm package with the public API of `@xterm/headless` 6.0.0 (`dist/headless.d.
 
 ## Rules
 
-- xterm.js 6.0.0 decides what is right, its bugs included unless they crash, hang or lose text: here compatibility is the product. What differs on purpose has a line in `README.md`.
+- xterm.js 6.0.0 decides what is right, its bugs included unless they crash, hang or lose text: here compatibility is the product. What differs on purpose has a line in `../docs/js.md`.
 - What kvt itself does stays as `../PORTING.md` says. Where xterm.js differs, kvt gets an option for it, off by default, that costs nothing when it is off.
 - The package has no dependencies. Code or tests taken from xterm.js (MIT) keep its notice.
 - No input may panic, hang, or make memory grow without end.

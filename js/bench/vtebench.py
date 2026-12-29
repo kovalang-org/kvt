@@ -87,11 +87,12 @@ def report():
     print(', '.join(f'{k} {v}' for k, v in json.loads((RESULTS / 'machine.json').read_text()).items()), '\n')
     for lines in 1000, 10000:
         result, speeds, engines = load(f'speed-{lines}')
-        print(f"MiB/s with {lines:,} lines of scrollback, Node.js {result['node']}, more is better\n")
+        times = {n: {p: 4000 / v for p, v in row.items()} for n, row in speeds.items()}  # race.mjs gives MiB/s
+        print(f"ms for 4 MiB with {lines:,} lines of scrollback, Node.js {result['node']}, less is better\n")
         table(['Input', *(NAMES[p] for p in engines)], [
-            *([f'`{n}`', *(number(speeds[n][p]) for p in engines)] for n in speeds),
-            ['mean', *(number(mean([speeds[n][p] for n in speeds])) for p in engines)],
-            ['times slower', *(f'{mean([speeds[n]["kvt"] / speeds[n][p] for n in speeds]):.1f}x' for p in engines)]])
+            *([f'`{n}`', *(number(times[n][p]) for p in engines)] for n in times),
+            ['mean', *(number(mean([row[p] for row in times.values()])) for p in engines)],
+            ['times slower', *(f'{mean([row[p] / row["kvt"] for row in times.values()]):.1f}x' for p in engines)]])
         print('Other screens than xterm.js:', '; '.join(f'{n}: {", ".join(d)}' for n, d in result['differs'].items() if d) or 'none', '\n')
     _, peaks, engines = load('peak')
     print('Peak memory of a process with one terminal and 1,000 lines in MB, less is better. Node.js alone reads the same input into nothing\n')

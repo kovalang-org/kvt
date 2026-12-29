@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the C library: C11 and C++, the static and the shared library, dev and release, the README's examples and the
+# Tests the C library: C11 and C++, the static and the shared library, dev and release, the guide's examples and the
 # exported names, then under Clang's sanitizers. Each also runs some random sessions (fuzz), a tenth of them under
 # the sanitizers; `c/test/run SEED COUNT` runs others. Leaves `fuzz` and `window` beside each library.
 set -euo pipefail
@@ -51,9 +51,9 @@ for mode in dev release; do
   done
 done
 
-echo "the README's examples"
+echo "the guide's examples"
 # block LANGUAGE NUMBER
-block() { awk -v start="\`\`\`$1" -v number="$2" '/^```/ { on = $0 == start && ++n == number; next } on' c/README.md; }
+block() { awk -v start="\`\`\`$1" -v number="$2" '/^```/ { on = $0 == start && ++n == number; next } on' docs/c.md; }
 printf 'ready\n$ \n' > "$work/expected1"
 echo 'image of 1x1, first byte 255, at 20,0, 30x40' > "$work/expected2"
 for number in 1 2; do
