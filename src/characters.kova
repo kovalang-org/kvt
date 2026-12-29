@@ -119,6 +119,15 @@ fn write_characters(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Wri
     var n: usize = 0
     var has_wide: bool = false
     var preceding: u32 = 0
+    if (u32(text[0]) -% 0xE4) < 9 {
+        let groups: usize = write_wide(mut cells, text, base)
+        i = groups * 15
+        n = groups * 10
+        if groups != 0 {
+            has_wide = true
+            preceding = 4
+        }
+    }
     for i < text.len() && n < cells.len() {
         // Keep short stretches of ASCII in the same run without a second caller for write_text.
         if text[i] < 0x80 {
@@ -219,4 +228,49 @@ const OFFSET: String = "KOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOMMMMMMMMMMMMMM
 
 fn is_wide(cp: u32) bool {
     return (PAGES[usize(cp >> 8)] & OFFSET[usize(cp & 255)]) != 0
+}
+
+// Five triples and one ignored byte. At each lead accept E4..EC except EA, and at each continuation
+// 80..BF. Exclude E4 B7 xx (the Yijing symbols). That leaves only ideographs, Yi and Hangul
+// syllables, two cells each in every built-in mode. Stop trying after the first mixed group:
+// overlapping probes cost more than they save on short runs.
+const LEAST: String = "\xE4\x80\x80\xE4\x80\x80\xE4\x80\x80\xE4\x80\x80\xE4\x80\x80\0"
+const SPAN: String = "\x08\x3F\x3F\x08\x3F\x3F\x08\x3F\x3F\x08\x3F\x3F\x08\x3F\x3F\xFF"
+
+// Returns the number of complete groups. Subtract the UTF-8 tag bits once per character: (0xE0
+// << 12) + (0x80 << 6) + 0x80 = 0xE2080.
+fn write_wide(cells: mut []Cell, text: []u8, base: u64) usize {
+    var i: usize = 0
+    var n: usize = 0
+    for i + 16 <= text.len() && n + 10 <= cells.len() {
+        let b: []u8 = text[i..<(i + 16)]
+        let v = u8x16.load(b)
+        let low = u8x16.load(LEAST)
+        let high = u8x16.load(SPAN)
+        if (
+            ((v -% low) <= high).all()
+            && ((v == u8x16.filled(0xEA)).to_bits() & 0x1249) == 0
+            && ((v == u8x16.filled(0xE4)).to_bits() & ((v == u8x16.filled(0xB7)).to_bits() >> 1))
+                == 0
+        ) {
+            let c: mut []Cell = mut cells[n..<(n + 10)]
+            let wide: u64 = WIDE | base
+            let half: u64 = SECOND_HALF | base
+            c[0].bits = wide | ((u64(b[0]) << 12) + (u64(b[1]) << 6) + u64(b[2]) -% 0xE2080)
+            c[1].bits = half
+            c[2].bits = wide | ((u64(b[3]) << 12) + (u64(b[4]) << 6) + u64(b[5]) -% 0xE2080)
+            c[3].bits = half
+            c[4].bits = wide | ((u64(b[6]) << 12) + (u64(b[7]) << 6) + u64(b[8]) -% 0xE2080)
+            c[5].bits = half
+            c[6].bits = wide | ((u64(b[9]) << 12) + (u64(b[10]) << 6) + u64(b[11]) -% 0xE2080)
+            c[7].bits = half
+            c[8].bits = wide | ((u64(b[12]) << 12) + (u64(b[13]) << 6) + u64(b[14]) -% 0xE2080)
+            c[9].bits = half
+            n += 10
+            i += 15
+            continue
+        }
+        break
+    }
+    return n / 10
 }
