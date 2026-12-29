@@ -175,6 +175,10 @@ function observe(term, listen, snapshotProps) {
     }
 }
 
+// Without scrollback, xterm.js can come out of a resize with its screen reaching past the end of its buffer.
+// What it shows then means nothing, so a difference found in that state ends the case and is counted apart.
+const broken = term => [term.buffer.active, term.buffer.normal].some(b => b.baseY + term.rows > b.length)
+
 export async function run({ options, ops }, { reference = ops, only, skip = [], listeners = false, missing = new Set(), accepted = new Set() } = {}) {
     const opts = { allowProposedApi: true, logLevel: 'off', ...options }
     const ref = new xterm.Terminal(structuredClone(opts)), kvt = new Terminal(opts)
@@ -269,7 +273,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         }
     } catch (error) {
         if (error !== difference) throw error
-        return difference
+        return broken(ref) ? { ...difference, key: 'xterm.js breaks its buffer', field: difference.key } : difference
     } finally {
         ref.dispose()
         kvt.dispose()
@@ -421,13 +425,17 @@ async function main() {
         const failures = new Map()
         const repros = new Map()
         const intended = { uncut: 0, 'link markers': 0, 'cursor past edge': 0 }
-        let total = 0, crashes = 0, lost = 0
+        let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8
         for await (const [id, input, diff, accepted] of results(inputs, filter, batchSize)) {
             total++
             for (const name of accepted) intended[name]++
             if (!diff) continue
+            if (diff.key === 'xterm.js breaks its buffer') {
+                if (!breaks++) console.log(kind, id, JSON.stringify(diff).slice(0, 500))
+                continue
+            }
             if (diff.key === 'xterm.js crashes') {
                 crashes++
                 if (crashes > 1 && !values.all) continue
@@ -449,7 +457,7 @@ async function main() {
             if (!values.all && !values.survey && diff.key !== 'xterm.js crashes') break
         }
         for (const [label, hits] of repros) console.log(`${hits}×`, label)
-        console.log(kind, total, 'cases,', crashes, 'xterm.js crashes, xterm.js loses text:', lost,
+        console.log(kind, total, 'cases,', crashes, 'xterm.js crashes, xterm.js loses text:', lost, 'breaks its buffer:', breaks,
             'kept on purpose:', intended, 'failures:', Object.fromEntries(failures))
     }
     if (missing.size) console.log('Not available (skipped):', [...missing].sort().join(', '))

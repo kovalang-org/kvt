@@ -56,3 +56,10 @@ test('a cursor of xterm.js past the edge is accepted only if ours is at the edge
     assert.equal(pastEdgeReport('\x1b[?1;7R', '\x1b[1;6R', 5), false)
     assert.equal(pastEdgeReport('\x1b[1;7R', '\x1b[1;5R', 5), false)
 })
+
+test('a buffer xterm.js breaks is told from a difference', async () => {
+    const options = { cols: 80, rows: 24, scrollback: 0 }
+    const diff = await run({ options, ops: ['D0123456789\n', ['resize', 5, 3]] })
+    assert.equal(diff?.key, 'xterm.js breaks its buffer')
+    assert.equal(diff.field, 'baseY')
+})
