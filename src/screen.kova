@@ -180,6 +180,8 @@ fn (s: mut Screen)->scroll_up(bottom: usize, fill: Cell) {
 // scrollback at one column is shorter than 2^28 rows (16 bytes per row).
 pub const LINE_SHIFT: usize = 1 << 29
 
+// On 32-bit hosts, queued command events and the optional shell and image modules still hold their
+// old numbers; use `Terminal.line_shifts` for positions kept by the host.
 fn (s: mut Screen)->shift_lines() {
     s.head -= LINE_SHIFT
     s.shifts +%= 1
