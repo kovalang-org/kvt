@@ -19,6 +19,11 @@ const LINE_SHIFT = 2 ** 29
 // Numbers a style has in `styles`: xterm's `fg` and `bg`.
 const STYLE = 2
 
+// kvt clamps a side silently; that would give our cell arrays the wrong stride.
+function checkSize(cols: number, rows: number): void {
+    if (cols > 32767 || rows > 32767) throw new Error('Maximum terminal dimension is 32767')
+}
+
 interface State {
     version: number
     oldest: number
@@ -31,7 +36,8 @@ interface State {
 export class Core {
     // A module of its own: a panic ends no other terminal, and the memory goes with this object.
     readonly unicode = new Unicode(this)
-    readonly lib: Library = instantiate((code, preceding) => this.unicode.charProperties(code, preceding))
+    readonly lib: Library
+    failure?: Error
     readonly term: Term
     cols: number
     rows: number
@@ -47,7 +53,13 @@ export class Core {
     extended: (typeof emptyExtended)[] = []
     styles = new Int32Array(64 * STYLE)
 
-    constructor(cols: number, rows: number, scrollback: number) {
+    constructor(cols: number, rows: number, scrollback: number, cancel: () => void) {
+        checkSize(cols, rows)
+        this.lib = instantiate((code, preceding) => this.unicode.charProperties(code, preceding), error => {
+            this.failure = error
+            this.version++ // invalidate held BufferLines as well as state
+            cancel()
+        })
         this.cols = cols
         this.rows = rows
         this.term = this.lib.open(cols, rows, scrollback)
@@ -115,6 +127,7 @@ export class Core {
     }
 
     resize(cols: number, rows: number): void {
+        checkSize(cols, rows)
         this.lib.resize(this.term, cols, rows)
         this.cols = cols
         this.rows = rows

@@ -9,7 +9,7 @@ execFileSync('../tools/kova', ['build', '--release'], { cwd: root, stdio: ['igno
 const wasm = `${root}kova-out/browser-wasm/release`
 fs.writeFileSync(`${wasm}/module.js`, syncModule(wasm))
 fs.writeFileSync(`${wasm}/module.d.ts`,
-    fs.readFileSync(`${wasm}/app.d.ts`, 'utf8').replace('instantiate(): Promise<Library>', 'instantiate(properties: (code: number, preceding: number) => number): Library'))
+    fs.readFileSync(`${wasm}/app.d.ts`, 'utf8').replace('instantiate(): Promise<Library>', 'instantiate(properties: (code: number, preceding: number) => number, onPanic: (error: Error) => void): Library'))
 for (const [format, name] of [['esm', 'mjs'], ['cjs', 'cjs']]) {
     await build({
         entryPoints: [`${root}lib/${format === 'esm' ? 'esm' : 'headless'}.ts`],

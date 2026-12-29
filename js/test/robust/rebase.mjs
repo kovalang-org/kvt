@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kvt-lines-'))
 try {
-    for (const file of ['src', 'kova.toml', 'kova-version', 'tools/kova', 'js/src', 'js/lib', 'js/tools', 'js/kova.toml', 'js/package.json']) {
+    for (const file of ['src', 'kova.toml', 'kova-version', 'tools/kova', 'js/js.js', 'js/src', 'js/lib', 'js/tools', 'js/kova.toml', 'js/package.json']) {
         fs.cpSync(`../${file}`, `${tmp}/${file}`, { recursive: true })
     }
     fs.symlinkSync(path.resolve('node_modules'), `${tmp}/js/node_modules`)

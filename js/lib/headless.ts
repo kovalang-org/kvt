@@ -40,14 +40,16 @@ export class Terminal implements ITerminal {
         })
         this.settings = o
         this.values = values
-        this.core = new Core(Math.max(o.cols, 2), Math.max(o.rows, 1), o.scrollback)
+        this.core = new Core(Math.max(o.cols, 2), Math.max(o.rows, 1), o.scrollback, () => {
+            this.queue.length = this.pending = 0
+        })
         this.core.configure(o)
     }
     private mask = 0
     private watched<T>(kind: number): Emitter<T> {
         return new Emitter(active => {
             this.mask = active ? this.mask | kind : this.mask & ~kind
-            this.core.watch(this.mask)
+            if (!this.core.failure) this.core.watch(this.mask)
             this.core.onEvents = this.mask ? events => this.flush(events) : undefined
         })
     }
@@ -88,6 +90,7 @@ export class Terminal implements ITerminal {
     private startY = 0
     private userInput = false
     write(data: string | Uint8Array, done?: () => void): void {
+        if (this.core.failure) throw this.core.failure
         if (this.pending > 50_000_000) throw new Error('write data discarded, use flow control to avoid losing data')
         this.pending += data.length
         if (this.queue.push({ data, done }) !== 1) return

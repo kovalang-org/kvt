@@ -13,12 +13,19 @@ export function syncModule(folder) {
         if (start < 0 || end < start) throw new Error(`app.js isn't as this Kova wrote it: ${from}`)
         text = text.slice(0, start) + text.slice(end)
     }
-    swap('export async function instantiate() {\n    const $ = await $instance.start();', 'export function instantiate(properties) {\n    const $ = $instance.start();\n    $.page.properties = properties;')
+    swap('export async function instantiate() {\n    const $ = await $instance.start();', 'export function instantiate(properties, onPanic) {\n    const $ = $instance.start();\n    $.page.properties = properties;\n    $.onPanic = onPanic;')
     swap('$js2.properties(', '$.properties(')
     swap('const $file = new URL("./app.wasm", import.meta.url);\n', '')
     cut('// The compiled module, for all that this page', '// One program: a module')
     swap('static async start()', 'static start()')
     swap('await WebAssembly.instantiate(await $compile(), {', 'new WebAssembly.Instance($compile(), {')
+    // End the instance with the original error. The caller invalidates its cached reads and
+    // cancels pending writes here, even when the failed call was not a write.
+    swap('console.error(said);', '')
+    swap('this.ended = true;\n            throw this.failed(error);',
+        'this.ended = this.failed(error);\n            this.onPanic?.(this.ended);\n            throw this.ended;')
+    cut('if (this.ended) throw new Error(', '// What it holds just now')
+    swap('if (this.running)', 'if (this.ended) throw this.ended;\n        if (this.running)')
     const wasm = fs.readFileSync(`${folder}/app.wasm`).toString('base64')
     return `${text}
 const $wasm = "${wasm}";
