@@ -43,6 +43,9 @@ fn (t: mut Terminal)->feed_ground(bytes: []u8, from: usize) usize {
             _ => {
                 if byte >= 0x80 {
                     let next: usize = t->print_characters(bytes, i)
+                    if t.parser.state != State.Ground {
+                        return next
+                    }
                     if next == i {
                         return i
                     }
@@ -219,6 +222,17 @@ fn (t: mut Terminal)->feed_control(bytes: []u8, from: usize) usize {
 
 // Takes the text of an OSC, DCS or like sequence, up to the first byte that `step` has to read.
 fn (p: mut Parser)->feed_text(bytes: []u8, from: usize) usize {
+    if p.xterm_js {
+        if p.pending_c2 {
+            return from
+        }
+        var i: usize = from
+        for i < bytes.len() && bytes[i] >= 0x20 && bytes[i] < 0x7F {
+            i += 1
+        }
+        p->add_text(bytes[from..<i])
+        return i
+    }
     var end: usize = from
     for end < bytes.len() && bytes[end] >= 0x20 && bytes[end] != 0x7F {
         end += 1

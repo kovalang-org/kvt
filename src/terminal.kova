@@ -101,6 +101,7 @@ pub fn Terminal.new(options: Options) Terminal {
         tabs: List<bool>.filled(wide, false),
         ..
     }
+    terminal.parser.xterm_js = options.xterm_js
     terminal->reset_tabs()
     return terminal
 }

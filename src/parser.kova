@@ -32,6 +32,8 @@ enum State implements std::Equality {
 // Where a sequence that isn't complete stands. The state machine is that of the VT500 series
 // (https://vt100.net/emu/dec_ansi_parser) with the text decoded as UTF-8 in the ground state.
 struct Parser {
+    xterm_js: bool = false,
+    pending_c2: bool = false,
     state: State = State.Ground,
     // The numbers of a CSI sequence, `count` of them. The last place takes those past the 32nd,
     // which don't count.

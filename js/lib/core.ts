@@ -5,6 +5,7 @@
 // kvt's numbers here, which a line keeps while it is kept, not places in the buffer.
 import { windowFlags, type Options } from './options.ts'
 import { instantiate, type Term, type Library } from '#kvt'
+import { InputText } from './text.ts'
 
 // Lines copied at once: about a screen.
 const BLOCK = 32
@@ -32,6 +33,7 @@ export class Core {
     rows: number
     version = 0
 
+    private input = new InputText()
     private state: State = { version: -1, oldest: 0, top: 0, cursorY: 0, cursorX: 0, isAlternate: false }
     private blocks = new Map<number, Uint32Array>()
     private styleCount = 0
@@ -51,6 +53,7 @@ export class Core {
 
     // A promise holds the write queue at this input until all its handlers have finished.
     feed(data: string | Uint8Array): void | Promise<void> {
+        data = this.input.decode(data)
         if (typeof data === 'string') this.lib.feed_text(this.term, data)
         else this.lib.feed(this.term, data)
         this.changed()

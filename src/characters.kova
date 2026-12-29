@@ -72,7 +72,7 @@ fn (t: mut Terminal)->print_characters(bytes: []u8, from: usize) usize {
     }
     let one: Decoded = decode_first(bytes[from..])
     if one.length != 0 {
-        t->print(one.code_point)
+        t->take_character(one.code_point)
     }
     return from + one.length
 }

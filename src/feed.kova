@@ -159,6 +159,24 @@ fn (t: mut Terminal)->step_control(byte: u8) {
 // then does nothing. True at a successful end. A host may handle the sequence before `finish_text`
 // does.
 fn (p: mut Parser)->read_text(byte: u8) bool {
+    if p.xterm_js {
+        // Decode C1 only after its UTF-8 lead, including across pieces. A raw continuation byte of
+        // another character must never act as ST.
+        if p.pending_c2 {
+            p.pending_c2 = false
+            if byte >= 0x80 && byte <= 0x9F {
+                p->c1(byte)
+                return byte == 0x9C
+            }
+            if byte >= 0xA0 && byte < 0xC0 {
+                p->add_text([0xC2])
+            }
+        }
+        if byte == 0xC2 {
+            p.pending_c2 = true
+            return false
+        }
+    }
     match byte {
         ESC => {
             p->start_escape()
@@ -206,7 +224,7 @@ fn (t: mut Terminal)->decode(byte: u8) bool {
                 p.code_point = u32(byte & 0x0F)
                 if byte == 0xE0 {
                     p.lowest = 0xA0
-                } else if byte == 0xED {
+                } else if byte == 0xED && !p.xterm_js {
                     p.highest = 0x9F
                 }
             }
@@ -219,13 +237,19 @@ fn (t: mut Terminal)->decode(byte: u8) bool {
                     p.highest = 0x8F
                 }
             }
-            _ => t->take_character(REPLACEMENT)
+            _ => {
+                if !p.xterm_js {
+                    t->take_character(REPLACEMENT)
+                }
+            }
         }
         return true
     }
     if byte < p.lowest || byte > p.highest {
         p.needed = 0
-        t->take_character(REPLACEMENT)
+        if !p.xterm_js {
+            t->take_character(REPLACEMENT)
+        }
         return byte >= 0x80 && t->decode(byte)
     }
     p.code_point = (p.code_point << 6) | u32(byte & 0x3F)
@@ -240,9 +264,38 @@ fn (t: mut Terminal)->decode(byte: u8) bool {
 
 // A character outside ASCII ends an escape sequence that isn't complete, and is lost with it.
 fn (t: mut Terminal)->take_character(code_point: u32) {
+    if t.options.xterm_js {
+        if code_point == 0xFEFF {
+            return
+        }
+        if code_point < 0xA0 {
+            t.parser->c1(u8(code_point))
+            match code_point {
+                0x84 => t->line_feed()
+                0x85 => {
+                    t->line_feed()
+                    t->carriage_return()
+                }
+                0x88 => t.tabs[t.screen.x] = true
+                _ => {}
+            }
+            return
+        }
+    }
     if t.parser.state == State.Ground {
         t->print(code_point)
     } else {
         t.parser.state = State.Ground
+    }
+}
+
+fn (p: mut Parser)->c1(code: u8) {
+    p.intermediate = 0
+    match code {
+        0x90 => p->start_text(State.Device)
+        0x98, 0x9E, 0x9F => p->start_text(State.Skipped)
+        0x9B => p->start_control()
+        0x9D => p->start_text(State.Command)
+        _ => p.state = State.Ground
     }
 }
