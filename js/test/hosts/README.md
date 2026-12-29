@@ -19,3 +19,17 @@ The three passes are `pinned` (the version installed by or for the project), `si
 - terminalcp 1.3.3: terminal manager (15), bundled with esbuild including the terminal package, with native node-pty external.
 - tui-use 0.1.18: session and screen snapshots (28).
 - tasuku at `09fd8a8`: ESM terminal and PTY suites (8).
+
+## Private state
+
+`test/hosts/replay DIR [six|candidate]` runs the unmodified terminal tests of smaller programs at pinned commits, without installing their repositories. They read what the public API lacks:
+
+| Program | File | Private properties of `_core` |
+| --- | --- | --- |
+| Synara | `apps/server/src/terminal/terminalModeReplay.ts` | `optionsService.rawOptions`, `_writeBuffer.writeSync`, `coreService.isCursorHidden` |
+| Paseo | `packages/app/src/terminal/native-renderer/headless-terminal-state.ts` | `_bufferService.buffer.lines.onTrim`, `coreService.isCursorHidden`, `coreService.decPrivateModes` (`applicationCursorKeys`, `bracketedPasteMode`, `cursorStyle`, `cursorBlink`) |
+| Optio | `apps/cli/src/local/screen.ts` | `coreMouseService.activeEncoding`, `coreService.isCursorHidden` |
+| Rezi | `packages/node/src/testing/screen.ts` | `_inputHandler._coreService.isCursorHidden` |
+| Vue TUI | `packages/testing/src/emulator.ts` | `coreService.isCursorHidden` |
+
+One Paseo test fails with both packages: it needs `_core.mouseStateService`, which exists only in the 6.1 betas. The script compares each test's outcome and message with 6.0.0. `Agent Duel` reads that service too, and isn't supported on 6.0.0 either.

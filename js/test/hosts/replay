@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# The terminal-only suites of smaller consumers. Fetch pinned source files instead of
+# installing five application monorepos. No changes to the tests or the terminal code.
+set -euo pipefail
+here=$(realpath "$(dirname "$0")")
+package=$(realpath "$here/../..")
+mkdir -p "$1"
+cd "$1"
+
+files() {
+    local repo=$1 sha=$2 dest=$3 base=$4 file
+    shift 4
+    for file; do
+        mkdir -p "$dest/$(dirname "$file")"
+        curl -fsSL "https://raw.githubusercontent.com/$repo/$sha/$base/$file" >"$dest/$file"
+    done
+}
+if [[ ! -f .sources ]]; then
+    files Emanuele-web04/synara 28977a61b70c74317f006a32c39fa5e15a81d037 synara apps/server/src/terminal \
+        terminalModeReplay{,.test}.ts
+    files getpaseo/paseo 21afe5ffef58ea568c8fc269b646c3436b151c3e paseo packages/app/src/terminal/native-renderer \
+        headless-terminal-state{,.test}.ts native-terminal-benchmark-payload.ts
+    files vuejs-ai/vue-tui 1fa714f054be67eb42243769dbf988686169f550 vue-tui packages/testing \
+        src/emulator.ts tests/emulator.test.ts
+    files jonwiggins/optio 9abc15e0f9ac0d08bda12936b98ca9371995e002 optio apps/cli/src \
+        __tests__/screen.test.ts local/{screen,program-status}.ts
+    files jonwiggins/optio 9abc15e0f9ac0d08bda12936b98ca9371995e002 optio/shared packages/shared/src/utils \
+        {extract-work-links,strip-trailing-slashes,terminal}.ts
+    files RtlZeroMemory/Rezi 671a8a2600e5686316e0f124b316b669b33c8654 rezi packages/node/src \
+        __tests__/{testingHarness.test,fixtures/ptyEchoTarget}.ts testing/{index,screen,ptyHarness,ptyScenario,ptyTargetConfig}.ts
+    touch .sources
+fi
+if [[ ! -f .prepared ]]; then
+    echo '{"private":true,"type":"module","sideEffects":false}' >package.json
+    npm install --ignore-scripts --no-audit --no-fund vitest@4.0.18 esbuild@0.27.7 node-pty@1.1.0 \
+        @xterm/six@npm:@xterm/headless@6.0.0 @xterm/addon-serialize@0.14.0 @xterm/addon-unicode11@0.9.0 \
+        @xterm/addon-unicode-graphemes@0.5.0-beta.330
+    npm rebuild node-pty
+    # Only the testing and screen exports of the Rezi barrel are needed. Bundle the
+    # PTY fixture beside the test since its path is relative to import.meta.url.
+    node_modules/.bin/esbuild rezi/__tests__/{testingHarness.test,fixtures/ptyEchoTarget}.ts \
+        --bundle --platform=node --format=esm --packages=external --outdir=rezi/out
+    echo 'export * from "./terminal.ts"; export * from "./extract-work-links.ts"' >optio/shared/index.ts
+    touch .prepared
+fi
+cp "$here/replay.config.mjs" .
+for mode in ${2:-six candidate}; do
+    case $mode in
+        six) target=$PWD/node_modules/@xterm/six ;;
+        candidate) target=$package ;;
+        *) exit 2 ;;
+    esac
+    ln -sfn "$target" node_modules/@xterm/headless
+    echo "=== Rezi / $mode ==="
+    node --test rezi/out/testingHarness.test.js
+    echo "=== Synara, Paseo, Optio, Vue-TUI / $mode ==="
+    status=0
+    node_modules/.bin/vitest run --config replay.config.mjs --maxWorkers=1 --reporter=json --outputFile="$mode.json" || status=$?
+    node "$here/replay-results.mjs" "$mode" "$status"
+done
