@@ -100,7 +100,8 @@ export class Parser implements IParser {
                     return false
                 }, true))
             }
-            if (!'78DEHM=>cno|}~'.includes(identifier)) {
+            // The parser itself swallows the seven-bit string terminator (ESC backslash).
+            if (!'78DEHM=>cno|}~\\'.includes(identifier)) {
                 hooks.push(this.register(ESC, code, () => {
                     debug('Unknown ESC code: ', { identifier })
                     return false

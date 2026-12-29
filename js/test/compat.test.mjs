@@ -129,7 +129,7 @@ for (const [name, Terminal] of Object.entries({ xterm: xterm.Terminal, local: Lo
         await write(t, '\x1b[777z')
         t.parser.registerCsiHandler({ final: 'y' }, () => true)
         t.options.logLevel = 'debug'
-        const data = '\x1b[777z\x1b[6n\x1bZ\x1b[y'
+        const data = '\x1b]2;title\x1b\\\x1b[777z\x1b[6n\x1bZ\x1b[y'
         await write(t, data)
         t.options.logLevel = 'trace'
         t.input('x')
