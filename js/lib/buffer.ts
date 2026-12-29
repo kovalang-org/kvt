@@ -121,10 +121,26 @@ export class Buffer implements IBuffer {
     get cursorX(): number { return this.active ? this.core.cursorX : this.core.inactive[3] }
     // While the user scrolls, pin the viewport to the line, not its changing buffer index.
     private pinned?: number
+    private followAfter?: number
     get viewportY(): number {
+        if (this.followAfter !== undefined && this.active && this.core.top !== this.followAfter) this.unpin()
         return this.pinned === undefined ? this.baseY : Math.min(this.baseY, Math.max(0, this.pinned - this.oldest))
     }
-    set viewportY(y: number) { this.pinned = y >= this.baseY ? undefined : this.oldest + Math.max(0, y) }
+    unpin(): void { this.pinned = this.followAfter = undefined }
+    // User scrolling is shared, but the two buffers keep their own display positions.
+    scrollTo(y: number, other: Buffer): void {
+        if (y < this.baseY) {
+            this.pinned = this.oldest + Math.max(0, y)
+            other.pinned = other.oldest + other.viewportY
+            this.followAfter = other.followAfter = undefined
+        } else {
+            this.unpin()
+            // Returning to the bottom on the alternate screen doesn't move the normal
+            // viewport until the next scroll there. The alternate is cleared on exit.
+            if (other.type === 'normal' && other.pinned !== undefined) other.followAfter = this.core.inactive[1]
+            else other.unpin()
+        }
+    }
     // Does what may resize the terminal, where the viewport moves as xterm.js moves it.
     keepViewport(change: () => void): void {
         if (this.pinned === undefined) return change()

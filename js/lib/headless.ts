@@ -203,19 +203,24 @@ export class Terminal implements ITerminal {
     addMarker(offset: number): IMarker | undefined { return this.registerMarker(offset) }
     scrollLines(amount: number): void {
         integers(amount)
-        this.scrollToLine(this.namespace.active.viewportY + amount)
+        const buffers = this.namespace
+        const b = buffers.active
+        const from = b.viewportY
+        if (amount < 0 && !from) return
+        b.scrollTo(from + amount, b === buffers.normal ? buffers.alternate : buffers.normal)
+        if (b.viewportY !== from) this.events.scroll.fire(b.viewportY)
     }
     scrollPages(amount: number): void { integers(amount); this.scrollLines(amount * (this.rows - 1)) }
     scrollToLine(line: number): void {
         integers(line)
-        const b = this.namespace.active
-        const from = b.viewportY
-        if (line < 0 && !from) return
-        b.viewportY = line
-        if (b.viewportY !== from) this.events.scroll.fire(b.viewportY)
+        const amount = line - this.namespace.active.viewportY
+        if (amount) this.scrollLines(amount)
     }
-    scrollToTop(): void { this.scrollToLine(0) }
-    scrollToBottom(): void { this.scrollToLine(this.namespace.active.baseY) }
+    scrollToTop(): void { this.scrollLines(-this.namespace.active.viewportY) }
+    scrollToBottom(): void {
+        const b = this.namespace.active
+        this.scrollLines(b.baseY - b.viewportY)
+    }
     clear(): void {
         const b = this.namespace.active
         if (!b.baseY && !b.cursorY) return
@@ -232,7 +237,8 @@ export class Terminal implements ITerminal {
         }
         this.values.cols = this.cols
         this.values.rows = this.rows
-        if (this.buffers) this.buffers.normal.viewportY = 0
+        this.buffers?.normal.unpin()
+        this.buffers?.alternate.unpin()
     }
     reset(): void {
         this.core.reset()
