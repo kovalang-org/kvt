@@ -27,3 +27,15 @@ test('lines held over writes, erasures and a larger memory agree with xterm.js',
         same(when)
     }
 })
+
+test('long Latin runs stop at wide cells and clusters, not at the scratch buffer size', async () => {
+    const options = { cols: 4096, allowProposedApi: true }
+    const text = 'é'.repeat(1024) + '漢' + 'x'.repeat(1025) + 'e\u0301' + 'z'.repeat(1024)
+    const t = new Terminal(options)
+    await write(t, text)
+    const line = t.buffer.active.getLine(0)
+    assert.equal(line.translateToString(true), text)
+    assert.equal(line.translateToString(true, 1024, 1026), '漢')
+    assert.equal(line.translateToString(true, 1026, 2052), 'x'.repeat(1025) + 'e\u0301')
+    t.dispose()
+})

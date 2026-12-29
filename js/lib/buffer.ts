@@ -7,7 +7,6 @@ const LATIN = 1024
 const latin = new Uint8Array(LATIN)
 const buffer = globalThis.Buffer?.from(latin.buffer)
 function taken(count: number): string {
-    if (count === 0) return ''
     return buffer ? buffer.toString('latin1', 0, count) : String.fromCharCode.apply(null, latin.subarray(0, count) as unknown as number[])
 }
 
@@ -75,27 +74,29 @@ export class BufferLine implements IBufferLine {
         }
         // Columns before the first are blanks too; here other lines lie there.
         let text = start < 0 ? ' '.repeat(Math.max(0, Math.min(0, end) - start)) : ''
-        let count = 0
-        let memory = core.memory
         const stop = Math.min(end, used)
         let x = Math.max(0, start)
         while (x < stop) {
-            const low = memory[at + 2 * x]
-            if ((low & ~0xff) === 0 && count < LATIN) {
+            const memory = core.memory
+            // In the common case a single tight loop copies the entire line.
+            const limit = Math.min(stop - x, LATIN)
+            const first = at + 2 * x
+            let count = 0
+            while (count < limit) {
+                const low = memory[first + 2 * count]
+                if (low & ~0xff) break
                 latin[count++] = low || 32
-                x++
-                continue
             }
-            text += taken(count)
-            count = 0
-            const shown = content(low)
+            if (count) {
+                text += taken(count)
+                x += count
+                if (count >= limit) continue
+            }
+            const shown = content(memory[at + 2 * x])
             const code = shown & CODE_POINT
             text += shown & COMBINED ? core.cluster(this.line, x) : code === 0 ? ' ' : String.fromCodePoint(code)
-            // `cluster` may have moved it.
-            memory = core.memory
             x += (shown >> WIDTH_SHIFT) || 1
         }
-        text += taken(count)
         return x < end ? text + ' '.repeat(end - x) : text
     }
 
