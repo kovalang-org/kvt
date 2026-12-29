@@ -1,7 +1,7 @@
 // Defaults and validation adapted from xterm.js, Copyright (c) 2019 The xterm.js authors. MIT.
 import type { ITerminalOptions, ITerminalInitOnlyOptions } from '@xterm/headless'
 
-export type Options = Required<ITerminalOptions & ITerminalInitOnlyOptions>
+export type Options = Required<ITerminalOptions & ITerminalInitOnlyOptions> & { scrollOnUserInput: boolean }
 const defaults: Record<string, unknown> = {
     cols: 80,
     rows: 24,
@@ -52,14 +52,14 @@ const defaults: Record<string, unknown> = {
     overviewRuler: {}
 }
 
-export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, changed: (key: string) => void): Options {
+export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, changed: (key: string) => void) {
     const values = { ...defaults }
     for (const [key, value] of Object.entries(initial)) {
         if (Object.hasOwn(values, key)) {
             try { values[key] = validate(key, value) } catch (e) { console.error(e) }
         }
     }
-    return new Proxy(values, {
+    const settings = new Proxy(values, {
         set(target, key: string, value) {
             if (key === 'cols' || key === 'rows') throw new Error(`Option "${key}" can only be set in the constructor`)
             value = validate(key, value)
@@ -70,6 +70,7 @@ export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, ch
             return true
         }
     }) as Options
+    return { settings, values }
 }
 
 function validate(key: string, value: any): unknown {

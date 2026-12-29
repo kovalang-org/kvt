@@ -15,11 +15,12 @@ export class Terminal implements ITerminal {
     private internal?: ReturnType<typeof internals>
     get _core() { return this.internal ??= internals(this.core) }
     private settings: Options
-    private buffers?: IBufferNamespace
+    private values: Record<string, unknown>
+    private buffers?: { active: Buffer, normal: Buffer, alternate: Buffer, onBufferChange: IBufferNamespace['onBufferChange'] }
     private events = {
         bell: this.watched<void>(1), binary: new Emitter<string>(), data: this.watched<string>(4),
         cursorMove: new Emitter<void>(), lineFeed: new Emitter<void>(), scroll: new Emitter<number>(),
-        resize: new Emitter<{ cols: number, rows: number }>(), title: this.watched<string>(2),
+        resize: new Emitter<{ cols: number, rows: number, colsChanged: boolean, rowsChanged: boolean }>(), title: this.watched<string>(2),
         writeParsed: new Emitter<void>(), buffer: new Emitter<IBuffer>()
     }
     get onBell() { return this.events.bell.event }
@@ -33,7 +34,12 @@ export class Terminal implements ITerminal {
     get onWriteParsed() { return this.events.writeParsed.event }
 
     constructor(initial: ITerminalOptions & ITerminalInitOnlyOptions = {}) {
-        const o = this.settings = options(initial, () => this.core.configure(this.settings))
+        const { settings: o, values } = options(initial, key => {
+            if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
+                'scrollOnEraseInDisplay', 'tabStopWidth', 'windowOptions'].includes(key)) this.core.configure(o)
+        })
+        this.settings = o
+        this.values = values
         this.core = new Core(Math.max(o.cols, 2), Math.max(o.rows, 1), o.scrollback)
         this.core.configure(o)
     }
@@ -69,6 +75,9 @@ export class Terminal implements ITerminal {
     get unicode(): IUnicodeHandling { this.checkProposedApi(); throw new Error('Unicode not implemented') }
     get buffer(): IBufferNamespace {
         this.checkProposedApi()
+        return this.namespace
+    }
+    private get namespace() {
         const core = this.core
         return this.buffers ??= {
             normal: new Buffer(core, 'normal'), alternate: new Buffer(core, 'alternate'),
@@ -119,28 +128,64 @@ export class Terminal implements ITerminal {
     }
     input(data: string, wasUserInput = true): void {
         if (this.settings.disableStdin) return
-        if (wasUserInput) this.userInput = true
+        if (wasUserInput) {
+            if (this.settings.scrollOnUserInput && this.buffers) this.scrollToBottom()
+            this.userInput = true
+        }
         this.events.data.fire(data)
     }
     resize(cols: number, rows: number): void {
         integers(cols, rows)
+        if (cols === this.cols && rows === this.rows) return
         cols = Math.max(cols, 2)
         rows = Math.max(rows, 1)
-        if (cols === this.cols && rows === this.rows) return
+        const event = { cols, rows, colsChanged: cols !== this.cols, rowsChanged: rows !== this.rows }
         this.core.resize(cols, rows)
-        this.events.resize.fire({ cols, rows })
+        this.events.resize.fire(event)
     }
-    get modes(): IModes { throw new Error('Modes not implemented') }
+    get modes(): IModes {
+        // Bits of Terminal.modes in mode.kova.
+        const m = this.core.modes
+        const on = (n: number) => !!(m & 1 << n)
+        return {
+            applicationCursorKeysMode: on(8), applicationKeypadMode: on(6), bracketedPasteMode: on(19),
+            insertMode: on(0), mouseTrackingMode: on(22) ? 'x10' : on(11) ? 'vt200' : on(13) ? 'drag' : on(14) ? 'any' : 'none',
+            originMode: on(3), reverseWraparoundMode: on(4), sendFocusMode: on(15), synchronizedOutputMode: on(20),
+            wraparoundMode: on(2)
+        }
+    }
     get markers(): readonly IMarker[] { this.checkProposedApi(); return [] }
     registerMarker(offset = 0): IMarker | undefined { this.checkProposedApi(); integers(offset); return undefined }
     addMarker(offset: number): IMarker | undefined { return this.registerMarker(offset) }
-    scrollLines(amount: number): void { integers(amount) }
-    scrollPages(amount: number): void { integers(amount) }
-    scrollToLine(line: number): void { integers(line) }
-    scrollToTop(): void {}
-    scrollToBottom(): void {}
-    clear(): void { this.core.clear() }
-    reset(): void { this.core.reset() }
+    scrollLines(amount: number): void {
+        integers(amount)
+        this.scrollToLine(this.namespace.active.viewportY + amount)
+    }
+    scrollPages(amount: number): void { integers(amount); this.scrollLines(amount * (this.rows - 1)) }
+    scrollToLine(line: number): void {
+        integers(line)
+        const b = this.namespace.active
+        const from = b.viewportY
+        b.viewportY = line
+        if (b.viewportY !== from) this.events.scroll.fire(b.viewportY)
+    }
+    scrollToTop(): void { this.scrollToLine(0) }
+    scrollToBottom(): void { this.scrollToLine(this.namespace.active.baseY) }
+    clear(): void {
+        const b = this.namespace.active
+        if (!b.baseY && !b.cursorY) return
+        this.core.clear()
+        b.viewportY = 0
+        this.events.scroll.fire(0)
+    }
+    reset(): void {
+        this.values.cols = this.cols
+        this.values.rows = this.rows
+        this.core.reset()
+        if (this.buffers) this.buffers.normal.viewportY = 0
+        this.events.scroll.fire(0)
+        if (this.buffers) this.events.buffer.fire(this.buffers.normal)
+    }
     loadAddon(addon: ITerminalAddon): void { addon.activate(this) }
     dispose(): void { for (const emitter of Object.values(this.events)) emitter.dispose() }
 }

@@ -86,6 +86,7 @@ export class Core {
             o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, o.tabStopWidth, this.windowFlags)
         this.changed()
     }
+    get modes(): number { return this.lib.modes(this.term) }
     clear(): void { this.lib.clear(this.term); this.changed() }
     reset(): void { this.lib.reset(this.term); this.changed() }
     watch(mask: number): void { this.lib.watch(this.term, mask) }

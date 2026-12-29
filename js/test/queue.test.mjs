@@ -34,3 +34,17 @@ test('individual events stay in input order, before callback and writeParsed', a
     }))
     assert.deepEqual(calls, ['bell', 'bell', 'title', '\x1b[1;3R', 'title', 'callback', 'parsed'])
 })
+
+test('the viewport stays on its line until user input', async () => {
+    const t = new Terminal({ allowProposedApi: true, rows: 2, scrollback: 3 })
+    const b = t.buffer.normal
+    await new Promise(done => t.write('\n\n\n\n', done))
+    t.scrollPages(-1)
+    assert.equal(b.viewportY, 2)
+    await new Promise(done => t.write('\n', done))
+    assert.equal(b.viewportY, 1)
+    t.input('x')
+    assert.equal(b.viewportY, 3)
+    t.clear()
+    assert.equal(b.viewportY, 0)
+})

@@ -64,7 +64,12 @@ export class Buffer implements IBuffer {
     private get oldest(): number { return this.active ? this.core.oldest : this.core.inactive[0] }
     get cursorY(): number { return this.active ? this.core.cursorY : this.core.inactive[2] }
     get cursorX(): number { return this.active ? this.core.cursorX : this.core.inactive[3] }
-    get viewportY(): number { return this.baseY }
+    // While the user scrolls, pin the viewport to the line, not its changing buffer index.
+    private pinned?: number
+    get viewportY(): number {
+        return this.pinned === undefined ? this.baseY : Math.min(this.baseY, Math.max(0, this.pinned - this.oldest))
+    }
+    set viewportY(y: number) { this.pinned = y >= this.baseY ? undefined : this.oldest + Math.max(0, y) }
     get baseY(): number { return (this.active ? this.core.top : this.core.inactive[1]) - this.oldest }
     get length(): number {
         return this.type === 'alternate' && !this.active ? 0 : this.baseY + this.core.rows

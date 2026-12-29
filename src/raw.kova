@@ -76,3 +76,7 @@ pub fn (t: Terminal).raw_continuation(line: usize) bool {
 pub fn (t: mut Terminal)->raw_pen() u32 {
     return t->base().style()
 }
+
+pub fn (t: Terminal).raw_modes() u32 {
+    return t.modes
+}

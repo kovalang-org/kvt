@@ -129,3 +129,7 @@ export js fn watch(t: mut Term, mask: u32) {
 export js fn notifications(t: mut Term) String {
     return t.inner->take_notifications()
 }
+
+export js fn modes(t: Term) u32 {
+    return t.inner.raw_modes()
+}
