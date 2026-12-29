@@ -160,7 +160,7 @@ fn (t: mut Terminal)->widen(x: usize) {
     }
     let base: Cell = t->base()
     let s: mut Screen = mut t.screen
-    s->mend(s.y, x + 1, x + 2, base)
+    s->mend(x + 1, x + 2, base)
     let at: Place = s.line
     s->prepare(at, x + 1, x + 2)
     let line: mut []Cell = mut s.pages[at.page][at.start..<(at.start + s.columns)]

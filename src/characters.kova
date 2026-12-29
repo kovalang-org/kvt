@@ -61,9 +61,8 @@ fn (t: mut Terminal)->print_characters(bytes: []u8, from: usize) usize {
         )
         if written.length != 0 {
             let end: usize = x + written.columns
-            s->cut_before(line, x, Cell.empty(t.pen_number))
             s->prepare(line, x, end)
-            s->mend(s.y, end, end, Cell.empty(t.pen_number))
+            s->mend(x, end, Cell.empty(t.pen_number))
             if written.has_wide {
                 s.rows[line.row].flags |= HAS_WIDE
             }
@@ -82,7 +81,7 @@ fn (t: mut Terminal)->print_characters(bytes: []u8, from: usize) usize {
 
 // Empties the wide character before `x` if its second half, at `x`, has been overwritten.
 fn (s: mut Screen)->cut_before(at: Place, x: usize, base: Cell) {
-    if x == 0 || (s.rows[at.row].flags & HAS_WIDE) == 0 {
+    if x == 0 {
         return
     }
     let before: Cell = s.pages[at.page][at.start + x - 1]

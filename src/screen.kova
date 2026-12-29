@@ -294,17 +294,19 @@ fn (s: mut Screen)->clear_cut(y: usize, from: usize, to: usize, fill: Cell) {
 }
 
 // The same before text in the style of `base` is written over them.
-fn (s: mut Screen)->mend(y: usize, from: usize, to: usize, base: Cell) {
-    if (s.row(y).flags & HAS_WIDE) != 0 {
-        s->split(y, from, base)
-        s->split(y, to, base)
+fn (s: mut Screen)->mend(from: usize, to: usize, base: Cell) {
+    if (s.rows[s.line.row].flags & HAS_WIDE) != 0 {
+        // Resize can leave a wide lead without a second half at `from`.
+        let at: Place = s.line
+        s->cut_before(at, from, base)
+        s->split(to, base)
     }
 }
 
 // Empties a wide character whose second half is at `x`, but for its style. The first half may have
 // been overwritten already.
-fn (s: mut Screen)->split(y: usize, x: usize, base: Cell) {
-    let place: Place = s.place(y)
+fn (s: mut Screen)->split(x: usize, base: Cell) {
+    let place: Place = s.line
     if x == 0 || x >= usize(s.rows[place.row].used) {
         return
     }

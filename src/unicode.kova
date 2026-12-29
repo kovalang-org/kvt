@@ -39,6 +39,7 @@ fn (t: mut Terminal)->print_unicode(code: u32) {
             }
             let columns: usize = width::columns(kind)
             if columns != 0 {
+                t.preceding = u32(columns) << 1
                 t->put(code, columns)
             }
             return

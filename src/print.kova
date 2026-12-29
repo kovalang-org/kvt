@@ -50,7 +50,7 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
                 }
                 s.is_wrapping = false
             } else {
-                s->split(s.y, s.x, base)
+                s->split(s.x, base)
             }
             return
         }
@@ -79,7 +79,7 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
     // With wrap disabled the cursor can still be one past the row. In xterm.js that is not a cut
     // through the glyph ending there, even though the next narrow character lands on its last cell.
     if !s.is_wrapping || !s.mends_with_pen {
-        s->mend(s.y, x, x + columns, base)
+        s->mend(x, x + columns, base)
     }
     let at: Place = s.line
     s->prepare(at, x, x + columns)
@@ -214,7 +214,7 @@ fn (t: mut Terminal)->put_row(content: u32, columns: usize, count: usize) usize 
     }
     let bits: u64 = t->base().bits
     let s: mut Screen = mut t.screen
-    s->mend(s.y, x, to, Cell{ bits: bits })
+    s->mend(x, to, Cell{ bits: bits })
     let at: Place = s.line
     s->prepare(at, x, to)
     if columns == 1 {

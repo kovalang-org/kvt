@@ -138,7 +138,7 @@ fn (t: mut Terminal)->print_run(bytes: []u8, from: usize) usize {
     }
     if (s.rows[line.row].flags & HAS_WIDE) != 0 {
         s->cut_before(line, x, Cell.empty(t.pen_number))
-        s->split(s.y, end, Cell.empty(t.pen_number))
+        s->split(end, Cell.empty(t.pen_number))
     }
     if end == s.columns {
         s.x = end - 1

@@ -71,3 +71,23 @@ test('a mark after a control at the right edge leaves the wrap pending', async (
     assert.equal(t.buffer.active.getLine(1).translateToString(true), 'X')
     t.dispose()
 })
+
+test('REP remembers a wide character that wrapped under the kvt width rules', async () => {
+    const t = new Terminal({ allowProposedApi: true, cols: 10 })
+    t.unicode.activeVersion = 'kvt'
+    await write(t, 'aaaaaaaaaa中\x1b[2b|')
+    assert.equal(t.buffer.active.getLine(1).translateToString(true), '中中中|')
+    t.dispose()
+})
+
+test('writing after a cropped wide lead clears it on every print path', async () => {
+    for (const [text, glyph] of [['x', 'x'], ['\x1b[?7lx', 'x'], ['\x1b(0a', '▒'], ['中', '中']]) {
+        const t = new Terminal({ allowProposedApi: true, cols: 3, rows: 2 })
+        await write(t, '\x1b[?1049ha界')
+        t.resize(2, 2)
+        t.resize(4, 2)
+        await write(t, '\x1b[1;3H' + text)
+        assert.equal(t.buffer.active.getLine(0).translateToString(true), 'a ' + glyph)
+        t.dispose()
+    }
+})
