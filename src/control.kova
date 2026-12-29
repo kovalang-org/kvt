@@ -43,7 +43,12 @@ fn (t: mut Terminal)->plain_control(last: u8) {
             t->carriage_return()
         }
         'G', '`' => t->go_to_column(count - 1)
-        'H', 'f' => t->go_to(count - 1, t.parser.number(1, 1) - 1)
+        'H', 'f' => {
+            if last == 'H' && t.js.infer_wrap {
+                t->infer_wrap()
+            }
+            t->go_to(count - 1, t.parser.number(1, 1) - 1)
+        }
         'I' => t->tab_forward(count)
         'J' => t->erase_display(first, false)
         'K' => t->erase_line(first, false)

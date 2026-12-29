@@ -227,6 +227,9 @@ fn (t: mut Terminal)->clear_tabs(which: usize) {
 // LF, VT and FF.
 fn (t: mut Terminal)->new_line() {
     t->line_feed()
+    if t.js.infer_wrap {
+        t->infer_wrap()
+    }
     if (t.modes & NEWLINE) != 0 {
         t->carriage_return()
     }

@@ -28,6 +28,8 @@ pub struct Options {
 pub struct Terminal {
     // As they were given: the size is the screen's.
     options: Options,
+    js: ScreenOptions = ScreenOptions{ .. },
+    titles: List<String> = List<String>.new(),
     // The one in use.
     screen: Screen,
     // The one not in use, null before the first switch to the alternate screen.
@@ -117,7 +119,7 @@ fn (o: Options).scrollback(columns: usize, height: usize) usize {
 
 fn (t: mut Terminal)->reset_tabs() {
     for i, tab in mut t.tabs {
-        tab.* = i % 8 == 0
+        tab.* = i % t.js.tab_width == 0
     }
 }
 

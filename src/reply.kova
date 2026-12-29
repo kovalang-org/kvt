@@ -50,6 +50,29 @@ fn (t: mut Terminal)->report_status(is_private: bool) {
 
 // XTWINOPS: the text area or a cell in pixels, or the text area in cells.
 fn (t: mut Terminal)->report_size(what: usize) {
+    if t.options.xterm_js {
+        if what >= 32 || (t.js.window_flags & (u32(1) << u32(what))) == 0 {
+            return
+        }
+        let which: usize = t.parser.number(1, 0)
+        if which == 0 || which == 2 {
+            if what == 22 {
+                if t.titles.len() == 10 {
+                    t.titles->drop_first(1)
+                }
+                t.titles->push(t.title_text.clone())
+            } else if what == 23 {
+                let title: ?String = t.titles->pop()
+                if title != null {
+                    t.title_text = own title
+                    t->note(Event.Title)
+                }
+            }
+        }
+        if what != 18 {
+            return
+        }
+    }
     let rows: usize = t.screen.height
     let columns: usize = t.screen.columns
     match what {

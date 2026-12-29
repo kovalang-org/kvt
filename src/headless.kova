@@ -1,0 +1,54 @@
+// Screen options the host may change after construction in xterm.js.
+pub struct ScreenOptions {
+    pub infer_wrap: bool = false,
+    pub windows_rows: bool = false,
+    pub reflow: bool = true,
+    pub reflow_cursor: bool = false,
+    pub scroll_on_erase: bool = false,
+    pub convert_eol: bool = false,
+    pub tab_width: usize = 8,
+    pub window_flags: u32 = 0,
+}
+
+pub fn (t: mut Terminal)->set_screen_options(options: ScreenOptions, scrollback: usize) {
+    let before: ScreenOptions = t.js
+    t.js = options
+    t.js.tab_width = max(1, options.tab_width)
+    if t.js.tab_width != before.tab_width {
+        t->reset_tabs()
+    }
+    if options.convert_eol != before.convert_eol {
+        t->set_mode(NEWLINE, options.convert_eol)
+    }
+    if scrollback != t.options.scrollback_lines {
+        t.options.scrollback_lines = scrollback
+        let limit: usize = t.options.scrollback(t.columns(), t.rows())
+        let s: mut Screen = mut t->screen_with(0)
+        s.scrollback = limit
+        s.history = min(s.history, limit)
+    }
+}
+
+// Keep the cursor line, including its wrap flag and cursor column, as the new first line.
+pub fn (t: mut Terminal)->clear() {
+    let s: mut Screen = mut t.screen
+    if s.history == 0 && s.y == 0 {
+        return
+    }
+    s->turn(0, s.height, s.y)
+    s->move_to_row(0)
+    s.history = 0
+    s->blank_rows(1, s.height, Cell{ bits: 0 })
+}
+
+// Winpty redraws wrapped lines with explicit cursor motions instead of autowrap.
+fn (t: mut Terminal)->infer_wrap() {
+    let s: mut Screen = mut t.screen
+    if s.y + s.history > 0 {
+        let last: Cell = s.cell(s.y -% 1, s.columns - 1)
+        s->row(s.y).flags &= ~CONTINUES
+        if !last.is_empty() && !last.is_second_half() && last.code_point() != 32 {
+            s->row(s.y).flags |= CONTINUES
+        }
+    }
+}

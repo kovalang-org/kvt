@@ -78,3 +78,38 @@ export js fn cluster(t: Term, line: usize, x: usize) String {
     }
     return out
 }
+
+export js fn clear(t: mut Term) {
+    t.inner->clear()
+}
+
+export js fn reset(t: mut Term) {
+    t.inner->reset()
+}
+
+export js fn screen_options(
+    t: mut Term,
+    infer_wrap: bool,
+    windows_rows: bool,
+    reflow: bool,
+    reflow_cursor: bool,
+    scroll_on_erase: bool,
+    convert_eol: bool,
+    scrollback: usize,
+    tab_width: usize,
+    window_flags: u32,
+) {
+    t.inner->set_screen_options(
+        kvt::ScreenOptions{
+            infer_wrap: infer_wrap,
+            windows_rows: windows_rows,
+            reflow: reflow,
+            reflow_cursor: reflow_cursor,
+            scroll_on_erase: scroll_on_erase,
+            convert_eol: convert_eol,
+            tab_width: tab_width,
+            window_flags: window_flags,
+        },
+        scrollback,
+    )
+}

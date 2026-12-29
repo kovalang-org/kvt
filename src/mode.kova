@@ -261,7 +261,7 @@ fn (t: mut Terminal)->reset_softly() {
 }
 
 // RIS.
-fn (t: mut Terminal)->reset() {
+pub fn (t: mut Terminal)->reset() {
     t->show_screen(false)
     t->reset_softly()
     // The alternate screen stays, emptied, so that its lines are still counted on.
@@ -280,7 +280,9 @@ fn (t: mut Terminal)->reset() {
     t.screen->move_to(0, 0)
     t->reset_tabs()
     t.cursor_shape = 0
-    if t.title_text.len() != 0 {
+    if t.options.xterm_js {
+        t->set_mode(NEWLINE, t.js.convert_eol)
+    } else if t.title_text.len() != 0 {
         t.title_text->clear()
         t->note(Event.Title)
     }
