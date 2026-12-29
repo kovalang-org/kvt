@@ -440,11 +440,10 @@ fn (r: mut Reflow)->finish(s: mut Screen, columns: usize, height: usize, x: usiz
     r.screen.saved.is_wrapping = false
     r.screen.keyboard = s.keyboard
     r.screen->move_to(min(r.y, height - 1), min(x, columns - 1))
-    r.screen.shifts = s.shifts
-    if ABOVE_32_BITS == 0 && (r.screen.head & (ALTERNATE - 1)) >= ALTERNATE - MAX_SIDE {
-        r.screen->shift_lines()
-    }
     r.screen.cleared = s.cleared
+    if ABOVE_32_BITS == 0 {
+        r.screen->inherit_numbers(s)
+    }
     let changes: List<i32> = mem::replace(mut r.changes, List<i32>.new())
     s.* = mem::replace(mut r.screen, Screen.empty(1, 1, 0))
     return changes

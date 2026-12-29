@@ -42,6 +42,13 @@ try {
     t.resize(5, 3)
     await write('\x1b[?1049l')
     assert.equal(b.getLine(b.length - 1).translateToString(true), 'main')
+
+    // A single resize can jump right over the boundary, not just up to it.
+    const narrow = new Terminal({ allowProposedApi: true, rows: 2, cols: 300, scrollback: 100000 })
+    await new Promise(done => narrow.write('x'.repeat(135000) + '\r\ny', done))
+    narrow.resize(2, 2)
+    assert.equal(narrow.buffer.active.type, 'normal')
+    assert.equal(narrow.buffer.active.getLine(67500).translateToString(true), 'y')
 } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
 }

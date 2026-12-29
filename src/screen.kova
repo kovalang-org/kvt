@@ -196,6 +196,19 @@ fn (s: mut Screen)->shift_lines() {
     s.seen = Seen{ .. }
 }
 
+// Reflow can jump over the boundary in one resize. The old head, not the new one, tells which
+// screen this is. Return how much to subtract from the mapped points.
+fn (s: mut Screen)->inherit_numbers(old: Screen) usize {
+    s.shifts = old.shifts
+    let limit: usize = ALTERNATE * (1 + usize(old.head >= ALTERNATE)) - MAX_SIDE
+    var shift: usize = 0
+    for s.head >= limit {
+        s->shift_lines()
+        shift += LINE_SHIFT
+    }
+    return shift
+}
+
 // Makes the ring twice as long.
 fn (s: mut Screen)->grow() {
     let length: usize = s.rows.len()

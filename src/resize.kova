@@ -143,12 +143,7 @@ fn (s: mut Screen)->resize(
     let top: usize = w.place_top(s, height)
     w->finish(s, top)
     if ABOVE_32_BITS == 0 {
-        w.screen.shifts = s.shifts
-        let limit: usize = ALTERNATE * (1 + usize(!is_main)) - MAX_SIDE
-        for w.screen.head >= limit {
-            w.screen->shift_lines()
-            w.moves.shift += LINE_SHIFT
-        }
+        w.moves.shift = w.screen->inherit_numbers(s)
     }
     if columns == s.columns && emptied.line == usize.MAX {
         w.moves.list->clear()
