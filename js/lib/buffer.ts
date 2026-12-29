@@ -44,7 +44,8 @@ export class BufferLine implements IBufferLine {
         const core = this.core
         if (this.version !== core.version) this.read()
         const { at, used } = this
-        end = Math.min(end, core.cols)
+        // xterm.js shows blanks past the last column too, and never returns from an infinite one.
+        if (end === Infinity) end = core.cols
         if (trimRight) {
             // xterm.js trims the whole line before slicing. Its last character contributes its
             // actual width, even for a leading mark (zero) or a wide character (two).
