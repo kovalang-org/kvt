@@ -542,6 +542,13 @@ test "what never waits" {
     d->feed(lines)
     testing::expect(d.waiting.len() == 0)
     d->feed("\x1B[?1049l")
+    // Each character moves a row.
+    d->feed("\x1B[4h")
+    d->feed(lines)
+    testing::expect(d.waiting.len() == 0)
+    d->feed("\x1B[4l")
+    d->feed(lines)
+    testing::expect(d.waiting.len() != 0)
     // It may count the characters.
     d->read()->set_unicode(Unicode.Provider{ properties: one_column })
     d->feed(lines)
@@ -598,4 +605,24 @@ test "short climbs don't keep lines from being skipped" {
     var d = Deferred.new(Terminal.new(options))
     d->feed("${"x\r\n".repeat(80)}\x1B[3A\x1B[3B".repeat(2_000))
     testing::expect(d->read().top_line() < 100_000)
+}
+
+test "a control written as one character of two bytes doesn't wait" {
+    let options = Options{
+        columns: 4,
+        rows: 1,
+        scrollback_lines: 0,
+        xterm_js: true,
+        unicode: Unicode.V6,
+        ..
+    }
+    let red = "\u{9B}31m${"\r".repeat(4_096)}\nX"
+    var direct = Terminal.new(options)
+    var d = Deferred.new(Terminal.new(options))
+    for part in ["\n\n", red] {
+        direct->feed(part)
+        d->feed(part)
+    }
+    testing::expect(d->read().screen_state() == direct.screen_state())
+    testing::expect(d.terminal.style(d.terminal.screen.cell(0, 0)).fg != 0)
 }

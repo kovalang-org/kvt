@@ -164,7 +164,8 @@ pub fn (d: mut Deferred)->feed(bytes: []u8) {
 // letters. There are few shorter ones. A mark takes 24 for at least 2 bytes.
 const TABLE_GROWTH: usize = 24
 
-// A line feed, as `\x1B[K`, can fill a row. So many cells take some tens of milliseconds at most.
+// A line feed, as `\x1B[K`, can fill a row. Two million of them in a background colour, each of 128
+// cells, take some 70 ms in wasm to read: the longest that was found.
 const MOST_CELLS: usize = 1 << 28
 
 // Decides how many bytes may wait: four cells' worth for each row that has to be kept, so that
@@ -237,6 +238,8 @@ fn (t: Terminal).can_wait() bool {
         && !t.has_side_margins()
         // With it CUB goes up over rows, if the one above says that its text goes on.
         && (t.modes & REVERSE_WRAP) == 0
+        // With it each character moves the rest of its row.
+        && (t.modes & INSERT) == 0
         && !t.options.unicode.has_provider()
         // It looks at the line above, which may have been skipped.
         && !t.js.infer_wrap
