@@ -16,9 +16,9 @@ const MAX_PAGES: usize = 65_536
 // The rows of one screen and those that scrolled off its top, and the cursor.
 //
 // Each line has a number, and the row of line n is at `n % rows.len()`: `rows` is a ring whose
-// length is a power of two. The screen's top line is number `head`, which only grows. Above it lie
-// `held` rows, of which the lower `history` can be read; the others only keep their cells for
-// reuse. The cells are in pages, which never move, made when a row first needs one.
+// length is a power of two. The screen's top line is number `head`, less any `LINE_SHIFT`s. Above
+// it lie `held` rows, of which the lower `history` can be read; the others only keep their cells
+// for reuse. The cells are in pages, which never move, made when a row first needs one.
 struct Screen {
     columns: usize,
     height: usize,
@@ -27,6 +27,7 @@ struct Screen {
     x: usize = 0,
     // The last column has been written: the next character goes to the next row.
     is_wrapping: bool = false,
+    shifts: u32 = 0,
     rows: List<Row>,
     head: usize = 0,
     held: usize = 0,
@@ -162,6 +163,9 @@ fn (s: mut Screen)->scroll_up(bottom: usize, fill: Cell) {
     }
     // Never near overflow; the check costs up to 4% of a scroll.
     s.head +%= 1
+    if ABOVE_32_BITS == 0 && (s.head & (ALTERNATE - 1)) >= ALTERNATE - MAX_SIDE {
+        s->shift_lines()
+    }
     // The rows below stay where they are on the screen.
     if bottom != s.height {
         s->shift_down(bottom - 1, s.height)
@@ -169,6 +173,20 @@ fn (s: mut Screen)->scroll_up(bottom: usize, fill: Cell) {
     s->row(bottom - 1).* = row
     s->blank(bottom - 1, fill)
     s->move_to_row(s.y)
+}
+
+// On 32 bits, leave room for even the tallest screen before entering the other screen's numbers. A
+// multiple of every possible ring length: no row moves. Even with an unlimited byte budget, the
+// scrollback at one column is shorter than 2^28 rows (16 bytes per row).
+pub const LINE_SHIFT: usize = 1 << 29
+
+fn (s: mut Screen)->shift_lines() {
+    s.head -= LINE_SHIFT
+    s.shifts +%= 1
+    if s.cleared != usize.MAX {
+        s.cleared = max(s.cleared, LINE_SHIFT) - LINE_SHIFT
+    }
+    s.seen = Seen{ .. }
 }
 
 // Makes the ring twice as long.

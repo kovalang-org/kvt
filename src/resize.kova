@@ -16,6 +16,7 @@ struct Move {
 struct LineMoves {
     // The number of the first line. It stays, so that no line gets the number of an older one.
     first: usize = 0,
+    shift: usize = 0,
     // In the order of the lines, at least one for each that has text or is above one that has. None
     // if every line kept its place.
     list: List<Move> = List<Move>.new(),
@@ -137,6 +138,14 @@ fn (s: mut Screen)->resize(
     )
     let top: usize = w.place_top(s, height)
     w->finish(s, top)
+    if ABOVE_32_BITS == 0 {
+        w.screen.shifts = s.shifts
+        let limit: usize = ALTERNATE * (1 + usize(!is_main)) - MAX_SIDE
+        for w.screen.head >= limit {
+            w.screen->shift_lines()
+            w.moves.shift += LINE_SHIFT
+        }
+    }
     if columns == s.columns && emptied.line == usize.MAX {
         w.moves.list->clear()
     }
@@ -391,6 +400,14 @@ fn (s: mut Styles)->skipped(cell: Cell) Cell {
 
 // The column may lie one past the edge.
 fn (m: LineMoves).point(from: Point) Point {
+    if ABOVE_32_BITS == 0 && m.shift != 0 {
+        let to: Point = m.before_shift(from)
+        return Point{ line: max(to.line, m.shift) - m.shift, column: to.column }
+    }
+    return m.before_shift(from)
+}
+
+fn (m: LineMoves).before_shift(from: Point) Point {
     if m.list.len() == 0 || from.line < m.first {
         return from
     }

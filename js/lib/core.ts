@@ -7,6 +7,10 @@ import { instantiate, type Term, type Library } from '#kvt'
 
 // Lines copied at once: about a screen.
 const BLOCK = 32
+// Use the 64-bit line space here; wasm periodically subtracts LINE_SHIFT from a screen.
+const ALTERNATE = 2 ** 48
+const RAW_ALTERNATE = 2 ** 30
+const LINE_SHIFT = 2 ** 29
 // Numbers a style has in `styles`: xterm's `fg` and `bg`.
 const STYLE = 2
 
@@ -31,6 +35,8 @@ export class Core {
     private blocks = new Map<number, Uint32Array>()
     private styleCount = 0
     private sweeps = 0
+    private normalOffset = 0
+    private alternateOffset = ALTERNATE - RAW_ALTERNATE
     styles = new Int32Array(64 * STYLE)
 
     constructor(cols: number, rows: number, scrollback: number) {
@@ -66,10 +72,12 @@ export class Core {
     private current(): State {
         const state = this.state
         if (state.version !== this.version) {
-            const [oldest, top, y, x, alternate, styles, sweeps] = this.lib.state(this.term)
+            const [oldest, top, y, x, alternate, styles, sweeps, normal, alt] = this.lib.state(this.term)
             state.version = this.version
-            state.oldest = oldest
-            state.top = top
+            this.normalOffset = normal * LINE_SHIFT
+            this.alternateOffset = ALTERNATE - RAW_ALTERNATE + alt * LINE_SHIFT
+            state.oldest = this.line(oldest)
+            state.top = this.line(top)
             state.cursorY = y
             state.cursorX = x
             state.isAlternate = alternate !== 0
@@ -83,6 +91,19 @@ export class Core {
         return state
     }
 
+    line(raw: number): number {
+        this.current()
+        return raw + (raw < RAW_ALTERNATE ? this.normalOffset : this.alternateOffset)
+    }
+
+    rawLine(line: number): number {
+        this.current()
+        const start = line < ALTERNATE ? this.normalOffset : this.alternateOffset + RAW_ALTERNATE
+        // A stale handle must not address a line of the other screen.
+        if (line < start) return 2 ** 31
+        return line - (line < ALTERNATE ? this.normalOffset : this.alternateOffset)
+    }
+
     // The oldest line kept, and the screen's top one.
     get oldest(): number { return this.current().oldest }
     get top(): number { return this.current().top }
@@ -91,16 +112,17 @@ export class Core {
     get isAlternate(): boolean { return this.current().isAlternate }
 
     private inactiveVersion = -1
-    private inactiveState!: Uint32Array
-    get inactive(): Uint32Array {
+    private inactiveState!: number[]
+    get inactive(): number[] {
         if (this.inactiveVersion !== this.version) {
-            this.inactiveState = this.lib.inactive(this.term)
+            const [oldest, top, y, x] = this.lib.inactive(this.term)
+            this.inactiveState = [this.line(oldest), this.line(top), y, x]
             this.inactiveVersion = this.version
         }
         return this.inactiveState
     }
-    wrapped(line: number): boolean { return this.lib.wrapped(this.term, line) }
-    cluster(line: number, x: number): string { return this.lib.cluster(this.term, line, x) }
+    wrapped(line: number): boolean { return this.lib.wrapped(this.term, this.rawLine(line)) }
+    cluster(line: number, x: number): string { return this.lib.cluster(this.term, this.rawLine(line), x) }
 
     private readStyles(count: number): void {
         const read = this.lib.styles(this.term, this.styleCount)
@@ -127,7 +149,7 @@ export class Core {
         const first = line - line % BLOCK
         let cells = this.blocks.get(first)
         if (cells === undefined) {
-            cells = this.lib.cells(this.term, first, BLOCK)
+            cells = this.lib.cells(this.term, this.rawLine(first), BLOCK)
             this.blocks.set(first, cells)
         }
         return cells

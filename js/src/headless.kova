@@ -32,7 +32,7 @@ export js fn resize(t: mut Term, columns: usize, rows: usize) {
 }
 
 // The oldest line, the screen's top line, the cursor's row and column, whether the alternate screen
-// is on, the number of styles, and of sweeps.
+// is on, the number of styles, of sweeps, and of line shifts on each screen.
 export js fn state(t: Term) List<u32> {
     let cursor: kvt::Cursor = t.inner.cursor()
     return List<u32>.from([
@@ -43,6 +43,8 @@ export js fn state(t: Term) List<u32> {
         u32(t.inner.top_line() >= kvt::ALTERNATE),
         u32(t.inner.raw_styles()),
         t.inner.raw_sweeps(),
+        t.inner.line_shifts(false),
+        t.inner.line_shifts(true),
     ])
 }
 

@@ -1,8 +1,8 @@
 import std
 
 // A place in the text. A line keeps its number for as long as it is kept, on the screen and in the
-// scrollback: scrolling moves `top_line`, not the numbers. Only a resize gives new ones. The lines
-// of the alternate screen have numbers of their own.
+// scrollback: scrolling moves `top_line`, not the numbers. A resize or `line_shifts` gives new
+// ones. The lines of the alternate screen have numbers of their own.
 pub struct Point implements std::Equality, std::Order {
     pub line: usize,
     // From 0.
@@ -27,6 +27,16 @@ pub fn (t: Terminal).columns() usize {
 
 pub fn (t: Terminal).rows() usize {
     return t.screen.height
+}
+
+// On 32-bit targets a screen occasionally gives all its lines lower numbers. Subtract `LINE_SHIFT`
+// from saved positions for each change since the last read, discarding positions below it. On
+// resize use `Moves.point` instead: it includes the shift. Always zero on 64 bits.
+pub fn (t: Terminal).line_shifts(is_alternate: bool) u32 {
+    if is_alternate != t.on_alternate && t.other == null {
+        return 0
+    }
+    return t.screen_with(ALTERNATE * usize(is_alternate)).shifts
 }
 
 // The first line of the screen in use, which is the `rows` lines from here on.
