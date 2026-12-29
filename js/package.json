@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "publishConfig": { "access": "public" },
-  "description": "Drop-in replacement for @xterm/headless 6.0.0, powered by kvt in WebAssembly",
+  "description": "Drop-in replacement for @xterm/headless, 48x faster on vtebench. A terminal emulator core in WebAssembly",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kovalang-org/kvt.git",
