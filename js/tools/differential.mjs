@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import xterm from '@xterm/headless'
 import { Terminal } from '../dist/headless.mjs'
 import { parseArgs, isDeepStrictEqual } from 'node:util'
@@ -14,7 +15,7 @@ const events = ['onBell', 'onBinary', 'onCursorMove', 'onData', 'onLineFeed', 'o
     'onResize', 'onScroll', 'onTitleChange', 'onBufferChange', 'onDispose']
 
 export const screen = [...bufferProps, ...cellMethods, 'getLine', 'getCell', 'isWrapped', 'translateToString']
-const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events']
+const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners']
 
 function compareBuffer(a, b, check) {
     for (const key of bufferProps) check(key, a[key], b[key])
@@ -39,28 +40,62 @@ function compareBuffer(a, b, check) {
     }
 }
 
-function observe(term, listen) {
-    const log = [], registered = []
+// Do not retain live buffer views: they would show the end of the write, not
+// what an event listener could read before the next character was parsed.
+function snapshot(term, props) {
+    const b = term.buffer.active
+    const state = {}
+    for (const key of props) state[key] = term[key]
+    for (const key of bufferProps) state[key] = b[key]
+    state.lines = Array.from({ length: b.length }, (_, y) => {
+        const line = b.getLine(y)
+        return line && [line.isWrapped, line.translateToString()]
+    })
+    return state
+}
+
+// A write runs in a later timer. A thrown parser error never reaches the
+// callback. Associate just that timer with the pending write, not the harness.
+const writing = new AsyncLocalStorage()
+function write(term, method, args) {
+    return new Promise((resolve, reject) => {
+        const pending = { reject }
+        writing.run(pending, () => term[method](...args, () => {
+            pending.reject = undefined
+            resolve()
+        }))
+    })
+}
+
+function observe(term, listen, snapshotProps) {
+    const log = [], registered = [], states = new Map()
+    function record(name, value) {
+        log.push([name, value])
+        if (snapshotProps) {
+            if (!states.has(name)) states.set(name, [])
+            states.get(name).push(snapshot(term, snapshotProps))
+        }
+    }
     for (const name of listen) {
         if (name === 'onDispose') continue
-        if (name === 'onBufferChange') term.buffer.onBufferChange(b => log.push([name, b.type]))
-        else term[name](value => log.push([name, value]))
+        if (name === 'onBufferChange') term.buffer.onBufferChange(b => record(name, b.type))
+        else term[name](value => record(name, value))
     }
     return {
-        log,
+        log, states,
         markers() {
             // IDs are process-global. Compare identity and creation order within this terminal.
-            return [term.markers.map(m => registered.indexOf(m)), registered.map(m => m && [m.line, m.isDisposed])]
+            return [term.markers.map(m => [registered.indexOf(m), m.line, m.isDisposed]), registered.map(m => m && [m.line, m.isDisposed])]
         },
-        apply(op) {
+        async apply(op) {
             const [method, ...args] = Array.isArray(op) ? op : ['write', op]
             switch (method) {
-                case 'write': case 'writeln': return new Promise(resolve => term[method](...args, resolve))
+                case 'write': case 'writeln': return write(term, method, args)
                 case 'options': term.options = structuredClone(args[0]); break
                 case 'registerMarker': {
                     const marker = term.registerMarker(...args)
                     const id = registered.push(marker) - 1
-                    if (listen.includes('onDispose')) marker?.onDispose(() => log.push(['onDispose', id]))
+                    if (listen.includes('onDispose')) marker?.onDispose(() => record('onDispose', id))
                     break
                 }
                 case 'disposeMarker': registered.find(m => m && !m.isDisposed)?.dispose(); break
@@ -70,7 +105,7 @@ function observe(term, listen) {
     }
 }
 
-export async function run({ options, ops }, { only, skip = [], missing = new Set() } = {}) {
+export async function run({ options, ops }, { only, skip = [], listeners = false, missing = new Set() } = {}) {
     const opts = { allowProposedApi: true, ...options }
     const ref = new xterm.Terminal(structuredClone(opts)), kvt = new Terminal(opts)
     const enabled = key => (!only || only.includes(key)) && !skip.includes(key)
@@ -94,15 +129,29 @@ export async function run({ options, ops }, { only, skip = [], missing = new Set
     }
     try {
         const listen = events.filter(name => (name === 'onDispose' || available(name, name === 'onBufferChange' ? kvt.buffer : kvt))
-            && !skip.includes('events') && !skip.includes(name) && (enabled('events') || enabled(name)))
-        const a = observe(ref, listen), b = observe(kvt, listen)
+            && !skip.includes('events') && !skip.includes(name) && (listeners || enabled('events') || enabled(name)))
         const props = ['cols', 'rows', 'modes'].filter(name => available(name))
+        const capture = listeners && enabled('listeners') ? props : undefined
+        const a = observe(ref, listen, capture), b = observe(kvt, listen, capture)
         const keys = available('options') ? Object.keys(ref.options).filter(key => available(key, kvt.options)) : []
-        const buffers = ['active', 'normal', 'alternate'].filter(name => available(name, kvt.buffer))
+        const buffers = !screen.some(enabled) ? [] : ['active', 'normal', 'alternate'].filter(name => available(name, kvt.buffer))
         const markers = available('markers')
         for (const op of ops) {
             if (Array.isArray(op) && op[0] !== 'disposeMarker' && !available(op[0])) continue
-            await Promise.all([a.apply(op), b.apply(op)])
+            const [left, right] = await Promise.allSettled([a.apply(op), b.apply(op)])
+            if (right.status === 'rejected') return { key: 'kvt crashes', actual: String(right.reason) }
+            if (left.status === 'rejected') return { key: 'xterm.js crashes', expected: String(left.reason) }
+            // Compare matching occurrences separately from event counts and order.
+            for (const [event, states] of a.states) {
+                const other = b.states.get(event) ?? []
+                for (let i = 0; i < Math.min(states.length, other.length); i++) {
+                    for (const key of Object.keys(states[i])) {
+                        check('listeners', [event, key, states[i][key]], [event, key, other[i][key]])
+                    }
+                }
+            }
+            a.states.clear()
+            b.states.clear()
             for (const key of props) check(key, ref[key], kvt[key])
             for (const key of keys) if (ref.options[key] !== kvt.options[key]) check('options', [key, ref.options[key]], [key, kvt.options[key]])
             if (markers) check('markers', a.markers(), b.markers())
@@ -143,7 +192,8 @@ async function shrink(items, fails) {
 }
 
 export async function reduce({ options, ops }, key, skip) {
-    const fails = async ops => !!await run({ options, ops }, { only: [key], skip })
+    const filter = { only: [key], skip, listeners: key === 'listeners' }
+    const fails = async ops => (await run({ options, ops }, filter))?.key === key
     ops = await shrink(ops, fails)
     for (let i = 0; i < ops.length; i++) {
         if (Array.isArray(ops[i])) continue
@@ -156,7 +206,20 @@ export async function reduce({ options, ops }, key, skip) {
         const text = ops[i].toString()
         if (Buffer.from(text).equals(ops[i]) && await fails(ops.with(i, text))) ops[i] = text
     }
-    return { options, ops: await shrink(ops, fails) }
+    // Adjacent writes often need no cut. Keep a boundary if the bug depends on it.
+    for (let i = 1; i < ops.length;) {
+        if (typeof ops[i - 1] === 'string' && typeof ops[i] === 'string') {
+            const joined = ops.toSpliced(i - 1, 2, ops[i - 1] + ops[i])
+            if (await fails(joined)) {
+                ops = joined
+                continue
+            }
+        }
+        i++
+    }
+    ops = await shrink(ops, fails)
+    if ((await run({ options: {}, ops }, filter))?.key === key) options = {}
+    return { options, ops }
 }
 
 function* files(path, seed) {
@@ -187,6 +250,7 @@ async function main() {
         console.log(`node tools/differential.mjs --class ${classes} --seed 1 --cases 100
     --files FILE|DIR   instead, read a recording or all .in (80x25) and .unit (80x24) files
     --only getChars,getWidth   or --skip isWrapped,onScroll   filter observations
+    --only listeners   compare state during callbacks (enabled by default for --class listeners)
     --all   reduce every failing case and count identical repros (slow)
     --survey   count all failures by first difference instead of stopping to reduce one per class`)
         return
@@ -202,26 +266,37 @@ async function main() {
         for (let i = 0; i < count; i++) yield [seed + i, generate(kind, seed + i)]
     }
     for (const kind of values.files ? ['files'] : values.class.split(',')) {
+        filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        let total = 0
+        let total = 0, crashes = 0
         for (const [id, input] of values.files ? files(values.files, seed) : cases(kind)) {
             total++
             const diff = await run(input, filter)
             if (!diff) continue
-            process.exitCode = 1
+            if (diff.key === 'xterm.js crashes') {
+                crashes++
+                if (crashes > 1 && !values.all) continue
+            } else process.exitCode = 1
             if (!failures.has(diff.key)) console.log(kind, id, JSON.stringify(diff).slice(0, 500))
-            failures.set(diff.key, (failures.get(diff.key) ?? 0) + 1)
-            if (values.survey) continue
+            if (diff.key !== 'xterm.js crashes') failures.set(diff.key, (failures.get(diff.key) ?? 0) + 1)
+            if (values.survey && !diff.key.endsWith(' crashes')) continue
             const small = await reduce(input, diff.key, filter.skip)
             const label = JSON.stringify(small) + ' ' + JSON.stringify(await run(small, { ...filter, only: [diff.key] }))
             repros.set(label, (repros.get(label) ?? 0) + 1)
-            if (!values.all) break
+            if (!values.all && !values.survey && diff.key !== 'xterm.js crashes') break
         }
         for (const [label, hits] of repros) console.log(`${hits}×`, label)
-        console.log(kind, total, 'cases, failures:', Object.fromEntries(failures))
+        console.log(kind, total, 'cases,', crashes, 'xterm.js crashes, failures:', Object.fromEntries(failures))
     }
     if (missing.size) console.log('Not available (skipped):', [...missing].sort().join(', '))
 }
 
-if (import.meta.main) await main()
+if (import.meta.main) {
+    process.on('uncaughtException', error => {
+        const pending = writing.getStore()
+        if (!pending?.reject) throw error
+        pending.reject(error)
+    })
+    await main()
+}

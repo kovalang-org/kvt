@@ -7,7 +7,7 @@ const osc = ['0;one', '1;two', '2;three', '4;1;?', '4;2;#fed', '8;id=x;https://e
 const text = ['a', ' xy', 'ABCD', '0123456789', '\r\n']
 const unicode = ['漢', '가', '😀', 'é', '\u0301', '🇵🇱', '❤️', '👩‍💻', '가', '\u200d', 'Ａ', '界界界']
 
-export const classes = ['ascii', 'widths', 'sequences', 'resize', 'colors', 'modes', 'events', 'markers', 'options', 'mixed']
+export const classes = ['ascii', 'widths', 'sequences', 'resize', 'colors', 'modes', 'events', 'listeners', 'markers', 'options', 'mixed']
 
 export function random(seed) {
     return n => {
@@ -37,7 +37,7 @@ export function generate(kind, seed) {
         return pick([
             `\x1b[${n}${final}`, `\x1b[${n};${rand(rows + 1)}${pick('Hfr')}`, `\x1b[?${n}${pick('JK')}`,
             pick('\x07\n\v\f\r\b\t\x0e\x0f\x1a\x84\x85\x88'),
-            '\x1b' + pick([... '78DEHM=>cno|}~', '%@', '%G', '#8', pick('()*+-./') + pick('0AB4C5RQKYE6ZH7=')]),
+            '\x1b' + pick([...'78DEHM=>cno|}~', '%@', '%G', '#8', pick('()*+-./') + pick('0AB4C5RQKYE6ZH7=')]),
             `\x9b${n}${final}`
         ])
     }
@@ -59,6 +59,7 @@ export function generate(kind, seed) {
             case 'markers': return pick([['registerMarker', rand(3) - 1], ['registerMarker'], ['disposeMarker'],
                 ['scrollLines', -1], ['scrollPages', 1], ['scrollToTop'], ['scrollToLine', rand(4)], ['scrollToBottom'],
                 '\n\n\n', '\x1b[L', '\x1b[M', '\x1b[3J', ['clear'], ['reset']])
+            case 'listeners': return pick([report(), '\x07b', '\x1b[6nc', '\x1b]2;title\x07d', '\x1b[?1049hA', '\x1b[?1049lB', '\ne'])
             case 'events': return rand(4) ? report() : pick([['input', 'a'], ['writeln', 'hi'], ['resize', ...size()]])
             case 'options': return pick([['options', option()], ['resize', ...size()], ['clear'], ['reset'], '\n', '\x1b[5 q'])
             case 'mixed': return action(pick(classes.slice(0, -1)))
