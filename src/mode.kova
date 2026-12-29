@@ -136,6 +136,7 @@ fn (t: mut Terminal)->change_modes_from(is_on: bool, is_private: bool, first: us
         t->set_mode(bit, is_on)
         if t.options.xterm_js {
             // Both are options of the host's, which no reset changes.
+            t.changed_modes |= bit & (NEWLINE | CURSOR_BLINK)
             if bit == NEWLINE {
                 t.js.convert_eol = is_on
             } else if bit == CURSOR_BLINK {

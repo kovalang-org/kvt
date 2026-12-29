@@ -105,6 +105,8 @@ pub struct Terminal {
     tabs: List<bool>,
     // The host reads the size at the last reset lazily, even across intervening resizes.
     pub reset_size: u32 = 0,
+    // Which options have been overwritten by terminal sequences since the host last asked.
+    pub changed_modes: u32 = 0,
 }
 
 pub fn Terminal.new(options: Options) Terminal {

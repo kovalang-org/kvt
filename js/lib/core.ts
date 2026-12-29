@@ -155,12 +155,13 @@ export class Core {
             buildNumber !== undefined ? conpty && buildNumber < 21376 : !!o.windowsMode,
             !!o.windowsMode || backend !== undefined || buildNumber !== undefined,
             buildNumber ? conpty && buildNumber >= 21376 : !o.windowsMode,
-            o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, tabInterval(o.tabStopWidth),
-            o.cursorBlink, o.cursorStyle === 'bar' ? 6 : o.cursorStyle === 'underline' ? 4 : 2,
+            !!o.reflowCursorLine, !!o.scrollOnEraseInDisplay, !!o.convertEol, o.scrollback, tabInterval(o.tabStopWidth),
+            !!o.cursorBlink, o.cursorStyle === 'bar' ? 6 : o.cursorStyle === 'underline' ? 4 : 2,
             ['xterm', 'rxvt-unicode', 'linux', 'screen'].findIndex(name => o.termName?.startsWith(name)) + 1)
         this.changed()
     }
     get resetSize(): number { return this.lib.reset_size(this.term) }
+    takeOptionModes(): number { return this.lib.option_modes(this.term) }
     get modes(): number { return this.lib.modes(this.term) }
     clear(): void { this.lib.clear(this.term); this.changed() }
     reset(): void { this.lib.reset(this.term); this.changed() }

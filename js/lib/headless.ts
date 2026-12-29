@@ -55,9 +55,11 @@ export class Terminal implements ITerminal {
                 }
                 return
             }
-            const modes = this.#core.modes
-            values.convertEol = !!(modes & 2)
-            values.cursorBlink = !!(modes & 1024)
+            // Preserve the supplied JS value (even a non-boolean) until a sequence replaces it.
+            const modes = this.#core.takeOptionModes()
+            const changed = modes >>> 16
+            if (changed & 2) values.convertEol = !!(modes & 2)
+            if (changed & 1024) values.cursorBlink = !!(modes & 1024)
         })
         this.#settings = values
         this.#publicOptions = publicOptions

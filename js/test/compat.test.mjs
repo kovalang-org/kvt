@@ -146,6 +146,25 @@ for (const [name, Terminal] of Object.entries({ xterm: xterm.Terminal, local: Lo
             ['debug', 'parsing data  "A"'], ['trace', 'parsing data (codes)', bytes]
         ])
     })
+
+    test(`${name}: mode options keep their supplied value until a sequence replaces it`, async () => {
+        const t = new Terminal({ allowProposedApi: true })
+        t.options.convertEol = 1
+        await write(t, 'a\n')
+        assert.equal(t.buffer.active.cursorX, 0)
+        assert.equal(t.options.convertEol, 1)
+        await write(t, '\x1b[20h')
+        assert.equal(t.options.convertEol, true)
+    })
+
+    test(`${name}: resizing back to the minimum clears pending wrap`, async () => {
+        const t = new Terminal({ allowProposedApi: true })
+        t.resize(-1, 0)
+        await write(t, '234567')
+        assert.equal(t.buffer.active.cursorX, 2)
+        t.resize(0, 0)
+        assert.equal(t.buffer.active.cursorX, 1)
+    })
 }
 
 test('a rejected wasm option cannot poison subsequent configuration', () => {

@@ -73,11 +73,13 @@ pub fn (t: mut Terminal)->resize_keeping(columns: usize, rows: usize, redrawn_fr
     let high: usize = max(1, min(rows, MAX_SIDE))
     t.options.columns = columns
     t.options.rows = rows
-    if wide == t.screen.columns && high == t.screen.height {
-        return moves
-    }
+    // The headless API already rejected an unchanged size before clamping. An explicit resize back
+    // to the same minimum still clears pending wrap and resets the margins.
     if t.options.xterm_js {
         t->resize_as_xterm_js(wide, high)
+        return moves
+    }
+    if wide == t.screen.columns && high == t.screen.height {
         return moves
     }
     let scrollback: usize = t.options.scrollback(wide, high)

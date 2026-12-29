@@ -191,6 +191,12 @@ export js fn notification(t: mut Term) String {
     return t.inner->take_notification()
 }
 
+export js fn option_modes(t: mut Term) u32 {
+    let changed: u32 = t.inner.changed_modes
+    t.inner.changed_modes = 0
+    return (changed << 16) | (t.inner.raw_modes() & changed)
+}
+
 export js fn modes(t: Term) u32 {
     return t.inner.raw_modes()
 }
