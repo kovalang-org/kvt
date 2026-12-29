@@ -1,0 +1,495 @@
+// The resize of xterm.js 6.0.0 (src/common/buffer/Buffer.ts and BufferReflow.ts, MIT, see LICENSE),
+// for `Options.xterm_js`. The cursor's line isn't wrapped again and the cursor keeps its column:
+// the program is taken to draw them again. Rows are made from the old screen, never in place.
+
+import std::mem
+
+// No line of the old screen.
+const NO_LINE: usize = usize.MAX
+
+// A line of the buffer while it is resized: one of the old screen's, or with `is_made` a row that
+// was made anew.
+struct BufferLine {
+    source: usize = NO_LINE,
+    is_made: bool = false,
+    is_wrapped: bool = false,
+    row: Row = Row{ slot: 0, .. },
+}
+
+// Rows to put in before line `start`, as counted when those above are there.
+struct Insertion {
+    start: usize,
+    lines: List<BufferLine>,
+}
+
+struct Reflow {
+    screen: Screen,
+    lines: List<BufferLine>,
+    // The most lines the buffer holds.
+    most: usize,
+    // The top line of the screen, the cursor's row on it, and the line of the saved cursor.
+    base: usize,
+    y: usize,
+    saved: usize,
+    // What happened to the lines in order, for whoever follows one: an index and a number of lines,
+    // put in there if it is positive and taken out if negative; index -1 for lines that went at the
+    // top.
+    changes: List<i32> = List<i32>.new(),
+    // How many went at the top.
+    gone: usize = 0,
+}
+
+struct Reflowing {
+    // Whether lines are wrapped again, and the cursor's too.
+    is_wrapping: bool,
+    has_cursor_line: bool,
+    // Whether more rows are always added at the bottom.
+    adds_rows: bool,
+}
+
+fn (s: mut Screen)->resize_js(
+    columns: usize,
+    height: usize,
+    scrollback: usize,
+    how: Reflowing,
+) List<i32> {
+    let length: usize = s.history + s.height
+    var r = Reflow{
+        screen: Screen.empty(columns, height, scrollback),
+        lines: List<BufferLine>.new(),
+        most: height + scrollback,
+        base: s.history,
+        y: s.y,
+        saved: s.saved.y,
+        ..
+    }
+    for i in 0..<length {
+        r.lines->push(BufferLine{ source: i, is_wrapped: s.is_continued(i), .. })
+    }
+    let x: usize = s.x + usize(s.is_wrapping)
+    r->fit_rows(s, height, how.adds_rows)
+    if how.is_wrapping && columns > s.columns {
+        r->widen(s, columns, how.has_cursor_line)
+    } else if how.is_wrapping && columns < s.columns {
+        r->narrow(s, columns, how.has_cursor_line)
+    }
+    // Never needed by what xterm.js does, but a screen has to have all of its rows.
+    r.base = min(r.base, scrollback)
+    for r.lines.len() < r.base + height {
+        r.lines->push(BufferLine{ .. })
+    }
+    if r.lines.len() > r.base + height {
+        r.lines->keep_first(r.base + height)
+    }
+    return r->finish(mut s, columns, height, x)
+}
+
+// Whether line `i` from the oldest goes on from the one above.
+fn (s: Screen).is_continued(i: usize) bool {
+    return (s.row(i -% s.history).flags & CONTINUES) != 0
+}
+
+fn (r: mut Reflow)->fit_rows(s: Screen, height: usize, adds_rows: bool) {
+    var added: usize = 0
+    if s.height < height {
+        for _ in s.height..<height {
+            if r.lines.len() >= height + r.base {
+                continue
+            }
+            if !adds_rows && r.base > 0 && r.lines.len() <= r.base + r.y + added + 1 {
+                r.base -= 1
+                added += 1
+            } else {
+                r.lines->push(BufferLine{ .. })
+            }
+        }
+    } else {
+        for _ in height..<s.height {
+            if r.lines.len() > height + r.base {
+                if r.lines.len() > r.base + r.y + 1 {
+                    r.lines->pop()
+                } else {
+                    r.base += 1
+                }
+            }
+        }
+    }
+    if r.lines.len() > r.most {
+        let gone: usize = r.lines.len() - r.most
+        r.lines->drop_first(gone)
+        r.base -= min(r.base, gone)
+        r.saved -= min(r.saved, gone)
+        r.changes->append([-1, i32(gone)])
+        r.gone += gone
+    }
+    r.y = min(r.y, height - 1) + added
+}
+
+// The cells of a line, all of its columns.
+fn (_: Reflow).cell(s: Screen, line: BufferLine, x: usize) Cell {
+    if line.source == NO_LINE || x >= s.columns {
+        return Cell{ bits: 0 }
+    }
+    return s.cell(line.source -% s.history, x)
+}
+
+// Up to the last character.
+fn (_: Reflow).trimmed(s: Screen, line: BufferLine) usize {
+    if line.source == NO_LINE {
+        return 0
+    }
+    let cells: []Cell = s.cells(line.source -% s.history)
+    var end: usize = cells.len()
+    for end > 0 && cells[end - 1].is_empty() {
+        end -= 1
+    }
+    if end > 0 && cells[end - 1].is_wide() {
+        return end + 1
+    }
+    return end
+}
+
+// The columns of line `i` that are text of a line that ends before `end`. The last column doesn't
+// count if it is empty because the next line starts with a wide character.
+fn (r: Reflow).text_width(s: Screen, i: usize, end: usize) usize {
+    if i + 1 == end {
+        return r.trimmed(s, r.lines[i])
+    }
+    let last: Cell = r.cell(s, r.lines[i], s.columns - 1)
+    let is_blank: bool = last.is_empty() && !last.is_second_half()
+    if is_blank && r.cell(s, r.lines[i + 1], 0).is_wide() {
+        return s.columns - 1
+    }
+    return s.columns
+}
+
+// A new row, not yet in `lines`.
+fn (r: mut Reflow)->made(is_wrapped: bool) BufferLine {
+    return BufferLine{
+        is_made: true,
+        is_wrapped: is_wrapped,
+        row: Row{ slot: r.screen->new_slot(), .. },
+        ..
+    }
+}
+
+fn (r: mut Reflow)->set(line: mut BufferLine, x: usize, cell: Cell) {
+    let slot: usize = usize(line.row.slot)
+    r.screen.pages[slot >> 16][(slot & 0xFFFF) + x] = cell
+    line.row.used = u16(max(usize(line.row.used), x + 1))
+    if cell.is_wide() {
+        line.row.flags |= HAS_WIDE
+    }
+}
+
+fn (r: mut Reflow)->widen(s: Screen, columns: usize, has_cursor_line: bool) {
+    let cursor: usize = r.base + r.y
+    var kept = List<BufferLine>.new()
+    var removed: usize = 0
+    var from: usize = 0
+    for from < r.lines.len() {
+        var end: usize = from + 1
+        for end < r.lines.len() && r.lines[end].is_wrapped {
+            end += 1
+        }
+        if end == from + 1 || (!has_cursor_line && cursor >= from && cursor < end) {
+            kept->append(r.lines[from..<end])
+            from = end
+            continue
+        }
+        // The rows as wide as the screen that the text now takes.
+        var rows = List<BufferLine>.new()
+        var row: BufferLine = r->made(r.lines[from].is_wrapped)
+        var x: usize = 0
+        for i in from..<end {
+            for column in 0..<r.text_width(s, i, end) {
+                let cell: Cell = r.cell(s, r.lines[i], column)
+                if x == columns || (x + 1 == columns && cell.is_wide()) {
+                    rows->push(row)
+                    row = r->made(true)
+                    x = 0
+                }
+                r->set(mut row, x, cell)
+                x += 1
+            }
+        }
+        if x > 0 || rows.len() == 0 {
+            rows->push(row)
+        }
+        // Rows at the end without a character go too, but the first.
+        for rows.len() > 1 && r.is_blank(rows[rows.len() - 1]) {
+            rows->pop()
+        }
+        let fewer: usize = end - from - min(rows.len(), end - from)
+        if fewer > 0 {
+            r.changes->append([i32(from + rows.len() - removed), -i32(fewer)])
+            removed += fewer
+        }
+        kept->append(own rows)
+        from = end
+    }
+    r.lines = own kept
+    for _ in 0..<removed {
+        if r.base > 0 {
+            r.base -= 1
+            continue
+        }
+        r.y -= min(r.y, 1)
+        if r.lines.len() < r.screen.height {
+            r.lines->push(BufferLine{ .. })
+        }
+    }
+    r.saved -= min(r.saved, removed)
+}
+
+fn (r: Reflow).is_blank(line: BufferLine) bool {
+    let slot: usize = usize(line.row.slot)
+    let start: usize = slot & 0xFFFF
+    for cell in r.screen.pages[slot >> 16][start..<(start + usize(line.row.used))] {
+        if !cell.is_empty() {
+            return false
+        }
+    }
+    return true
+}
+
+fn (r: mut Reflow)->narrow(s: Screen, columns: usize, has_cursor_line: bool) {
+    var insertions = List<Insertion>.new()
+    var inserted: usize = 0
+    var next: usize = r.lines.len()
+    for next > 0 {
+        next -= 1
+        if next >= r.lines.len() {
+            // Taken off the end for rows put in below.
+            continue
+        }
+        let end: usize = next + 1
+        if !r.lines[next].is_wrapped && r.trimmed(s, r.lines[next]) <= columns {
+            continue
+        }
+        for next > 0 && r.lines[next].is_wrapped {
+            next -= 1
+        }
+        let cursor: usize = r.base + r.y
+        if !has_cursor_line && cursor >= next && cursor < end {
+            continue
+        }
+        let more: usize = r->wrap(s, next, end, columns, mut insertions, inserted)
+        if more == 0 {
+            continue
+        }
+        inserted += more
+        var gone: usize = 0
+        if r.base == 0 && r.y + 1 != r.lines.len() {
+            gone = r.y + more - min(r.y + more, r.most)
+        } else {
+            gone = r.lines.len() + more - min(r.lines.len() + more, r.most)
+        }
+        for _ in min(gone, more)..<more {
+            if r.base == 0 && r.y + 1 < r.screen.height {
+                r.y += 1
+                r.lines->pop()
+            } else if (
+                r.base == 0 || r.base + r.screen.height < min(r.most, r.lines.len() + inserted)
+            ) {
+                r.base += 1
+            }
+        }
+        r.saved = min(r.saved + more, r.base + r.screen.height - 1)
+    }
+    if inserted > 0 {
+        r->insert(insertions, inserted)
+    }
+}
+
+// Wraps the lines from `from` up to `end` again, which are one. Returns how many rows more it
+// takes; those are added to `insertions`.
+fn (r: mut Reflow)->wrap(
+    s: Screen,
+    from: usize,
+    end: usize,
+    columns: usize,
+    insertions: mut List<Insertion>,
+    inserted: usize,
+) usize {
+    let last: BufferLine = r.lines[end - 1]
+    var rows = List<BufferLine>.new()
+    var row: BufferLine = r->made(r.lines[from].is_wrapped)
+    var x: usize = 0
+    for i in from..<end {
+        for column in 0..<r.text_width(s, i, end) {
+            let cell: Cell = r.cell(s, r.lines[i], column)
+            if x == columns || (x + 1 == columns && cell.is_wide()) {
+                rows->push(row)
+                row = r->made(true)
+                x = 0
+            }
+            r->set(mut row, x, cell)
+            x += 1
+        }
+    }
+    if x == 0 {
+        // No text: the lines stay as they are.
+        return 0
+    }
+    if rows.len() + 1 == end - from {
+        // The last row is still the last line, and keeps the colours behind its text.
+        for column in (x + 1)..<columns {
+            let cell: Cell = r.cell(s, last, column)
+            if cell.bits != 0 {
+                r->set(mut row, column, cell)
+            }
+        }
+    }
+    rows->push(row)
+    let count: usize = min(rows.len(), end - from)
+    for i in 0..<count {
+        r.lines[from + i] = rows[i]
+    }
+    if rows.len() == count {
+        return 0
+    }
+    let more: usize = rows.len() - count
+    insertions->push(
+        Insertion{ start: end + inserted, lines: List<BufferLine>.from(rows[count..]) },
+    )
+    return more
+}
+
+// Puts the rows of `insertions`, the lowest first, where they belong, and lets the oldest lines go
+// that are too many.
+fn (r: mut Reflow)->insert(insertions: List<Insertion>, inserted: usize) {
+    let before: usize = r.lines.len()
+    var backwards = List<BufferLine>.new()
+    var events = List<i32>.new()
+    var left: usize = before
+    var done: usize = 0
+    var n: usize = 0
+    for backwards.len() < r.most && (left > 0 || n < insertions.len()) {
+        // `start` counts the rows put in below it before it was found.
+        if n < insertions.len() && insertions[n].start >= left + done {
+            for line in insertions[n].lines.reversed() {
+                backwards->push(line)
+            }
+            events->append([i32(left), i32(insertions[n].lines.len())])
+            done += insertions[n].lines.len()
+            n += 1
+            continue
+        }
+        left -= 1
+        backwards->push(r.lines[left])
+    }
+    if backwards.len() > r.most {
+        backwards->keep_first(r.most)
+    }
+    backwards->reverse()
+    r.lines = own backwards
+    var above: usize = 0
+    var i: usize = events.len()
+    for i > 0 {
+        i -= 2
+        r.changes->append([events[i] + i32(above), events[i + 1]])
+        above += usize(events[i + 1])
+    }
+    if before + inserted > r.most {
+        r.changes->append([-1, i32(before + inserted - r.most)])
+        r.gone += before + inserted - r.most
+    }
+}
+
+// Makes the screen of the lines.
+fn (r: mut Reflow)->finish(s: mut Screen, columns: usize, height: usize, x: usize) List<i32> {
+    var ring: usize = MIN_RING
+    for ring < r.base + height {
+        ring *= 2
+    }
+    // The oldest line keeps its number, or those that went are counted.
+    let top: usize = s.head - s.history + r.gone + r.base
+    var rows = List<Row>.filled(ring, Row{ slot: 0, .. })
+    for i in 0..<r.lines.len() {
+        var line: BufferLine = r.lines[i]
+        if !line.is_made {
+            let source: usize = line.source
+            let is_wrapped: bool = line.is_wrapped
+            line = r->made(is_wrapped)
+            if source != NO_LINE {
+                let cells: []Cell = s.cells(source -% s.history)
+                let count: usize = min(cells.len(), columns)
+                let slot: usize = usize(line.row.slot)
+                let start: usize = slot & 0xFFFF
+                r.screen.pages[slot >> 16][start..<(start + count)] = cells[..<count]
+                line.row.used = u16(count)
+                line.row.flags = s.row(source -% s.history).flags & HAS_WIDE
+            }
+        }
+        if line.is_wrapped {
+            line.row.flags |= CONTINUES
+        }
+        if i + 1 < r.lines.len() && r.lines[i + 1].is_wrapped {
+            line.row.flags |= WRAPPED
+        }
+        rows[(top - r.base + i) & (ring - 1)] = line.row
+    }
+    r.screen.rows = own rows
+    r.screen.head = top
+    r.screen.held = r.base
+    r.screen.history = r.base
+    r.screen.saved = s.saved
+    r.screen.saved.y = r.saved
+    r.screen.saved.x = min(s.saved.x + usize(s.saved.is_wrapping), columns - 1)
+    r.screen.saved.is_wrapping = false
+    r.screen.keyboard = s.keyboard
+    r.screen->move_to(min(r.y, height - 1), min(x, columns - 1))
+    r.screen.shifts = s.shifts
+    if ABOVE_32_BITS == 0 && (r.screen.head & (ALTERNATE - 1)) >= ALTERNATE - MAX_SIDE {
+        r.screen->shift_lines()
+    }
+    r.screen.cleared = s.cleared
+    let changes: List<i32> = mem::replace(mut r.changes, List<i32>.new())
+    s.* = mem::replace(mut r.screen, Screen.empty(1, 1, 0))
+    return changes
+}
+
+// Resizes both screens. Also what a change of the scrollback's limit does, at the same size.
+fn (t: mut Terminal)->resize_as_xterm_js(columns: usize, rows: usize) {
+    let scrollback: usize = t.options.scrollback(columns, rows)
+    let main = Reflowing{
+        is_wrapping: t.js.reflow,
+        has_cursor_line: t.js.reflow_cursor,
+        adds_rows: t.js.windows_rows,
+    }
+    let alternate = Reflowing{
+        is_wrapping: false,
+        has_cursor_line: false,
+        adds_rows: main.adds_rows,
+    }
+    if t.on_alternate {
+        t.screen->resize_js(columns, rows, 0, alternate)
+        if t.other != null {
+            t.changes = t.other->resize_js(columns, rows, scrollback, main)
+        }
+    } else {
+        t.changes = t.screen->resize_js(columns, rows, scrollback, main)
+        if t.other != null {
+            t.other->resize_js(columns, rows, 0, alternate)
+        }
+    }
+    t->reset_margins()
+    // Stops go on from the last there is.
+    let had: usize = t.tabs.len()
+    if had < columns {
+        var stop: usize = had - 1
+        for stop > 0 && !t.tabs[stop] {
+            stop -= 1
+        }
+        for i in had..<columns {
+            t.tabs->push((i - stop) % t.js.tab_width == 0)
+        }
+    }
+    t->update_plain()
+}
+
+// What the last resize did to the lines of the main screen: see `Reflow.changes`.
+pub fn (t: Terminal).resize_changes() List<i32> {
+    return t.changes.clone()
+}

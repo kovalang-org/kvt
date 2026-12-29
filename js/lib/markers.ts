@@ -54,14 +54,22 @@ export class Markers {
             if (!shift || m.line < from || m.line >= end) m.dispose()
         }
     }
+    // Follows the lines as xterm.js's markers do: each change counts from the lines the one before it left.
     resize(cols: number, rows: number): void {
-        const lines = Uint32Array.from(this.list, m => this.core.rawLine(this.first + Math.max(m.line, 0)))
-        const moved = this.core.resize(cols, rows, lines)!
+        this.core.resize(cols, rows)
         this.rebase()
-        this.list.slice().forEach((m, i) => {
-            if (m.line < 0) return
-            m.line = moved[i] === 0xffff_ffff ? -1 : this.core.line(moved[i]) - this.first
-            if (m.line < 0) m.dispose()
-        })
+        const changes = this.core.resizeChanges()
+        for (let i = 0; i < changes.length; i += 2) {
+            const at = changes[i], count = changes[i + 1]
+            for (const m of this.list.slice()) {
+                if (at < 0) {
+                    m.line -= count
+                    if (m.line < 0) m.dispose()
+                } else if (m.line >= at) {
+                    if (count < 0 && m.line < at - count) m.dispose()
+                    else m.line += count
+                }
+            }
+        }
     }
 }

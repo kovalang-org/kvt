@@ -31,6 +31,7 @@ pub struct Terminal {
     options: Options,
     js: ScreenOptions = ScreenOptions{ .. },
     titles: List<String> = List<String>.new(),
+    changes: List<i32> = List<i32>.new(),
     // The one in use.
     screen: Screen,
     // The one not in use, null before the first switch to the alternate screen.

@@ -22,10 +22,7 @@ pub fn (t: mut Terminal)->set_screen_options(options: ScreenOptions, scrollback:
     }
     if scrollback != t.options.scrollback_lines {
         t.options.scrollback_lines = scrollback
-        let limit: usize = t.options.scrollback(t.columns(), t.rows())
-        let s: mut Screen = mut t->screen_with(0)
-        s.scrollback = limit
-        s.history = min(s.history, limit)
+        t->resize_as_xterm_js(t.columns(), t.rows())
     }
 }
 

@@ -141,15 +141,13 @@ export class Core {
     }
 
     markerSplice(): Int32Array { return this.lib.splice_rows(this.term) }
-    resize(cols: number, rows: number, lines?: Uint32Array): Uint32Array | undefined {
+    resizeChanges(): Int32Array { return this.lib.resize_changes(this.term) }
+    resize(cols: number, rows: number): void {
         checkSize(cols, rows)
-        let moved: Uint32Array | undefined
-        if (lines) moved = this.lib.resize_marked(this.term, cols, rows, lines)
-        else this.lib.resize(this.term, cols, rows)
+        this.lib.resize(this.term, cols, rows)
         this.cols = cols
         this.rows = rows
         this.changed()
-        return moved
     }
 
     // To be called after whatever may have changed the terminal. Nothing is read of it before it is asked for: most

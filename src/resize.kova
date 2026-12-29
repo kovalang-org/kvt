@@ -76,6 +76,10 @@ pub fn (t: mut Terminal)->resize_keeping(columns: usize, rows: usize, redrawn_fr
     if wide == t.screen.columns && high == t.screen.height {
         return moves
     }
+    if t.options.xterm_js {
+        t->resize_as_xterm_js(wide, high)
+        return moves
+    }
     let scrollback: usize = t.options.scrollback(wide, high)
     if t.on_alternate {
         moves.alternate = t.screen->resize(wide, high, 0, false, null, mut t.styles)

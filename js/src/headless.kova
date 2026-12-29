@@ -180,17 +180,8 @@ export js fn splice_rows(t: mut Term) List<i32> {
     return t.inner->take_splice()
 }
 
-export js fn resize_marked(t: mut Term, columns: usize, rows: usize, lines: []u32) List<u32> {
-    let moves: kvt::Moves = t.inner->resize_keeping(columns, rows, null)
-    var out = List<u32>.new()
-    for line in lines {
-        let point: kvt::Point = moves.point(kvt::Point{ line: usize(line), column: 0 })
-        if point.column == 0 {
-            out->push(u32(point.line))
-        } else {
-            // The line was joined onto the end of an earlier line.
-            out->push(u32.MAX)
-        }
-    }
-    return out
+// What the last resize did to the lines: pairs of an index and how many came or, negative, went;
+// index -1 is for those that went at the top.
+export js fn resize_changes(t: Term) List<i32> {
+    return t.inner.resize_changes()
 }
