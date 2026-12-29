@@ -13,8 +13,12 @@ export js fn input() Input {
     return Input{ hooks: kvt::Hooks.new(), .. }
 }
 
-export js fn watch_hook(q: mut Input, kind: u32, id: u32, enabled: bool) {
-    q.hooks->watch(kind, id, enabled)
+export js fn watch_hook(t: Term, q: mut Input, kind: u32, id: u32, enabled: bool) bool {
+    return q.hooks->watch_at(t.inner, kind, id, enabled)
+}
+
+export js fn joined(q: Input) bool {
+    return q.hooks.joined
 }
 
 export js fn watched(t: mut Term, q: mut Input, bytes: []u8, allow_surrogates: bool) u32 {

@@ -8,6 +8,7 @@ const OSC_HOOK: u32 = 4
 pub struct Hooks {
     watched: Set<u64> = Set<u64>.new(),
     short: usize = 0,
+    pub joined: bool = false,
     // 0 at the end of the input, 1 ESC, 2 CSI, 3 DCS, 4 OSC, 5 events (mask above bit 7).
     pub kind: u32 = 0,
     id: u32 = 0,
@@ -42,6 +43,54 @@ pub fn (h: mut Hooks)->watch(kind: u32, id: u32, enabled: bool) {
         h.watched->remove(key)
         h.short -= usize(kind <= CSI_HOOK)
     }
+}
+
+// The first short hook may arrive after the introducer. Seed its collector from the parser's
+// pending ESC or CSI instead of starting over at the next write.
+pub fn (h: mut Hooks)->watch_at(t: Terminal, kind: u32, id: u32, enabled: bool) bool {
+    let p: Parser = t.parser
+    if enabled && kind <= CSI_HOOK && h.short == 0 {
+        h->start()
+        if p.state == State.Control || p.state == State.ControlEnd {
+            h.collect = u32(p.prefix)
+            for i in 0..<min(p.count, MAX_PARAMETERS) {
+                if i != 0 {
+                    if p.is_after_colon(i) {
+                        h->parameter(':')
+                    } else {
+                        h->parameter(';')
+                    }
+                } else {
+                    h.params->push(0)
+                }
+                if (p.empties & (u32(1) << u32(i))) == 0 || !p.is_after_colon(i) {
+                    h.params[h.params.len() - 1] = u32(p.parameters[i])
+                }
+            }
+        }
+        if p.state == State.Escape || p.state == State.ControlEnd {
+            h.collect = (h.collect << 8) | u32(p.intermediate)
+        }
+    }
+    h->watch(kind, id, enabled)
+    // OSC selects a list at the semicolon, DCS at the final byte. Only a change to that list needs
+    // the length of the payload already delivered.
+    if p.state == State.Command && kind == OSC_HOOK {
+        let text: String = t.sequence()
+        let end: ?usize = text.index_of(";")
+        if end == null || u32.parse(text[..<end]) != id {
+            return false
+        }
+        h.offset = end + 1
+    } else if p.state == State.Device && kind == DCS_HOOK {
+        if h->dcs_header(t.sequence()) != id {
+            return false
+        }
+    } else {
+        return false
+    }
+    h.joined = true
+    return true
 }
 
 fn (h: mut Hooks)->start() {
@@ -216,7 +265,10 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
                         return i
                     }
                     t->finish_text(state)
+                    h.joined = false
                     h->start()
+                } else if t.parser.state != state || t.parser.text.len() == 0 {
+                    h.joined = false
                 }
             } else {
                 if h.short != 0 && h->short_sequence(state, byte) {
@@ -254,6 +306,7 @@ pub fn (t: mut Terminal)->resume_hook(h: mut Hooks, handled: bool) {
             }
         }
         OSC_HOOK, DCS_HOOK => {
+            h.joined = false
             if !handled {
                 if h.kind == OSC_HOOK {
                     t->finish_text(State.Command)

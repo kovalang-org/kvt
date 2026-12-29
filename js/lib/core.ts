@@ -99,9 +99,11 @@ export class Core {
         this.handlers?.dispose()
     }
     watchEvents = false
-    watchHook(kind: number, id: number, enabled: boolean): void {
-        this.lib.watch_hook(this.input, kind, id, enabled)
+    watchHook(kind: number, id: number, enabled: boolean): boolean {
+        return this.lib.watch_hook(this.term, this.input, kind, id, enabled)
     }
+    get joined(): boolean { return this.lib.joined(this.input) }
+    payload(): string { return payloadText(this.lib.payload(this.term, this.input)) }
     selectUnicode(version: number): void { this.lib.unicode(this.term, version) }
     wcwidth(code: number): number { return this.lib.wcwidth6(code) }
     kvtWidth(text: string): number { return this.lib.kvt_width(text) }
@@ -177,7 +179,7 @@ export class Core {
         while (kind) {
             if (kind >= 256) this.onEvents?.(kind >>> 8)
             const handled = kind >= 256 || this.parser.dispatch(kind, this.lib.header(this.input),
-                kind >= 3 ? payloadText(this.lib.payload(this.term, this.input)) : '')
+                kind >= 3 ? this.payload() : '')
             if (handled instanceof Promise) return handled
             kind = this.lib.resume(this.term, this.input, handled)
             this.changed()

@@ -3,6 +3,8 @@ import type { IFunctionIdentifier, IParser, IDisposable } from '@xterm/headless'
 import type { Core } from './core.ts'
 
 const ESC = 1, CSI = 2, DCS = 3, OSC = 4
+// InputHandler already owns lists for these identifiers before the first user hook.
+const builtins = new Set([0, 1, 2, 4, 8, 10, 11, 12, 104, 110, 111, 112])
 const LIMIT = 10_000_000 // UTF-16 code units, not bytes
 
 type Result = boolean | Promise<boolean>
@@ -50,10 +52,18 @@ export class Parser implements IParser {
     private core: Core
     private handlers = new Map<number, Handler[]>()
     constructor(core: Core) { this.core = core }
-    get active(): boolean { return this.handlers.size !== 0 }
+    // xterm.js selects a live list at the end of the header. An empty list is
+    // still live after disposing its last handler, unlike an absent list.
+    private joined?: { active: boolean }
+    get active(): boolean { return this.handlers.size !== 0 || !!this.currentList() }
+    private currentList() {
+        if (this.joined && !this.core.joined) this.joined = undefined
+        return this.joined
+    }
 
     dispose(): void {
         this.handlers.clear()
+        this.joined = undefined
     }
 
     registerCsiHandler(id: IFunctionIdentifier, callback: (params: Params) => Result): IDisposable {
@@ -82,10 +92,19 @@ export class Parser implements IParser {
         if (id !== (id >>> 0)) return { dispose() {} }
         const key = kind * 0x100000000 + id
         let list = this.handlers.get(key)
-        if (!list) {
-            this.handlers.set(key, list = [])
-            this.core.watchHook(kind, id, true)
+        const current = this.currentList()
+        if (this.core.watchHook(kind, id, true)) {
+            const joined = this.joined = current ?? {
+                active: !!list || (kind === OSC ? builtins.has(id) : id === 0x2471) // DCS $q
+            }
+            const offset = joined.active ? this.core.payload().length : 0
+            const handler = callback
+            callback = (header, data) => {
+                if (this.currentList() !== joined) return handler(header, data)
+                return joined.active && handler(Uint32Array.of(id, 0), data.slice(offset))
+            }
         }
+        if (!list) this.handlers.set(key, list = [])
         list.push(callback)
         return { dispose: () => {
             const at = list.indexOf(callback)
@@ -93,7 +112,8 @@ export class Parser implements IParser {
             list.splice(at, 1)
             if (!list.length && this.handlers.get(key) === list) {
                 this.handlers.delete(key)
-                this.core.watchHook(kind, id, false)
+                const current = this.currentList()
+                if (this.core.watchHook(kind, id, false)) this.joined = current ?? { active: true }
             }
         } }
     }

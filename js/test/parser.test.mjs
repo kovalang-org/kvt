@@ -289,3 +289,41 @@ for (const Term of [xterm.Terminal, Terminal]) {
         t.dispose()
     })
 }
+
+for (const Term of [xterm.Terminal, Terminal]) {
+    const name = Term === Terminal ? 'kvt' : 'xterm.js'
+    for (const [kind, id, before, after, full, late] of [
+        ['Esc', { intermediates: '(', final: 'Z' }, '\x1b(', 'Z', [], []],
+        ['Csi', { prefix: '?', final: 'z' }, '\x1b[?42:1:;2', '3z', [[42, [1, -1], 23]], [[42, [1, -1], 23]]],
+        ['Osc', 77, '\x1b]77;ab', 'cd\x07', ['abcd'], ['cd']],
+        ['Dcs', { final: 'q' }, '\x1bP42qab', 'cd\x1b\\', ['abcd', [42]], ['cd', [0]]]
+    ]) {
+        test(`${name}: register and dispose ${kind} handlers midway through a sequence`, async () => {
+            for (const action of ['first', 'add', 'remove', 'replace']) {
+                const t = new Term({ allowProposedApi: true }), calls = []
+                const add = () => t.parser[`register${kind}Handler`](id, (...args) => { calls.push(args); return false })
+                const first = action === 'first' ? undefined : add()
+                await write(t, before)
+                if (action === 'remove' || action === 'replace') first.dispose()
+                if (action !== 'remove') add()
+                await write(t, after)
+                const absent = action === 'first' && (kind === 'Osc' || kind === 'Dcs')
+                assert.deepEqual(calls, action === 'remove' || absent ? [] : action === 'add' ? [late, full] : [late], action)
+                calls.length = 0
+                await write(t, before + after)
+                assert.deepEqual(calls, action === 'remove' ? [] : action === 'add' ? [full, full] : [full], action)
+                t.dispose()
+            }
+        })
+    }
+    test(`${name}: built-in OSC lists are live; DCS before its final has no list yet`, async () => {
+        const t = new Term({ allowProposedApi: true }), calls = []
+        await write(t, '\x1b]2;🦊')
+        t.parser.registerOscHandler(2, s => { calls.push(s); return true })
+        await write(t, 'tail\x07\x1bP42')
+        t.parser.registerDcsHandler({ final: 'q' }, (s, p) => { calls.push(s, p); return true })
+        await write(t, 'qall\x1b\\')
+        assert.deepEqual(calls, ['tail', 'all', [42]])
+        t.dispose()
+    })
+}
