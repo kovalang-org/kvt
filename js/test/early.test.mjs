@@ -42,3 +42,17 @@ test('links have the same markers whether or not output waits', async () => {
         assert.deepEqual(await probe(Early), await probe(Terminal), name)
     }
 })
+
+test('a link that was skipped does not change what the next one gets', async () => {
+    const { Terminal: Early } = createRequire(import.meta.url)('../kova-out/early.cjs')
+    const lines = 'line\r\n'.repeat(100)
+    async function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true, cols: 20, rows: 5, scrollback: 7 })
+        const write = text => new Promise(done => t.write(text, done))
+        await write(lines + '\x1b]8;;a\x07q\x1b]8;;\x07\x1b[m\r\n' + lines)
+        t.resize(25, 6)
+        await write('\x1b]8;;b\x07k\x1b[?1049hx')
+        return t.markers.map(m => m.line)
+    }
+    assert.deepEqual(await probe(Early), await probe(Terminal))
+})

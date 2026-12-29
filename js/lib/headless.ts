@@ -338,7 +338,6 @@ export class Terminal implements ITerminal {
     #readLinks(): void {
         const data = this.#core.linkMarks()
         if (!data.length) return
-        if (!(this.#mask & 1024)) this.#watch(1024, true)
         const links = this.#links ??= new Links(this.#core)
         const cursor = this.#core.top - this.#core.oldest + this.#core.cursorY
         for (let i = 0; i < data.length; i += 4) {
@@ -346,7 +345,10 @@ export class Terminal implements ITerminal {
             if (!data[i + 1]) links.open(key)
             if (data[i] === 0xffffffff) continue
             const line = this.#core.line(data[i]) - this.#core.oldest
-            if (line >= 0) links.mark(line, () => this.#addMarker(line - cursor))
+            if (line < 0) continue
+            // Not for links that are gone: whether those were read at all depends on when somebody looked.
+            if (!(this.#mask & 1024)) this.#watch(1024, true)
+            links.mark(line, () => this.#addMarker(line - cursor))
         }
         links.finish()
     }
