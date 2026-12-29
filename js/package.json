@@ -11,6 +11,7 @@
   "keywords": ["terminal", "terminal-emulator", "xterm", "headless", "webassembly", "kvt"],
   "engines": { "node": ">=19" },
   "license": "MIT",
+  "sideEffects": false,
   "main": "dist/headless.cjs",
   "module": "dist/headless.mjs",
   "types": "dist/headless.d.ts",
