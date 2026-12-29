@@ -111,10 +111,14 @@ function snapshot(term, props) {
 // A write runs in a later timer. A thrown parser error never reaches the
 // callback. Associate just that timer with the pending write, not the harness.
 const writing = new AsyncLocalStorage()
+const noCallback = 'no callback'
 function write(term, method, args) {
     return new Promise((resolve, reject) => {
         const pending = { reject }
+        // After dispose() a callback may never come.
+        const late = setTimeout(reject, 3000, noCallback)
         writing.run(pending, () => term[method](...args, () => {
+            clearTimeout(late)
             pending.reject = undefined
             resolve()
         }))
@@ -296,8 +300,10 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         for (const [index, op] of ops.entries()) {
             if (Array.isArray(op) && op[0] in xterm.Terminal.prototype && !available(op[0])) continue
             const [left, right] = await Promise.allSettled([a.apply(reference[index]), b.apply(op)])
-            if (right.status === 'rejected') return { key: 'kvt crashes', actual: String(right.reason) }
-            if (left.status === 'rejected') return { key: 'xterm.js crashes', expected: String(left.reason) }
+            const silent = [left, right].filter(result => result.reason === noCallback).length
+            if (silent === 1) check('callback', left.reason, right.reason)
+            if (right.status === 'rejected' && silent !== 2) return { key: 'kvt crashes', actual: String(right.reason) }
+            if (left.status === 'rejected' && silent !== 2) return { key: 'xterm.js crashes', expected: String(left.reason) }
             if (b.side.crash) return { key: 'kvt crashes', actual: String(b.side.crash) }
             if (a.side.crash) return { key: 'xterm.js crashes', expected: String(a.side.crash) }
             if (quiet && index < ops.length - 1) continue
