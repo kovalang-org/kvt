@@ -382,6 +382,34 @@ fn expect_same(got: String, want: String, round: usize, input: String) {
     }
 }
 
+// With pictures nothing waits. A line that is skipped gets no number, and a picture taller than the
+// screen would still seem to be there.
+test "a picture that all scrolled past is gone" {
+    var options = KvtOptions{
+        columns: 10,
+        rows: 3,
+        scrollback_lines: 2,
+        scrollback_bytes: 0,
+        sequence_bytes: 0,
+        flags: 0,
+        image_bytes: 1_000_000,
+    }
+    let made: ?Kvt = kvt_new(ptr::of(mut options), 4 * OPTIONS_WORDS)
+    if made == null {
+        panic("no terminal")
+    }
+    var t: Kvt = own made
+    lock mut t.deferred {
+        t.deferred->raw_wait_early()
+    }
+    kvt_feed(mut t, "\x1B_Ga=T,C=1,i=1,s=1,v=1,c=2,r=500;AAAAAA==\x1B\\")
+    testing::expect(kvt_pictures(t, 0, 3, null, 0) == 1)
+    kvt_feed(mut t, "a line that wraps\r\n".repeat(1_000))
+    let s: KvtState = t.state_of()
+    testing::expect(s.top_line == 1_998)
+    testing::expect(kvt_pictures(t, s.oldest_line, 5, null, 0) == 0)
+}
+
 // Each function asks first, while the last lines still wait to be read.
 test "what asks for a line far above the screen gets it" {
     let input = "\x1B]133;A\x07$ \x1B]133;B\x07ls\r\n\x1B]133;C\x07\x1B]8;;http://a/\x07\u{4E8C}\x1B]8;;\x07\r\n\x1B]133;D;3\x07\x1B]133;A\x07$ ${"plain text\r\n".repeat(5_000)}"
