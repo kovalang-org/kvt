@@ -4,7 +4,7 @@ import kvt
 import kvt::width
 
 pub struct Term {
-    inner: kvt::Terminal,
+    inner: kvt::Deferred,
     // What `look` finds, which JavaScript reads where it lies: a call that returns a list costs
     // more than all else here. Never made longer.
     seen: List<usize>,
@@ -24,23 +24,30 @@ const LINES: usize = 32
 
 export js fn open(columns: usize, rows: usize, scrollback: usize) Term {
     return Term{
-        inner: kvt::Terminal.new(
-            kvt::Options{
-                columns: columns,
-                rows: rows,
-                scrollback_lines: scrollback,
-                // A line limit alone, including after resize and changes to scrollback.
-                scrollback_bytes: usize.MAX,
-                // A hook accepts 10 million UTF-16 units, plus the OSC or DCS header.
-                sequence_bytes: 30_001_024,
-                xterm_js: true,
-                unicode: kvt::Unicode.V6,
-                ..
-            },
+        inner: kvt::Deferred.new(
+            kvt::Terminal.new(
+                kvt::Options{
+                    columns: columns,
+                    rows: rows,
+                    scrollback_lines: scrollback,
+                    // A line limit alone, including after resize and changes to scrollback.
+                    scrollback_bytes: usize.MAX,
+                    // A hook accepts 10 million UTF-16 units, plus the OSC or DCS header.
+                    sequence_bytes: 30_001_024,
+                    xterm_js: true,
+                    unicode: kvt::Unicode.V6,
+                    ..
+                },
+            ),
         ),
         seen: List<usize>.filled(STATE + 2 * LINES, 0),
         short: List<u8>.filled(SHORT, 0),
     }
+}
+
+// For tests: `kvt::Deferred.raw_wait_early`.
+export js fn wait_early(t: mut Term) {
+    t.inner->raw_wait_early()
 }
 
 export js fn seen(t: Term) usize {
@@ -66,84 +73,87 @@ export js fn feed_text(t: mut Term, text: String) {
 }
 
 export js fn resize(t: mut Term, columns: usize, rows: usize) {
-    t.inner->resize(columns, rows)
+    t.inner->read()->resize(columns, rows)
 }
 
 // The line at the top of what the user looks at in the main screen's buffer: a resize moves it.
 export js fn set_view(t: mut Term, line: usize) {
-    t.inner.view = line
+    t.inner->read().view = line
 }
 
-export js fn view(t: Term) usize {
-    return t.inner.view
+export js fn view(t: mut Term) usize {
+    return t.inner->read().view
 }
 
 // Writes to `Term.seen` the oldest line, the screen's top line, the cursor's row and column,
 // whether the alternate screen is on, the number of styles, of sweeps, and of line shifts on each
 // screen.
 export js fn look(t: mut Term) {
-    let cursor: kvt::Cursor = t.inner.cursor()
-    let top: usize = t.inner.top_line()
-    t.seen[0] = t.inner.oldest_line()
+    let terminal: kvt::Terminal = t.inner->read()
+    let cursor: kvt::Cursor = terminal.cursor()
+    let top: usize = terminal.top_line()
+    t.seen[0] = terminal.oldest_line()
     t.seen[1] = top
     t.seen[2] = cursor.at.line - top
-    t.seen[3] = t.inner.raw_cursor_x()
+    t.seen[3] = terminal.raw_cursor_x()
     t.seen[4] = usize(top >= kvt::ALTERNATE)
-    t.seen[5] = t.inner.raw_styles()
-    t.seen[6] = usize(t.inner.raw_sweeps())
-    t.seen[7] = usize(t.inner.line_shifts(false))
-    t.seen[8] = usize(t.inner.line_shifts(true))
+    t.seen[5] = terminal.raw_styles()
+    t.seen[6] = usize(terminal.raw_sweeps())
+    t.seen[7] = usize(terminal.line_shifts(false))
+    t.seen[8] = usize(terminal.line_shifts(true))
 }
 
 // Then, for the lines from `first` on, where their cells are and how many: `Terminal.raw_lines`.
 export js fn look_at_lines(t: mut Term, first: usize) {
-    t.inner->raw_lines(first, mut t.seen[STATE..])
+    t.inner->read()->raw_lines(first, mut t.seen[STATE..])
 }
 
-export js fn scroll_region(t: Term) List<u32> {
-    return t.inner.raw_scroll_region()
+export js fn scroll_region(t: mut Term) List<u32> {
+    return t.inner->read().raw_scroll_region()
 }
 
 export js fn pen(t: mut Term) u32 {
-    return t.inner->raw_pen()
+    return t.inner->read()->raw_pen()
 }
 
 // Four numbers for each style from number `first` on: those of `kvt::Style`.
-export js fn styles(t: Term, first: usize) List<u32> {
+export js fn styles(t: mut Term, first: usize) List<u32> {
+    let terminal: kvt::Terminal = t.inner->read()
     var out = List<u32>.new()
-    for number in first..<t.inner.raw_styles() {
-        let style: kvt::Style = t.inner.raw_style(number)
+    for number in first..<terminal.raw_styles() {
+        let style: kvt::Style = terminal.raw_style(number)
         out->append([style.fg, style.bg, style.line, style.attrs])
     }
     return out
 }
 
-export js fn inactive(t: Term) List<u32> {
-    return t.inner.raw_inactive()
+export js fn inactive(t: mut Term) List<u32> {
+    return t.inner->read().raw_inactive()
 }
 
-export js fn wrapped(t: Term, line: usize) bool {
-    return t.inner.raw_continuation(line)
+export js fn wrapped(t: mut Term, line: usize) bool {
+    return t.inner->read().raw_continuation(line)
 }
 
-export js fn cluster(t: Term, line: usize, x: usize) List<u32> {
-    let row: []kvt::Cell = t.inner.cells(line)
+export js fn cluster(t: mut Term, line: usize, x: usize) List<u32> {
+    let terminal: kvt::Terminal = t.inner->read()
+    let row: []kvt::Cell = terminal.cells(line)
     if x < row.len() {
-        return t.inner.raw_cluster(row[x])
+        return terminal.raw_cluster(row[x])
     }
     return List<u32>.new()
 }
 
 export js fn clear(t: mut Term) {
-    t.inner->clear()
+    t.inner->read()->clear()
 }
 
 export js fn reset(t: mut Term) {
-    t.inner->reset()
+    t.inner->read()->reset()
 }
 
-export js fn reset_size(t: Term) u32 {
-    return t.inner.reset_size
+export js fn reset_size(t: mut Term) u32 {
+    return t.inner->read().reset_size
 }
 
 // The application may mutate the same windowOptions object between two queries.
@@ -165,7 +175,7 @@ export js fn screen_options(
     cursor_style: u32,
     term_type: u32,
 ) {
-    t.inner->set_screen_options(
+    t.inner->read()->set_screen_options(
         kvt::ScreenOptions{
             infer_wrap: infer_wrap,
             windows_rows: windows_rows,
@@ -185,34 +195,34 @@ export js fn screen_options(
 }
 
 export js fn watch(t: mut Term, mask: u32) {
-    t.inner->watch(mask)
+    t.inner->read()->watch(mask)
 }
 
 export js fn notification(t: mut Term) List<u8> {
-    let text: String = t.inner->take_notification()
+    let text: String = t.inner->read()->take_notification()
     return List<u8>.from(text.bytes())
 }
 
 export js fn option_modes(t: mut Term) u32 {
-    let changed: u32 = t.inner.changed_modes
-    t.inner.changed_modes = 0
-    return (changed << 16) | (t.inner.raw_modes() & changed)
+    let changed: u32 = t.inner->read().changed_modes
+    t.inner->read().changed_modes = 0
+    return (changed << 16) | (t.inner->read().raw_modes() & changed)
 }
 
-export js fn cursor_shape(t: Term) u32 {
-    return t.inner.raw_cursor_shape()
+export js fn cursor_shape(t: mut Term) u32 {
+    return t.inner->read().raw_cursor_shape()
 }
 
-export js fn modes(t: Term) u32 {
-    return t.inner.raw_modes()
+export js fn modes(t: mut Term) u32 {
+    return t.inner->read().raw_modes()
 }
 
 export js fn unicode(t: mut Term, version: u32) {
     match version {
-        0 => t.inner->set_unicode(kvt::Unicode.Kvt)
-        6 => t.inner->set_unicode(kvt::Unicode.V6)
-        11 => t.inner->set_unicode(kvt::Unicode.V11)
-        _ => t.inner->set_unicode(kvt::Unicode.Provider{ properties: properties })
+        0 => t.inner->read()->set_unicode(kvt::Unicode.Kvt)
+        6 => t.inner->read()->set_unicode(kvt::Unicode.V6)
+        11 => t.inner->read()->set_unicode(kvt::Unicode.V11)
+        _ => t.inner->read()->set_unicode(kvt::Unicode.Provider{ properties: properties })
     }
 }
 
@@ -229,15 +239,15 @@ export js fn kvt_width(text: String) usize {
 }
 
 export js fn splice_rows(t: mut Term) List<i32> {
-    return t.inner->take_splice()
+    return t.inner->read()->take_splice()
 }
 
 // What the last resize did to the lines: pairs of an index and how many came or, negative, went;
 // index -1 is for those that went at the top.
-export js fn resize_changes(t: Term) List<i32> {
-    return t.inner.resize_changes()
+export js fn resize_changes(t: mut Term) List<i32> {
+    return t.inner->read().resize_changes()
 }
 
 export js fn link_marks(t: mut Term) List<u32> {
-    return t.inner->take_link_marks()
+    return t.inner->read()->take_link_marks()
 }

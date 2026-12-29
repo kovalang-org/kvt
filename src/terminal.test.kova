@@ -85,7 +85,7 @@ fn (t: Terminal).append_line(s: Screen, y: usize, out: mut String) {
 }
 
 fn (t: Terminal).style_state(style: Style) String {
-    let link: usize = usize(style.attrs >> LINK_SHIFT)
+    let link: usize = usize((style.attrs & LINK) >> LINK_SHIFT)
     var address = ""
     if link != 0 {
         address->append(t.styles.links[link - 1])

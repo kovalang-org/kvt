@@ -13,8 +13,8 @@ export js fn input() Input {
     return Input{ hooks: kvt::Hooks.new(), .. }
 }
 
-export js fn watch_hook(t: Term, q: mut Input, kind: u32, id: u32, enabled: bool) bool {
-    return q.hooks->watch_at(t.inner, kind, id, enabled)
+export js fn watch_hook(t: mut Term, q: mut Input, kind: u32, id: u32, enabled: bool) bool {
+    return q.hooks->watch_at(t.inner->read(), kind, id, enabled)
 }
 
 export js fn joined(q: Input) bool {
@@ -42,7 +42,7 @@ export js fn watched(t: mut Term, q: mut Input, bytes: []u8, allow_surrogates: b
 
 fn (t: mut Term)->observe(q: mut Input, bytes: []u8, allow_surrogates: bool) u32 {
     t.inner->raw_allow_surrogates(allow_surrogates)
-    let n: usize = t.inner->feed_to_hook(bytes, mut q.hooks)
+    let n: usize = t.inner->read()->feed_to_hook(bytes, mut q.hooks)
     if q.hooks.kind != 0 {
         q.rest->clear()
         q.rest->append(bytes[n..])
@@ -56,8 +56,8 @@ export js fn watched_text(t: mut Term, q: mut Input, text: String) u32 {
 }
 
 export js fn resume(t: mut Term, q: mut Input, handled: bool) u32 {
-    t.inner->resume_hook(mut q.hooks, handled)
-    q.at += t.inner->feed_to_hook(q.rest[q.at..], mut q.hooks)
+    t.inner->read()->resume_hook(mut q.hooks, handled)
+    q.at += t.inner->read()->feed_to_hook(q.rest[q.at..], mut q.hooks)
     if q.hooks.kind == 0 {
         q.rest->clear()
     }
@@ -68,6 +68,6 @@ export js fn header(q: Input) List<u32> {
     return q.hooks.header()
 }
 
-export js fn payload(t: Term, q: Input) List<u8> {
-    return List<u8>.from(t.inner.hook_payload(q.hooks).bytes())
+export js fn payload(t: mut Term, q: Input) List<u8> {
+    return List<u8>.from(t.inner->read().hook_payload(q.hooks).bytes())
 }

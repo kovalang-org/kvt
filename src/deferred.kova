@@ -1,0 +1,700 @@
+// A terminal that reads what the program wrote when somebody looks. Most output scrolls away
+// unseen: what can no longer be found on the screen or in the scrollback by then is never read.
+//
+// Only what changes no more than the cells and the pen waits. Everything else, such as a query or a
+// title, is read at once, after what waits before it.
+//
+// Waiting only pays if much is skipped, and nobody says beforehand whether they will look at the
+// scrollback. So all is read at once until as many rows as nobody can find again have scrolled away
+// since the last look. It ends when looks come often, or skip little.
+import kvt::scan
+import std::math
+
+// `waiting` is the most bytes that wait: reading them takes some milliseconds. `least_waiting` as
+// many as are worth scanning for.
+struct Limits {
+    waiting: usize = 2_097_152,
+    least_waiting: usize = 262_144,
+    // Bytes are scanned in pieces of this many, with one `Cut` for each.
+    piece: usize = 4096,
+    // Lines wait after so many rows have scrolled away unseen, or as many as `skip` needs if that
+    // is less.
+    unseen: usize = usize.MAX,
+    // Whether to make sure of what the comments say can't happen.
+    is_checked: bool = false,
+}
+
+// The lines that are skipped get no numbers, so those after them have lower ones than if all had
+// been read. But numbers never go down, and none is given to another line.
+pub struct Deferred {
+    terminal: Terminal,
+    limits: Limits = Limits{ .. },
+    waiting: List<u8> = List<u8>.new(),
+    rows: Rows = Rows{ cuts: List<Cut>.new(), .. },
+    // Where `scan` is, up to which place `waiting` is scanned, and whether that is in an OSC 8.
+    state: scan::State = scan::State{ .. },
+    scanned: usize = 0,
+    is_in_link: bool = false,
+    now: Cut = Cut{ .. },
+    next_cut: usize = 0,
+    last_escape: usize = 0,
+    // At so many bytes what can be skipped is dropped. See `room`.
+    full: usize = 0,
+    // What `full` can grow to.
+    most: usize = 0,
+    // The number of the screen's top line at the last look, or when waiting last didn't pay.
+    seen_top: usize = 0,
+    // Whether some of what waits was dropped since it began. If nothing was, and less than half can
+    // be skipped in the end, it takes twice as many rows until lines wait again, up to 8 times as
+    // many.
+    has_dropped: bool = false,
+    patience: usize = 1,
+}
+
+// A place in `waiting` before the CR LF of a line, and what is known there.
+struct Cut {
+    at: usize = 0,
+    row: i64 = 0,
+    // Where the last SGR 0 ends, and one past where the last OSC 8 starts; 0 if there is none.
+    reset: usize = 0,
+    link: usize = 0,
+}
+
+// The cursor's row in `waiting` up to where it is scanned, counted from the screen's first at the
+// start: a line feed goes one down, a sequence as far up as it may. What takes the cursor further
+// down, as CUD and text that wraps, isn't counted. So each step takes the real cursor down at least
+// as far as `now`, or up at most as far, and it is never above `now`.
+//
+// And where `now` is as low as it ever was, `lowest`, the cursor is in the screen's last row. For
+// it was there when the screen last scrolled, and has not gone up since, as `now` has not. If the
+// screen never scrolled the last row is that at the start, and `lowest` is no higher.
+struct Rows {
+    now: i64 = 0,
+    // The greatest `now` so far, or the screen's last row at the start if that is greater.
+    lowest: i64 = 0,
+    height: i64 = 1,
+    // Those that `skip` may use once enough has scrolled away after them.
+    cuts: List<Cut>,
+}
+
+pub fn Deferred.new(terminal: own Terminal) Deferred {
+    return Deferred{ terminal: own terminal, .. }
+}
+
+// The terminal, after all that was written.
+pub fn (d: mut Deferred)->read() mut Terminal in d {
+    d->settle()
+    d.seen_top = d.terminal.screen.head
+    return d.terminal
+}
+
+// What makes an event or an answer never waits: `scan` lets nothing through that does. So these can
+// be taken without reading what waits, and `feed_waited` makes sure of it.
+pub fn (d: mut Deferred)->take_events() List<Event> {
+    return d.terminal->take_events()
+}
+
+pub fn (d: mut Deferred)->take_replies() String {
+    return d.terminal->take_replies()
+}
+
+// Feeds some of what waited.
+fn (t: mut Terminal)->feed_waited(bytes: []u8, is_checked: bool) {
+    let events: usize = t.events.len()
+    let replies: usize = t.replies.len()
+    t->feed(bytes)
+    if is_checked && (t.events.len() != events || t.replies.len() != replies) {
+        panic("what makes an event or an answer waited")
+    }
+}
+
+pub fn (d: mut Deferred)->feed(bytes: []u8) {
+    var i: usize = 0
+    for i < bytes.len() {
+        if d.waiting.len() == 0 {
+            if !d->has_room() {
+                // Not in pieces: where they are cut decides when a sweep comes.
+                d.terminal->feed(bytes[i..])
+                return
+            }
+            if !(d->has_scrolled() && d.terminal.can_wait()) {
+                i += d->feed_now(bytes[i..])
+                continue
+            }
+        }
+        let before: usize = d.waiting.len()
+        let count: usize = min(bytes.len() - i, d.limits.piece)
+        if before == 0 {
+            d->start_scan()
+            // At once: to grow by doubling would leave as much again behind.
+            d.waiting->reserve(max(count, d.full))
+        }
+        d.waiting->append(bytes[i..<(i + count)])
+        let odd: ?usize = d->scan()
+        if odd == null {
+            i += count
+            if d.waiting.len() + d.limits.piece > d.full {
+                d->shorten()
+            }
+            continue
+        }
+        // What was scanned before may hold the start of the sequence.
+        let start: List<u8> = List<u8>.from(d.waiting[odd..<max(odd, before)])
+        d.waiting->keep_first(odd)
+        d->settle()
+        d.terminal->feed(start)
+        i += max(odd, before) - before
+        // At least the byte that can't wait.
+        i += d->feed_now(bytes[i..])
+        if odd < 2 * d.limits.piece {
+            d.seen_top = d.terminal.screen.head
+        }
+    }
+}
+
+// The most that a byte of input adds to `Terminal.table_bytes`, for 100 KB or more.
+//
+// A style takes 80 bytes, and is new only after a sequence of 4 bytes or more and a character. One
+// more, for erasing, takes a new background, of which few are written in less than 13 bytes. A link
+// takes 128 bytes, its address and a style, for 7 bytes and the address: 23.3 for one of two
+// letters. There are few shorter ones. A mark takes 24 for at least 2 bytes.
+const TABLE_GROWTH: usize = 24
+
+// A line feed, as `\x1B[K`, can fill a row. So many cells take some tens of milliseconds at most.
+const MOST_CELLS: usize = 1 << 28
+
+// Decides how many bytes may wait: four cells' worth for each row that has to be kept, so that
+// mostly more than half can be dropped. Rows that take more bytes make it grow.
+//
+// But never so many that a sweep could have shortened the scrollback, had they been read at once.
+fn (d: mut Deferred)->has_room() bool {
+    let s: Screen = d.terminal.screen
+    let kept: usize = (s.scrollback + 2 * s.height) * s.columns
+    let most: usize = d.terminal.options.scrollback_bytes / 2
+    let left: usize = (most - min(most, d.terminal.table_bytes())) / TABLE_GROWTH
+    d.most = min(min(d.limits.waiting, MOST_CELLS / s.columns), left)
+    d.full = min(d.most, max(d.full, max(d.limits.least_waiting, 4 * kept)))
+    return d.most >= d.limits.least_waiting
+}
+
+// Reads some of `bytes` at once, and returns how many.
+fn (d: mut Deferred)->feed_now(bytes: []u8) usize {
+    var piece: usize = d.limits.piece
+    if d.terminal.on_alternate {
+        // Nothing waits there, so it need not be looked at so often.
+        piece = PIECE
+    }
+    let end: usize = min(bytes.len(), piece)
+    d.terminal->feed(bytes[..<end])
+    return end
+}
+
+// Whether so many rows have scrolled away since the last look that more of them would be skipped.
+fn (d: mut Deferred)->has_scrolled() bool {
+    let s: Screen = d.terminal.screen
+    // They can get lower, as in a resize.
+    d.seen_top = min(d.seen_top, s.head)
+    let needed: usize = d.patience * (s.scrollback + 2 * s.height)
+    return s.head - d.seen_top >= min(d.limits.unseen, needed)
+}
+
+// For tests: makes nearly all wait, though it be little.
+pub fn (d: mut Deferred)->raw_wait_early() {
+    d.limits = Limits{
+        waiting: 3_000,
+        least_waiting: 1_000,
+        piece: 64,
+        unseen: 0,
+        is_checked: true,
+    }
+}
+
+// As `Terminal.raw_allow_surrogates`, for what is written from now on.
+pub fn (d: mut Deferred)->raw_allow_surrogates(allow: bool) {
+    if allow != d.terminal.parser.allow_surrogates {
+        d->settle()
+        d.terminal->raw_allow_surrogates(allow)
+    }
+}
+
+fn (p: Parser).is_idle() bool {
+    return p.state == State.Ground && p.needed == 0
+}
+
+// Whether text scrolls the whole screen into the scrollback, and nobody wants to know of it.
+fn (t: Terminal).can_wait() bool {
+    return (
+        t.parser.is_idle()
+        && t.charsets.single == 0
+        && !t.on_alternate
+        && t.watched == 0
+        && t.top == 0
+        && t.bottom == t.screen.height
+        && !t.has_side_margins()
+        // With it CUB goes up over rows, if the one above says that its text goes on.
+        && (t.modes & REVERSE_WRAP) == 0
+        && !t.options.unicode.has_provider()
+        // It looks at the line above, which may have been skipped.
+        && !t.js.infer_wrap
+    )
+}
+
+// Scans what was added, and returns where something starts that can't wait.
+fn (d: mut Deferred)->scan() ?usize {
+    let bytes: []u8 = d.waiting
+    let is_js: bool = d.terminal.options.xterm_js
+    var i: usize = d.scanned
+    for i < bytes.len() {
+        if d.is_in_link {
+            i += text_length(bytes[i..], bytes.len() - i)
+            if i == bytes.len() {
+                break
+            }
+            if bytes[i] == ESC {
+                if i + 1 == bytes.len() {
+                    break
+                }
+                if bytes[i + 1] != '\\' {
+                    return i
+                }
+                i += 1
+            } else if bytes[i] != '\x07' {
+                return i
+            }
+            // One that the terminal takes for no link must not hide the one before.
+            let start: usize = d.now.link - 1
+            let text: []u8 = bytes[(start + 2)..<(i - usize(bytes[i] == '\\'))]
+            if text.len() > d.terminal.parser.most_text || !text[2..].contains(';') {
+                return start
+            }
+            i += 1
+            d.is_in_link = false
+            d.state = scan::State{ .. }
+            continue
+        }
+        let end: usize = min(bytes.len(), i + 64)
+        let b: scan::Block = d.state->next(bytes[i..<end])
+        let stop: u64 = b.bad | b.osc
+        let check_c1: bool = is_js && b.high != 0 && (b.has_c2 || (i != 0 && bytes[i - 1] == 0xC2))
+        if stop == 0 && b.esc != 0 {
+            d.last_escape = i + 63 - math::leading_zeros(b.esc)
+        }
+        // Whole blocks between cuts need only the last reset and the net row count.
+        if stop == 0 && (end < d.next_cut || b.lines == 0) && !check_c1 {
+            if b.reset != 0 {
+                d.now.reset = i + 64 - math::leading_zeros(b.reset)
+            }
+            d.rows->count(bytes, i, b.lf, b.move_cursor)
+            i = end
+            continue
+        }
+        var valid: u64 = u64.MAX
+        var odd: ?usize = null
+        // Where to go on after a sequence this block has no marks for, 0 if there is none.
+        var next: usize = 0
+        // Whether that sequence isn't all there: then it is scanned again with what comes.
+        var is_cut: bool = false
+        var goes_home: bool = false
+        var link: usize = 0
+        if stop != 0 {
+            let bit: usize = math::trailing_zeros(stop)
+            var start: usize = i + bit
+            let escapes: u64 = b.esc & bits_below(bit)
+            if escapes != 0 {
+                d.last_escape = i + 63 - math::leading_zeros(escapes)
+            }
+            if is_sequence(bytes[d.last_escape..<start]) {
+                start = d.last_escape
+            }
+            let rest: []u8 = bytes[start..]
+            if rest.starts_with("\x1B]8;") {
+                d.is_in_link = true
+                link = start + 1
+                next = start + 4
+            } else if rest.len() < 4 && "\x1B]8;".bytes().starts_with(rest) {
+                is_cut = true
+            } else {
+                let quiet: Quiet = d.terminal.quiet(rest)
+                if quiet.is_cut {
+                    is_cut = true
+                } else if quiet.length == 0 {
+                    odd = start
+                } else {
+                    if quiet.is_switch {
+                        // What waits doesn't depend on it, and reading it again then does no harm.
+                        // But the first of that may join what was read before.
+                        let preceding: u32 = d.terminal.preceding
+                        d.terminal->feed(rest[..<quiet.length])
+                        d.terminal.preceding = preceding
+                    }
+                    goes_home = quiet.goes_home
+                    next = start + quiet.length
+                }
+            }
+            if is_cut {
+                next = start
+            }
+            valid = bits_below(max(start, i) - i)
+        }
+        if check_c1 && (b.high & valid) != 0 {
+            let control: ?usize = find_c1(bytes, i, end)
+            if control != null && (odd == null || control < odd) {
+                odd = control
+                valid &= bits_below(max(control, i) - i)
+            }
+        }
+        let lines: u64 = b.lines & valid
+        var counted: u64 = 0
+        if lines != 0 && end >= d.next_cut {
+            let bit: usize = math::trailing_zeros(lines)
+            let before: u64 = bits_below(bit)
+            d.rows->count(bytes, i, b.lf & before, b.move_cursor & before)
+            counted = before
+            // Only where the line feed surely scrolls: see `skip`.
+            if d.rows.now == d.rows.lowest {
+                var cut: Cut = d.now
+                cut.at = i + bit - 1
+                cut.row = d.rows.now
+                if (b.reset & before) != 0 {
+                    cut.reset = i + 64 - math::leading_zeros(b.reset & before)
+                }
+                d.rows.cuts->push(cut)
+                d.next_cut = end + d.limits.piece
+            }
+        }
+        d.rows->count(bytes, i, b.lf & valid & ~counted, b.move_cursor & valid & ~counted)
+        // Not before the cut above is made, which it comes after.
+        if link != 0 {
+            d.now.link = link
+        }
+        if goes_home {
+            d.rows->go_up(d.rows.height)
+        }
+        if (b.reset & valid) != 0 {
+            d.now.reset = i + 64 - math::leading_zeros(b.reset & valid)
+        }
+        if odd != null {
+            return odd
+        }
+        if stop == 0 {
+            i = end
+            continue
+        }
+        i = next
+        d.state = scan::State{ .. }
+        if is_cut {
+            break
+        }
+    }
+    d.scanned = i
+    return null
+}
+
+// A sequence that can wait though it isn't one of text, for a terminal of which `can_wait` holds.
+struct Quiet {
+    // 0 for any other.
+    length: usize = 0,
+    // Whether the text ends before it is known.
+    is_cut: bool = false,
+    // Whether it changes nothing but a mode for who draws the screen or sends the keys.
+    is_switch: bool = false,
+    // Whether it moves the cursor to the first row.
+    goes_home: bool = false,
+}
+
+// Whether ASCII is in use, and shifting in or designating it again leaves all as it is.
+fn (c: Charsets).is_unused() bool {
+    for set in c.sets {
+        if set != ASCII {
+            return false
+        }
+    }
+    return c.level == 0 && c.single == 0 && (c.active == 0 || c.active == IN_USE)
+}
+
+fn (t: Terminal).quiet(text: []u8) Quiet {
+    if text[0] == 0x0F {
+        return Quiet{ length: usize(t.charsets.is_unused()), .. }
+    }
+    if text[0] != ESC {
+        return Quiet{ .. }
+    }
+    if text.len() < 3 {
+        return Quiet{ is_cut: text.len() == 1 || text[1] == '[' || text[1] == '(', .. }
+    }
+    if text[1] == '(' {
+        // Many programs write this each time they go back to the default style.
+        return Quiet{ length: 3 * usize(text[2] == 'B' && t.charsets.is_unused()), .. }
+    }
+    if text[1] != '[' {
+        return Quiet{ .. }
+    }
+    if text[2] == 'r' {
+        // The region is the whole screen already.
+        return Quiet{ length: 3, goes_home: true, .. }
+    }
+    if text[2] != '?' {
+        return Quiet{ .. }
+    }
+    var number: usize = 0
+    for i, byte in text[3..] {
+        if i < 5 && (byte -% '0') < 10 {
+            number = number * 10 + usize(byte - '0')
+            continue
+        }
+        if byte == 'h' || byte == 'l' {
+            match number {
+                1, 9, 25, 1000..=1006, 1015, 1016, 2004, 2026, 2031 => {
+                    return Quiet{ length: i + 4, is_switch: true, .. }
+                }
+                6 => {
+                    if byte == 'l' && !t.is_on(6, true) {
+                        return Quiet{ length: i + 4, goes_home: true, .. }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return Quiet{ .. }
+    }
+    return Quiet{ is_cut: true, .. }
+}
+
+// Follows the cursor over the line feeds and the ends of sequences marked in a block at `at`.
+fn (r: mut Rows)->count(bytes: []u8, at: usize, feeds: u64, ends: u64) {
+    var lines: u64 = feeds
+    var left: u64 = ends
+    for left != 0 {
+        let bit: usize = math::trailing_zeros(left)
+        left &= left -% 1
+        let end: usize = at + bit
+        var rows: i64 = 0
+        if bytes[end] == 'H' {
+            rows = r.height
+        } else if bytes[end] == 'A' {
+            // One digit, or as far as can be.
+            if bytes[end - 1] == '[' {
+                rows = 1
+            } else if bytes[end - 2] == '[' {
+                rows = math::max(i64(bytes[end - 1]) - 48, 1)
+            } else {
+                rows = r.height
+            }
+        }
+        if rows != 0 {
+            let before: u64 = bits_below(bit)
+            r.now += i64(math::count_ones(lines & before))
+            lines &= ~before
+            r->go_up(rows)
+        }
+    }
+    r.now += i64(math::count_ones(lines))
+    r.lowest = math::max(r.lowest, r.now)
+}
+
+// The cursor goes up so many rows at most, or to the top of the screen. Where it may come to a row
+// from before a cut nothing can be skipped.
+fn (r: mut Rows)->go_up(rows: i64) {
+    r.lowest = math::max(r.lowest, r.now)
+    r.now -= math::min(rows, r.height - 1)
+    for r.cuts.len() != 0 {
+        let row: i64 = r.cuts[r.cuts.len() - 1].row
+        if r.now > row || r.lowest >= row + r.height {
+            return
+        }
+        r.cuts->pop()
+    }
+}
+
+fn bits_below(bit: usize) u64 {
+    return (u64(1) << u64(bit)) -% 1
+}
+
+// Whether `text` is the start of an escape sequence that is not complete.
+fn is_sequence(text: []u8) bool {
+    if text.len() == 0 || text[0] != ESC {
+        return false
+    }
+    for i, byte in text[1..] {
+        if (i == 0 && byte != '[') || (i != 0 && (byte -% '0') >= 12) {
+            return false
+        }
+    }
+    return true
+}
+
+// Where the first character U+0080 to U+009F starts that ends in `from` up to `end`: xterm.js takes
+// them for controls.
+fn find_c1(bytes: []u8, from: usize, end: usize) ?usize {
+    var i: usize = from
+    for i + 16 <= end {
+        if (u8x16.load(bytes[i..<(i + 16)]) == u8x16.filled(0xC2)).any() {
+            break
+        }
+        i += 16
+    }
+    // The lead may be the last byte before.
+    if from != 0 && bytes[from - 1] == 0xC2 {
+        i = from - 1
+    }
+    for i + 1 < end {
+        if bytes[i] == 0xC2 && (bytes[i + 1] & 0xE0) == 0x80 {
+            return i
+        }
+        i += 1
+    }
+    return null
+}
+
+// Reads what waits.
+fn (d: mut Deferred)->settle() {
+    if d.waiting.len() == 0 {
+        return
+    }
+    let from: usize = d->skip(0)
+    d.terminal->feed_waited(d.waiting[from..], d.limits.is_checked)
+    if d.has_dropped || from >= d.waiting.len() - from {
+        d.patience = 1
+    } else {
+        d.patience = min(8, 2 * d.patience)
+    }
+    d.waiting->clear()
+}
+
+fn (d: mut Deferred)->start_scan() {
+    let height = i64(d.terminal.screen.height)
+    d.has_dropped = false
+    d.rows.cuts->clear()
+    d.rows.height = height
+    d.rows.now = i64(d.terminal.screen.y)
+    d.rows.lowest = height - 1
+    d.state = scan::State{ .. }
+    d.scanned = 0
+    d.is_in_link = false
+    d.now = Cut{ .. }
+    d.next_cut = d.limits.piece
+    d.last_escape = 0
+}
+
+// Finds how much of what waits, but for `least_bytes`, leaves nothing behind but the pen, and
+// brings the terminal to where that ends: 0 if nothing can be skipped.
+//
+// That is at a CR LF with the cursor in the last row: see `Rows`. The CR ends all that is known of
+// the column and of a wrap, and the line feed scrolls in an empty row, whatever was above. The
+// cursor doesn't come above that row again before a screen of rows has scrolled in: `Rows.go_up`
+// drops the cut otherwise. So what follows never meets a row from before, and the cut is used once
+// those have left the scrollback too. What else could be different is the pen, which is brought
+// along; `scan` lets nothing wait that changes a mode, a tab stop, the saved cursor, the region or
+// the character sets, or that repeats a character.
+fn (d: mut Deferred)->skip(least_bytes: usize) usize {
+    let s: Screen = d.terminal.screen
+    let least: i64 = i64(s.scrollback + s.height)
+    var i: usize = d.rows.cuts.len()
+    for i > 0 && d.rows.lowest - d.rows.cuts[i - 1].row < least {
+        i -= 1
+    }
+    if i == 0 || d.rows.cuts[i - 1].at < least_bytes {
+        return 0
+    }
+    let cut: Cut = d.rows.cuts[i - 1]
+    d->bring_pen(cut)
+    d.terminal.screen->move_to(d.terminal.screen.height - 1, 0)
+    return cut.at
+}
+
+// Changes the pen from that at the start of `waiting` to that at `cut`.
+fn (d: mut Deferred)->bring_pen(cut: Cut) {
+    if cut.link != 0 && cut.link < cut.reset {
+        d->feed_pen(cut.link - 1, cut.link)
+    }
+    if cut.reset != 0 {
+        d.terminal->feed("\x1B[m")
+    }
+    d->feed_pen(cut.reset, cut.at)
+}
+
+// Reads the sequences that change the pen and start in `from` up to `end`.
+fn (d: mut Deferred)->feed_pen(from: usize, end: usize) {
+    let bytes: []u8 = d.waiting
+    var i: usize = from
+    for i < end {
+        if i + 16 <= end && !(u8x16.load(bytes[i..<(i + 16)]) == u8x16.filled(ESC)).any() {
+            i += 16
+            continue
+        }
+        if bytes[i] != ESC {
+            i += 1
+            continue
+        }
+        let start: usize = i
+        i += 2
+        if bytes[start + 1] == ']' {
+            i += text_length(bytes[i..], bytes.len() - i)
+            i += 1 + usize(bytes[i] == ESC)
+            d.terminal->feed_waited(bytes[start..<i], d.limits.is_checked)
+        } else {
+            for (bytes[i] -% '0') < 12 {
+                i += 1
+            }
+            i += 1
+            if bytes[i - 1] == 'm' {
+                d.terminal->feed_waited(bytes[start..<i], d.limits.is_checked)
+            }
+        }
+    }
+}
+
+// Much waits: drops what can be skipped, lets more wait, or reads it all.
+fn (d: mut Deferred)->shorten() {
+    if d.full < d.most {
+        let from: usize = d->skip(d.waiting.len() / 2)
+        if from == 0 {
+            d.full = min(d.most, 2 * d.full)
+        } else {
+            d->drop(from)
+        }
+        return
+    }
+    let from: usize = d->skip(d.waiting.len() / 4)
+    if from != 0 {
+        d->drop(from)
+        return
+    }
+    d->settle()
+    d.seen_top = d.terminal.screen.head
+}
+
+// Drops what `skip` returned.
+fn (d: mut Deferred)->drop(from: usize) {
+    d.has_dropped = true
+    // `drop_first` would leave the room before it unused, and let the list grow.
+    let left: List<u8> = List<u8>.from(d.waiting[from..])
+    d.waiting->clear()
+    d.waiting->append(own left)
+    // The cursor's row there is the screen's last one now.
+    var rows: i64 = 0
+    var kept = List<Cut>.new()
+    for cut in d.rows.cuts {
+        if cut.at == from {
+            rows = cut.row + 1 - d.rows.height
+        } else if cut.at > from {
+            kept->push(cut.moved_back(from, rows))
+        }
+    }
+    d.rows.cuts = own kept
+    d.now = d.now.moved_back(from, rows)
+    d.rows.now -= rows
+    d.rows.lowest -= rows
+    d.scanned -= from
+    d.next_cut -= min(d.next_cut, from)
+    d.last_escape -= min(d.last_escape, from)
+}
+
+fn (c: Cut).moved_back(count: usize, rows: i64) Cut {
+    return Cut{
+        at: c.at - min(c.at, count),
+        row: c.row - rows,
+        reset: c.reset - min(c.reset, count),
+        link: c.link - min(c.link, count),
+    }
+}

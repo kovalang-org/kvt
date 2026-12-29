@@ -1,0 +1,197 @@
+// A structural index for ground-state input. No parsing of individual numbers and no allocation.
+// Use State{..} at a known ground boundary, then feed consecutive blocks. Do not change the carries
+// by hand.
+pub struct State {
+    pub bracket: u64 = 0,
+    pub seed: u64 = 0,
+    pub more: u64 = 0,
+    pub after_zero: u64 = 0,
+    pub after_cr: u64 = 0,
+}
+
+// One bit per byte, least significant first. Valid up to the first bad or osc bit. high flags all
+// non-ASCII bytes; the caller must validate UTF-8. lines marks the LF in CR LF. reset (m or 0m) and
+// move_cursor (A-D, G, H) mark the final of a CSI; other m and all K are let through unmarked.
+// Parameters are unvalidated strings of digits, semicolons and colons. osc marks ] after ESC: hand
+// off there, as the payload is not ground-state text. bad marks an unsupported control (HT, LF and
+// CR are supported), wrong byte after ESC, or unsupported CSI final. Roll back to the introducing
+// ESC before falling back.
+pub struct Block {
+    pub lf: u64 = 0,
+    pub lines: u64 = 0,
+    pub high: u64 = 0,
+    pub esc: u64 = 0,
+    pub reset: u64 = 0,
+    pub move_cursor: u64 = 0,
+    pub bad: u64 = 0,
+    pub osc: u64 = 0,
+    // Subset of move_cursor whose parameter can take the cursor to any row.
+    pub position: u64 = 0,
+    // A possible UTF-8 lead for a C1 control. Also check the byte before the block.
+    pub has_c2: bool = false,
+}
+
+pub fn (s: State).pending() bool {
+    return (s.bracket | s.seed | s.more) != 0
+}
+
+// At most 64 bytes, including a possibly short last block. pending() means the input stopped after
+// ESC or within CSI; continue with more bytes or replay from that ESC.
+pub fn (s: mut State)->next(input: []u8) Block {
+    if input.len() == 0 {
+        return Block{ .. }
+    }
+    let n = u64(64 - input.len())
+    let x0: u8x16
+    let x16: u8x16
+    let x32: u8x16
+    let x48: u8x16
+    // Keep the loads here: even initializing a temporary inside the main loop costs a memset per
+    // block. Only the short path needs the temporary.
+    if n == 0 {
+        x0 = u8x16.load(input[0..<16])
+        x16 = u8x16.load(input[16..<32])
+        x32 = u8x16.load(input[32..<48])
+        x48 = u8x16.load(input[48..<64])
+    } else {
+        // Pad on the left to preserve outgoing carries; only the tail needs a copy.
+        var data = [64]u8.filled(32)
+        for i, byte in input {
+            data[usize(n) + i] = byte
+        }
+        s.bracket <<= n
+        s.seed <<= n
+        s.more <<= n
+        s.after_zero <<= n
+        s.after_cr <<= n
+        x0 = u8x16.load(data[0..<16])
+        x16 = u8x16.load(data[16..<32])
+        x32 = u8x16.load(data[32..<48])
+        x48 = u8x16.load(data[48..<64])
+    }
+    let cr: u64 = equal(x0, x16, x32, x48, '\r')
+    let lf: u64 = equal(x0, x16, x32, x48, '\n')
+    let high: u64 = (
+        (u64((x0 >= u8x16.filled(128)).to_bits()) << 0)
+        | (u64((x16 >= u8x16.filled(128)).to_bits()) << 16)
+        | (u64((x32 >= u8x16.filled(128)).to_bits()) << 32)
+        | (u64((x48 >= u8x16.filled(128)).to_bits()) << 48)
+    )
+
+    var has_c2 = false
+    if high != 0 {
+        let c2 = u8x16.filled(0xC2)
+        has_c2 = ((x0 == c2) | (x16 == c2) | (x32 == c2) | (x48 == c2)).any()
+    }
+    let other: u64 = (
+        (u64(((x0 -% u8x16.filled(32)) >= u8x16.filled(95)).to_bits()) << 0)
+        | (u64(((x16 -% u8x16.filled(32)) >= u8x16.filled(95)).to_bits()) << 16)
+        | (u64(((x32 -% u8x16.filled(32)) >= u8x16.filled(95)).to_bits()) << 32)
+        | (u64(((x48 -% u8x16.filled(32)) >= u8x16.filled(95)).to_bits()) << 48)
+    )
+
+    let esc: u64 = equal(x0, x16, x32, x48, 27)
+    let lines: u64 = ((cr << 1) | s.after_cr) & lf
+    s.after_cr = cr >> 63
+    var controls: u64 = other & ~(esc | cr | lf | high)
+    if controls != 0 {
+        let ht: u64 = equal(x0, x16, x32, x48, '\t')
+        controls &= ~ht
+    }
+    if (esc | s.seed | s.more | s.bracket) == 0 {
+        let x = Block{ lf: lf, lines: lines, high: high, bad: controls, has_c2: has_c2, .. }
+        if n == 0 {
+            return x
+        }
+        return x.shift(n)
+    }
+    let br: u64 = equal(x0, x16, x32, x48, '[')
+    let param: u64 = (
+        (u64(((x0 -% u8x16.filled(48)) < u8x16.filled(12)).to_bits()) << 0)
+        | (u64(((x16 -% u8x16.filled(48)) < u8x16.filled(12)).to_bits()) << 16)
+        | (u64(((x32 -% u8x16.filled(48)) < u8x16.filled(12)).to_bits()) << 32)
+        | (u64(((x48 -% u8x16.filled(48)) < u8x16.filled(12)).to_bits()) << 48)
+    )
+
+    let m: u64 = equal(x0, x16, x32, x48, 'm')
+    let zero: u64 = equal(x0, x16, x32, x48, '0')
+    let expected: u64 = (esc << 1) | s.bracket
+    let start: u64 = expected & br
+    let seed: u64 = (start << 1) | s.seed
+    // Adding one at each parameter start carries through exactly its contiguous run of parameter
+    // bytes. The changed bits include the first non-parameter, the final. '[' is never a parameter,
+    // so two carries cannot collide on supported input.
+    let sum: u64 = (seed | s.more) +% param
+    let end: u64 = sum & ~param
+    let bare: u64 = seed & end
+    let reset: u64 = (bare | ((seed & zero) << 1) | s.after_zero) & m
+
+    let sgr: u64 = end & m
+    var position: u64 = 0
+    var move_cursor: u64 = 0
+    var osc: u64 = 0
+    var bad: u64 = controls
+    // A block with only SGR needs neither cursor finals nor OSC.
+    if ((expected ^ start) | (end ^ sgr)) != 0 {
+        let k: u64 = equal(x0, x16, x32, x48, 'K')
+        let move_set: u64 = (
+            movement(x0) | (movement(x16) << 16) | (movement(x32) << 32) | (movement(x48) << 48)
+        )
+
+        let os: u64 = equal(x0, x16, x32, x48, ']')
+        position = end & equal(x0, x16, x32, x48, 'H')
+        move_cursor = end & (move_set | position)
+        osc = expected & os
+        bad |= (expected & ~(br | os)) | (end & ~(m | move_set | position | k))
+    }
+    s.bracket = esc >> 63
+    s.seed = start >> 63
+    s.more = u64(sum < param)
+    s.after_zero = (seed & zero) >> 63
+
+    let result = Block{
+        lf: lf,
+        lines: lines,
+        high: high,
+        esc: esc,
+        reset: reset,
+        move_cursor: move_cursor,
+        bad: bad,
+        osc: osc,
+        position: position,
+        has_c2: has_c2,
+    }
+    if n == 0 {
+        return result
+    }
+    return result.shift(n)
+}
+
+fn (x: Block).shift(n: u64) Block {
+    return Block{
+        lf: x.lf >> n,
+        lines: x.lines >> n,
+        high: x.high >> n,
+        esc: x.esc >> n,
+        reset: x.reset >> n,
+        move_cursor: x.move_cursor >> n,
+        bad: x.bad >> n,
+        osc: x.osc >> n,
+        position: x.position >> n,
+        has_c2: x.has_c2,
+    }
+}
+
+fn equal(a: u8x16, b: u8x16, c: u8x16, d: u8x16, byte: u8) u64 {
+    let v = u8x16.filled(byte)
+    return (
+        u64((a == v).to_bits())
+        | (u64((b == v).to_bits()) << 16)
+        | (u64((c == v).to_bits()) << 32)
+        | (u64((d == v).to_bits()) << 48)
+    )
+}
+
+fn movement(v: u8x16) u64 {
+    return u64((((v -% u8x16.filled('A')) < u8x16.filled(4)) | (v == u8x16.filled('G'))).to_bits())
+}

@@ -1,0 +1,601 @@
+import std::random
+import std::testing
+
+// What scrolls a lot, most of which can wait.
+const SCROLLING: [_]String = [
+    "x\r\n",
+    "text\r\n",
+    "\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n",
+    "a line that is longer than the screen is wide\r\n",
+    "\x1B[31mred\x1B[m\r\n",
+    "\x1B[0m",
+    "\x1B[4m",
+    "\x1B[44m\x1B[K",
+    "\x1B[2K\r",
+    "\x1B[38;5;200m",
+    "\x1B[3A",
+    "\x1B[2B",
+    "\t",
+    "\u{4E00}\u{4E8C}\r\n",
+    "\u{1F468}\u{200D}",
+    "\u{1F469}",
+    "\u{200D}",
+    "\u{2716}\u{FE0F}",
+    "\x1B[A",
+    "\x1B[A\x1B[2C",
+    "\x1B[2C",
+    "\x1B[H",
+    "\n\n\n\n\n",
+    "\x1B[3G",
+    "\u{1F468}\u{200D}\u{1F469}\r\n",
+    "\u{301}",
+    "\n",
+    "\x1B]8;;http://a/\x07link",
+    "\x1B]8;;http://b/\x1B\\link",
+    "\x1B]8;;\x1B\\\r\n",
+    "\x1B[",
+    "\xE4\xB8",
+    "\xC2",
+    "\u{85}",
+    "\x1B[H",
+    "\x1B[2J",
+    "\x1B[3J",
+    "\x1B[1J",
+    "\x1B[1;24H\x1B[1J",
+    "\x1B]8;\x07",
+    "\x1B[?25l",
+    "\x1B[?2004h",
+    "\x1B[?1000h\x1B[?1002l",
+    "\x1B[?6h",
+    "\x1B[?6l",
+    "\x1B[r",
+    "\x1B(B",
+    "\x0F",
+    // What a progress bar does at the edge.
+    "1234567890",
+    "\r",
+    "\r\u{4E00}",
+    "\u{4E00}",
+    "\r\u{301}",
+    "\r\t\t\tx",
+    "\x1B[K",
+    "\x1B[?7l",
+    "\x1B[?7h",
+    "\x1B[4h",
+    "\x1B[?45h",
+    "\x1B[30D",
+]
+
+// How the numbers of a sequence may be written, and what ends one.
+const PARAMETERS: [_]String = [
+    "0",
+    "1",
+    "2",
+    "3",
+    "6",
+    "25",
+    "33",
+    "100",
+    "00",
+    "03",
+    "0000000003",
+    "99999999999",
+    ";",
+    ";",
+    ":",
+    "?",
+    ">",
+    " ",
+    "!",
+    "3;",
+    ";3",
+    "1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;",
+]
+
+const FINALS: String = "ABCDEFGHIJKLMPSTXZ`abdefghlmnrsu"
+
+fn odd_sequence(rng: mut random::PredictableGenerator) String {
+    var out = "\x1B["
+    for _ in 0..<rng->below(usize(4)) {
+        out->append(PARAMETERS[rng->below(PARAMETERS.len())])
+    }
+    out->push(FINALS.bytes()[rng->below(FINALS.len())])
+    return out
+}
+
+// The numbers of lines differ, as those skipped have none: see `Deferred`.
+fn (t: mut Terminal)->state_without_numbers() String {
+    var out = ""
+    for event in mut t.events {
+        match event {
+            Event.Command => event.at.line = 0
+            _ => {}
+        }
+    }
+    for i, part in t.state().split(" top ") {
+        if i == 0 {
+            out->append(part)
+        } else {
+            out->append(part[(part.index_of(" ") ?? 0)..])
+        }
+    }
+    return out
+}
+
+// Without the scrollback.
+fn (t: Terminal).screen_state() String {
+    var out = "${t.screen.y},${t.screen.x} ${t.screen.is_wrapping} ${t.modes:x} ${t.style_state(t.pen)}\n"
+    for y in 0..<t.screen.height {
+        t.append_line(t.screen, y, mut out)
+    }
+    return out
+}
+
+test "what waits leaves the same as what is read at once" {
+    var rng = random::PredictableGenerator.new(3)
+    var skips: usize = 0
+    for round in 0..<40_000 {
+        let options = Options{
+            columns: rng->below(usize(24)) + 1,
+            rows: rng->below(usize(5)) + 1,
+            scrollback_lines: rng->below(usize(12)) * (1 + 99 * usize(rng->below(usize(4)) == 0)),
+            xterm_js: round % 2 == 0,
+            unicode: [Unicode.V6, Unicode.V11, Unicode.Kvt][rng->below(usize(3))],
+            ..
+        }
+        var kinds = List<String>.new()
+        for _ in 0..<(2 + rng->below(usize(12))) {
+            kinds->push(SCROLLING[rng->below(SCROLLING.len())].clone())
+        }
+        for _ in 0..<(rng->below(usize(3)) * (round / 2 % 2)) {
+            kinds->push(odd_sequence(mut rng))
+        }
+        if rng->below(usize(3)) == 0 {
+            kinds->push(PIECES[rng->below(PIECES.len())].clone())
+        }
+        var input = ""
+        var offset: usize = 0
+        for _ in 0..<rng->below(usize(500)) {
+            append_piece(kinds[rng->below(kinds.len())], mut rng, mut input)
+        }
+        var direct = Terminal.new(options)
+        var d = Deferred.new(Terminal.new(options))
+        d.limits = Limits{
+            waiting: 200 + rng->below(usize(2_000)),
+            least_waiting: 100 + rng->below(usize(1_000)),
+            piece: 1 + rng->below(usize(200)),
+            unseen: rng->below(usize(9)) * usize(rng->below(usize(4)) == 0),
+            is_checked: true,
+        }
+        var now = Terminal.new(options)
+        // What the screen, tab stops and modes were before anything waited.
+        if rng->below(usize(2)) == 0 {
+            var before = ""
+            for _ in 0..<rng->below(usize(6)) {
+                append_piece(PIECES[rng->below(PIECES.len())], mut rng, mut before)
+            }
+            for _ in 0..<rng->below(usize(40)) {
+                append_piece(SCROLLING[rng->below(SCROLLING.len())], mut rng, mut before)
+            }
+            d.terminal->feed(before)
+            direct->feed(before)
+            now->feed(before)
+            input = "${before}${input}"
+            offset = before.len()
+        }
+        var top: usize = 0
+        var is_resized: bool = false
+        var from: usize = offset
+        for from < input.len() {
+            let end: usize = min(input.len(), from + 1 + rng->below(usize(1_500)))
+            if rng->below(usize(4)) == 0 {
+                d.terminal.sweep_at = rng->below(usize(2_000))
+            }
+            d->feed(input.bytes()[from..<end])
+            now->feed(input.bytes()[from..<end])
+            direct->feed(input.bytes()[from..<end])
+            from = end
+            if rng->below(usize(2)) == 0 {
+                let got: String = d->read().screen_state()
+                if got != now.screen_state() || d.terminal.screen.history != now.screen.history {
+                    panic("${options.columns}x${options.rows}+${options.scrollback_lines} ${round} ${input[..<end]:?}\n${now.screen_state()}${now.screen.history}\ngot\n${got}${d.terminal.screen.history}")
+                }
+                if !now.on_alternate {
+                    testing::expect(d.terminal.top_line() >= top)
+                    top = d.terminal.top_line()
+                    testing::expect(is_resized || top <= now.top_line())
+                }
+                if !is_resized && !now.on_alternate && now.oldest_line() == 0 {
+                    // None is lost, so none was skipped.
+                    testing::expect(d.terminal.top_line() == now.top_line())
+                }
+            }
+            if rng->below(usize(8)) == 0 {
+                d->settle()
+            }
+            if rng->below(usize(40)) == 0 {
+                let columns: usize = rng->below(usize(24)) + 1
+                let rows: usize = rng->below(usize(5)) + 1
+                d->read()->resize(columns, rows)
+                direct->resize(columns, rows)
+                now->resize(columns, rows)
+                top = 0
+                is_resized = true
+            }
+        }
+        let got: String = d->read()->state_without_numbers()
+        skips += usize(!now.on_alternate && d.terminal.top_line() < now.top_line())
+        // A resize can cut a wide character, and xterm.js does more often.
+        if !is_resized && !options.xterm_js {
+            d.terminal.screen.expect_sound()
+        }
+        let want: String = direct->state_without_numbers()
+        if got != want {
+            panic("${options.columns}x${options.rows}+${options.scrollback_lines} ${round} ${input:?}\n${want}\ngot\n${got}")
+        }
+    }
+    testing::expect(skips > 500)
+}
+
+// Where `line` is read at once, in the first row that is kept, and in the last.
+fn expect_same_lines(columns: usize, before: String, line: String) {
+    for rule in [Unicode.V6, Unicode.V11, Unicode.Kvt] {
+        for is_js in [false, true] {
+            let options = Options{
+                columns: columns,
+                rows: 7,
+                scrollback_lines: 20,
+                xterm_js: is_js,
+                unicode: rule,
+                ..
+            }
+            let start = "${"\r".repeat(4096)}${before}"
+            let rest = "${line}\r\n${"\r".repeat(17_000)}${"\r\n".repeat(80)}${line}${"\r".repeat(4096)}\r\n${line}${"\r\n".repeat(40)}${line}"
+            var direct = Terminal.new(options)
+            direct->feed(start)
+            direct->feed(rest)
+            var d = Deferred.new(Terminal.new(options))
+            d->feed(start)
+            d.limits.unseen = 0
+            d->feed(rest)
+            testing::expect(d->read().screen_state() == direct.screen_state())
+            testing::expect(d.terminal.screen.history == direct.screen.history)
+            testing::expect(d->read()->state_without_numbers() == direct->state_without_numbers())
+        }
+    }
+}
+
+test "links that wait don't make the pen of the screen's characters go" {
+    let options = Options{ columns: 10, rows: 2, xterm_js: true, unicode: Unicode.V6, .. }
+    var input = "\x1B[31mA\x1B[m\r\n"
+    // Lines wait from their start on.
+    input->append("\r".repeat(4095 - input.len()))
+    input->push('\n')
+    for i in 0..<21_000 {
+        input->append("\x1B]8;;${i}\x07")
+    }
+    input->append("\r\n".repeat(4))
+    var direct = Terminal.new(options)
+    direct->feed(input)
+    var d = Deferred.new(Terminal.new(options))
+    d->feed(input[..<4096])
+    d.limits.unseen = 0
+    d->feed(input[4096..])
+    testing::expect(d.waiting.len() != 0)
+    testing::expect(d->read().top_line() == 5)
+    testing::expect(d->read().state() == direct.state())
+}
+
+test "an OSC 8 that is no link leaves the one before" {
+    // Without a second `;`, and longer than a sequence may be.
+    for text in ["", ";${"x".repeat(200)}"] {
+        let options = Options{ columns: 10, rows: 1, scrollback_lines: 0, sequence_bytes: 100, .. }
+        var d = Deferred.new(Terminal.new(options))
+        d->feed("\r".repeat(4096))
+        d.limits.unseen = 0
+        d->feed("\x1B]8;;a\x07\x1B]8;${text}\x07\x1B[m\r\n\r\nY")
+        let t: Terminal = d->read()
+        testing::expect((t.link(t.screen.cell(0, 0)) ?? "") == "a")
+    }
+}
+
+test "a line keeps its number, and no other line gets it" {
+    var rng = random::PredictableGenerator.new(5)
+    for round in 0..<300 {
+        let rows: usize = 1 + rng->below(usize(4))
+        let options = Options{
+            columns: 10,
+            rows: rows,
+            scrollback_lines: rng->below(usize(30)),
+            xterm_js: round % 2 == 0,
+            unicode: Unicode.V6,
+            ..
+        }
+        var d = Deferred.new(Terminal.new(options))
+        d->raw_wait_early()
+        d.limits.is_checked = true
+        // The number and the text of each line that was seen.
+        var held = List<usize>.new()
+        var texts = List<String>.new()
+        var next: usize = 0
+        var top: usize = 0
+        for _ in 0..<12 {
+            var input = ""
+            for _ in 0..<rng->below(usize(400)) {
+                next += 1
+                input->append("${next}\r\n")
+            }
+            d->feed(input)
+            let t: Terminal = d->read()
+            let from: usize = t.oldest_line()
+            testing::expect(t.top_line() >= top)
+            top = t.top_line()
+            for i, line in held {
+                // One that is gone is below `first`, and so is never found under another's number.
+                if line >= from {
+                    testing::expect(line < top + rows)
+                    testing::expect(t.line_text(line) == texts[i])
+                }
+            }
+            // The cursor's line isn't written yet, nor those below.
+            for line in from..<(top + t.screen.y) {
+                held->push(line)
+                texts->push(t.line_text(line))
+            }
+        }
+    }
+    let options = Options{ columns: 10, rows: 1, scrollback_lines: 0, .. }
+    var d = Deferred.new(Terminal.new(options))
+    d->feed("\r".repeat(4096))
+    d.limits.unseen = 0
+    let seen: usize = d->read().top_line()
+    d->feed("\n\r\n\r\nY")
+    testing::expect(d->read().oldest_line() > seen)
+}
+
+test "lines wait only where that pays" {
+    let line = "${"0".repeat(70)}\r\n"
+    // Who reads all lines after each write, asking first where the screen is, never waits for it.
+    var all = Deferred.new(Terminal.new(Options{ scrollback_lines: 100_000, .. }))
+    for _ in 0..<40 {
+        all->feed(line.repeat(400))
+        testing::expect(all.waiting.len() == 0 && all->read().rows() == 24)
+    }
+    var d = Deferred.new(Terminal.new(Options{ scrollback_lines: 1000, .. }))
+    d->feed(line.repeat(1000))
+    testing::expect(d.waiting.len() == 0)
+    d->feed(line.repeat(4000))
+    testing::expect(d.waiting.len() != 0)
+    testing::expect(d->read().rows() == 24)
+    // Then somebody looks often.
+    for _ in 0..<20 {
+        d->feed(line.repeat(100))
+        testing::expect(d->read().rows() == 24)
+    }
+    testing::expect(d.waiting.len() == 0)
+    // And no more.
+    d->feed(line.repeat(4000))
+    testing::expect(d.waiting.len() != 0)
+}
+
+test "events and answers don't wait" {
+    let options = Options{ columns: 10, rows: 2, .. }
+    var d = Deferred.new(Terminal.new(options))
+    d->raw_wait_early()
+    d->feed("x\r\n".repeat(100))
+    testing::expect(d->read().top_line() == 99)
+    d->feed("x\r\n".repeat(100))
+    d->feed("\x07\x1B[5n")
+    d->feed("x\r\n".repeat(20))
+    testing::expect(d->take_events().len() == 1)
+    testing::expect(d->take_replies() == "\x1B[0n")
+    testing::expect(d.waiting.len() != 0)
+}
+
+test "a line that was hard to count leaves the same" {
+    expect_same_lines(2, "x", "\u{301}\u{2500}xx")
+    expect_same_lines(2, "x", "\u{200D}\u{23F3}")
+    expect_same_lines(20, "\x1B[3g", "\txy")
+    expect_same_lines(20, "\x1B[3g", "\r\n\txy")
+    // A character that joins one the small screen never had.
+    expect_same_lines(3, "", "\u{23F3}\u{200D}\r\n\r\n\u{23F3}\x1B[3A\u{23F3}")
+    expect_same_lines(4, "\u{1F468}", "\x1B[6A\u{200D}\u{1F469}xx\u{301}")
+    expect_same_lines(5, "", "1234\u{1F440}\x1B[1A\u{2716}\u{FE0F}\x1B[4Bxx")
+}
+
+// What the first line that is kept could find on the screen, in the modes and with the cursor that
+// were there before anything waited.
+test "a skipped screen changes nothing after it" {
+    let modes: [_]String = [
+        "",
+        "\x1B[?6h",
+        "\x1B[20h",
+        "\x1B[?7l",
+        "\x1B[4h",
+        "\x1B[?45h",
+        "\x1B[?7h\x1B[?45h",
+        "\x1B[3g\x1B[3G\x1BH\r",
+        "\x1B(0",
+        "\x1B)0\x0E",
+        "\x1B*0\x1BN",
+        "\x1B[1;2r",
+        "\x1B[2;3r",
+        "\x1B[?69h\x1B[1;4s",
+        "\x1B#6",
+        "\x1B[?1049h",
+        "\u{1F468}\u{200D}\x1B[H",
+        "\x1B[9;9H\u{1F468}\u{200D}",
+        // The last row says that its text goes on.
+        "\x1B[?45h\x1B[H1234567890123\x1B[T\r",
+    ]
+    let skipped: [_]String = [
+        "${"\n".repeat(120)}\u{1F468}\u{200D}",
+        "\r\x1B[Hnew\r\n${"\n".repeat(120)}zz",
+        "${"\n".repeat(120)}\r123456",
+    ]
+    let tails: [_]String = [
+        "\x1B[A\x1B[2C\u{1F469}",
+        "\x1B[H\x1B[2C\u{1F469}",
+        // Up to the last row from before that is still there.
+        "\n\x1B[H\x1B[2C\u{1F469}",
+        "\n\x1B[10A\x1B[2C\u{1F469}",
+        "\x1B[2C\u{1F469}",
+        "\tqqq",
+        "12345\u{754C}",
+        "12345\u{2764}\u{FE0F}",
+        "\u{301}",
+        "\x1B[2KX\x1B[5Dq",
+        "\x1B[9Dq",
+        "\x1B[2Bq",
+    ]
+    for rule in [Unicode.Kvt, Unicode.V6, Unicode.V11] {
+        for round in 0..<36 {
+            let options = Options{
+                columns: 6,
+                rows: 3,
+                scrollback_lines: [_]usize([0, 1, 7])[round % 3],
+                xterm_js: round % 2 == 0,
+                unicode: rule,
+                ..
+            }
+            let config = ScreenOptions{ infer_wrap: round / 6 % 2 == 1, .. }
+            // The first line that is kept is the oldest there is then, or that after a climb is
+            // gone.
+            let feeds: String = "\n".repeat(options.scrollback_lines + 2 + 3 * (round / 3 % 2))
+            for mode in modes {
+                for tail in tails {
+                    var direct = Terminal.new(options)
+                    direct->set_screen_options(config, options.scrollback_lines)
+                    var d = Deferred.new(Terminal.new(options))
+                    d.terminal->set_screen_options(config, options.scrollback_lines)
+                    d->raw_wait_early()
+                    let parts: [_]String = [
+                        "${"old\r\n".repeat(10)}\x1B[31m\x1B7\x1B[H${mode}",
+                        skipped[round / 12].clone(),
+                        "\r\n${tail}${feeds}a\x1B[2b",
+                        "\x1B8X\tq",
+                    ]
+                    for part in parts {
+                        direct->feed(part)
+                        d->feed(part)
+                    }
+                    let got: String = d->read()->state_without_numbers()
+                    if got != direct->state_without_numbers() {
+                        panic("${mode:?} ${tail:?} ${round}\n${direct.state()}\ngot\n${got}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "lines that get lower numbers in a resize" {
+    let options = Options{ columns: 2, rows: 2, scrollback_lines: 2_000, .. }
+    var d = Deferred.new(Terminal.new(options))
+    d->feed("12345678\r\n".repeat(500))
+    let top: usize = d->read().top_line()
+    d->read()->resize(8, 2)
+    testing::expect(d.terminal.top_line() < top)
+    d->feed("x\r\n".repeat(5_000))
+    testing::expect(d.waiting.len() != 0)
+}
+
+test "a line that is cleared is told of" {
+    for clear in ["\x1B[2J", "\x1B[2;0J", "\x1B[?2J"] {
+        let options = Options{ columns: 10, rows: 2, scrollback_lines: 2, .. }
+        var d = Deferred.new(Terminal.new(options))
+        d->raw_wait_early()
+        d->feed("x\r\n${clear}${"x\r\n".repeat(5_000)}")
+        testing::expect(d->read()->take_cleared()[0] != usize.MAX)
+    }
+}
+
+test "a scrollback that a sweep shortens" {
+    let options = Options{ columns: 6, rows: 2, scrollback_lines: 4, scrollback_bytes: 256, .. }
+    var links = ""
+    for i in 0..<21_000 {
+        links->append("\x1B]8;;${i}\x07")
+    }
+    var d = Deferred.new(Terminal.new(options))
+    var direct = Terminal.new(options)
+    for part in ["\n".repeat(10), "${links}\x1B[m${"\r\nx".repeat(5_000)}", "x"] {
+        d->feed(part)
+        direct->feed(part)
+    }
+    testing::expect(d->read().state() == direct.state())
+}
+
+test "what never waits" {
+    let options = Options{ columns: 10, rows: 2, scrollback_lines: 2, .. }
+    let lines: String = "x\r\n".repeat(200)
+    var d = Deferred.new(Terminal.new(options))
+    d->raw_wait_early()
+    d->feed(lines)
+    testing::expect(d.waiting.len() != 0)
+    // Somebody wants to know of each line.
+    d->read()->watch(WATCH_SCROLL)
+    d->feed(lines)
+    testing::expect(d.waiting.len() == 0)
+    d->read()->watch(0)
+    // Little scrolls there.
+    d->feed("\x1B[?1049h")
+    d->feed(lines)
+    testing::expect(d.waiting.len() == 0)
+    d->feed("\x1B[?1049l")
+    // It may count the characters.
+    d->read()->set_unicode(Unicode.Provider{ properties: one_column })
+    d->feed(lines)
+    testing::expect(d.waiting.len() == 0)
+}
+
+fn one_column(_: u32, _: u32) u32 {
+    return 2
+}
+
+test "what waits can't take more than is allowed" {
+    let letters: String = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+    var links = ""
+    for a in 0..<64 {
+        for b in 0..<64 {
+            links->append("\x1B]8;;${letters[a..<(a + 1)]}${letters[b..<(b + 1)]}\x07x")
+        }
+    }
+    var marks = ""
+    var pens = ""
+    for i in 0..<8_000 {
+        marks->append("a")
+        for bit in 0..<13 {
+            marks->append([_]String(["\u{301}", "\u{302}"])[(i >> bit) & 1])
+        }
+        pens->append("\x1B[48;2;${i / 1000};${i / 100 % 10};${i % 100}m\n")
+    }
+    for input in [links, marks, pens] {
+        var t = Terminal.new(Options{ columns: 80, rows: 24, .. })
+        t->feed(input)
+        testing::expect(t.table_bytes() <= TABLE_GROWTH * input.len())
+    }
+}
+
+test "lines wait later if little of them could be skipped" {
+    let options = Options{ columns: 80, rows: 24, scrollback_lines: 1_000, .. }
+    var d = Deferred.new(Terminal.new(options))
+    // Twice as much as can be found again.
+    let some: String = "${"x".repeat(40)}\r\n".repeat(2_096)
+    d->feed(some)
+    testing::expect(d.waiting.len() != 0)
+    testing::expect(d->read().rows() == 24)
+    d->feed(some)
+    testing::expect(d.waiting.len() == 0)
+    // Until much is skipped.
+    d->feed("x\r\n".repeat(100_000))
+    testing::expect(d->read().rows() == 24)
+    d->feed(some)
+    testing::expect(d.waiting.len() != 0)
+}
+
+test "short climbs don't keep lines from being skipped" {
+    let options = Options{ columns: 80, rows: 24, scrollback_lines: 100, .. }
+    var d = Deferred.new(Terminal.new(options))
+    d->feed("${"x\r\n".repeat(80)}\x1B[3A\x1B[3B".repeat(2_000))
+    testing::expect(d->read().top_line() < 100_000)
+}

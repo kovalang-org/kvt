@@ -14,12 +14,16 @@ const bytes = process.argv.includes('--no-wasm-opt') ? fs.readFileSync(`${wasm}/
 fs.writeFileSync(`${wasm}/module.js`, syncModule(wasm, bytes))
 fs.writeFileSync(`${wasm}/module.d.ts`,
     fs.readFileSync(`${wasm}/app.d.ts`, 'utf8').replace('instantiate(): Promise<Library>', 'instantiate(properties: (code: number, preceding: number) => number, onPanic: (error: Error) => void, onMemory: (memory: Int32Array) => void, windowFlags: () => number): Library'))
-await build({
+const bundle = (outfile, early) => build({
     entryPoints: [`${root}lib/headless.cts`],
-    outfile: `${root}dist/headless.cjs`,
+    outfile,
     bundle: true, format: 'cjs', target: 'es2022', logLevel: 'warning',
     alias: { '#kvt': `${wasm}/module.js` },
+    define: { WAIT_EARLY: String(early) },
 })
+await bundle(`${root}dist/headless.cjs`, false)
+// The tests' inputs are too short to wait for a look, but in this one, which isn't published.
+await bundle(`${root}kova-out/early.cjs`, true)
 fs.copyFileSync(`${root}lib/headless.mjs`, `${root}dist/headless.mjs`)
 
 // Declare the file's own module, not an ambient module tied to the upstream package name.

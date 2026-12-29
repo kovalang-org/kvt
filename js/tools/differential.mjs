@@ -2,12 +2,14 @@ import { isUtf8 } from 'node:buffer'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import unicode11 from '@xterm/addon-unicode11'
 import xterm from '@xterm/headless'
-import { Terminal } from '../dist/headless.mjs'
 import { parseArgs, isDeepStrictEqual } from 'node:util'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { classes, generate, random, targets } from './differential-input.mjs'
 export { generate }
+
+// With --early nearly all output waits until something is read, however little it is.
+const { default: { Terminal } } = await import(process.argv.includes('--early') ? '../kova-out/early.cjs' : '../dist/headless.cjs')
 
 // Replaced after the import, the timer drives our queued writes too, so both terminals take turns on one
 // clock. Otherwise ours, sooner by design, may have run a listener's write when the two are compared.
@@ -509,7 +511,7 @@ async function main() {
         class: { type: 'string', default: classes.join(',') },
         seed: { type: 'string', default: '1' }, cases: { type: 'string', default: '100' },
         only: { type: 'string' }, skip: { type: 'string' }, files: { type: 'string' },
-        all: { type: 'boolean' }, survey: { type: 'boolean' }, help: { type: 'boolean' }
+        all: { type: 'boolean' }, survey: { type: 'boolean' }, help: { type: 'boolean' }, early: { type: 'boolean' }
     } })
     if (values.help) {
         console.log(`node tools/differential.mjs --class ${classes} --seed 1 --cases 100

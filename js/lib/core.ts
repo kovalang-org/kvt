@@ -12,6 +12,8 @@ import { Unicode } from './unicode.ts'
 
 // `STATE` and `LINES` of src/headless.kova.
 const STATE = 9
+// Set by tools/build.mjs: whether this is the build for tests in which nearly all output waits to be read.
+declare const WAIT_EARLY: boolean
 const LINES = 32
 const SHORT = 256
 // Use the 64-bit line space here; wasm periodically subtracts LINE_SHIFT from a screen.
@@ -86,6 +88,7 @@ export class Core {
         this.cols = cols
         this.rows = rows
         this.term = this.lib.open(cols, rows, scrollback)
+        if (WAIT_EARLY) this.lib.wait_early(this.term)
         this.seen = this.lib.seen(this.term) >>> 2
         this.short = this.lib.short(this.term)
     }
@@ -105,7 +108,7 @@ export class Core {
     }
     get joined(): boolean { return this.lib.joined(this.input) }
     payload(): string { return payloadText(this.lib.payload(this.term, this.input)) }
-    selectUnicode(version: number): void { this.lib.unicode(this.term, version) }
+    selectUnicode(version: number): void { this.lib.unicode(this.term, version); this.changed() }
     wcwidth(code: number): number { return this.lib.wcwidth6(code) }
     kvtWidth(text: string): number { return this.lib.kvt_width(text) }
 
@@ -172,6 +175,7 @@ export class Core {
     watch(mask: number): void {
         this.watchEvents = !!mask
         this.lib.watch(this.term, mask)
+        this.changed()
     }
     linkMarks(): Uint32Array { return this.lib.link_marks(this.term) }
     notification(): string { return payloadText(this.lib.notification(this.term)) }
