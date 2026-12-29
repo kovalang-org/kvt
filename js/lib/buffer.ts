@@ -1,6 +1,15 @@
 import type { IBuffer, IBufferCell, IBufferLine } from '@xterm/headless'
-import { Cell, content, CODE_POINT, COMBINED, EMPTY, emptyExtended, SHOWN, WIDTH_SHIFT } from './cell.ts'
+import { Cell, content, CODE_POINT, COMBINED, EMPTY, HAS_EXTENDED, SHOWN, SPECIAL, WIDTH_SHIFT } from './cell.ts'
 import type { Core } from './core.ts'
+
+// A run of Latin-1 characters of a text, which costs much less to make a string of at once than one by one.
+const LATIN = 1024
+const latin = new Uint8Array(LATIN)
+const buffer = globalThis.Buffer?.from(latin.buffer)
+function taken(count: number): string {
+    if (count === 0) return ''
+    return buffer ? buffer.toString('latin1', 0, count) : String.fromCharCode.apply(null, latin.subarray(0, count) as unknown as number[])
+}
 
 export class BufferLine implements IBufferLine {
     private version = -1
@@ -18,26 +27,34 @@ export class BufferLine implements IBufferLine {
     get isWrapped(): boolean { return this.core.wrapped(this.line) }
     get length(): number { return this.core.cols }
 
+    // Small enough that engines put it into the caller's loop: `special` has all that is rare.
     getCell(x: number, cell?: IBufferCell): IBufferCell | undefined {
         const core = this.core
-        if (x < 0 || x >= core.cols) return undefined
         if (this.version !== core.version) this.read()
+        if (!(x >= 0 && x < this.used)) return this.empty(x, cell)
         const into = (cell as Cell | undefined) ?? new Cell()
-        if (x >= this.used) {
-            into.content = EMPTY
-            into.fg = into.bg = 0
-            into.extended = emptyExtended
-            return into
-        }
         const at = this.at + 2 * x
-        // Before `cluster`, which may move the memory.
-        const style = core.memory[at + 1] * 2
-        into.content = content(core.memory[at])
+        const low = core.memory[at], style = 2 * core.memory[at + 1]
+        into.content = low | EMPTY
         into.fg = core.styles[style]
-        into.bg = core.styles[style + 1]
-        into.extended = core.extended[style / 2]
-        if (into.content & COMBINED) into.combinedData = core.cluster(this.line, x)
+        const bg = into.bg = core.styles[style + 1]
+        if ((low & SPECIAL | bg & HAS_EXTENDED) !== 0) this.special(x, into, low, style)
         return into
+    }
+
+    private empty(x: number, cell?: IBufferCell): Cell | undefined {
+        if (x < 0 || x >= this.core.cols) return undefined
+        const into = (cell as Cell | undefined) ?? new Cell()
+        into.content = EMPTY
+        into.fg = into.bg = 0
+        return into
+    }
+
+    // As in xterm.js, `combinedData` and `extended` keep what they were for a cell without.
+    private special(x: number, into: Cell, low: number, style: number): void {
+        into.content = content(low)
+        if (into.content & COMBINED) into.combinedData = this.core.cluster(this.line, x)
+        if (into.bg & HAS_EXTENDED) into.extended = this.core.extended[style / 2]
     }
 
     translateToString(trimRight = false, start = 0, end = this.core.cols): string {
@@ -56,16 +73,30 @@ export class BufferLine implements IBufferLine {
             }
             end = last & SHOWN ? Math.min(end, x + (last >> WIDTH_SHIFT)) : 0
         }
-        // xterm.js shows columns before the first as blanks; here other lines lie there.
+        // Columns before the first are blanks too; here other lines lie there.
         let text = start < 0 ? ' '.repeat(Math.max(0, Math.min(0, end) - start)) : ''
-        for (let x = Math.max(0, start); x < end;) {
-            if (x >= used) return text + ' '.repeat(end - x)
-            const shown = content(core.memory[at + 2 * x])
+        let count = 0
+        let memory = core.memory
+        const stop = Math.min(end, used)
+        let x = Math.max(0, start)
+        while (x < stop) {
+            const low = memory[at + 2 * x]
+            if ((low & ~0xff) === 0 && count < LATIN) {
+                latin[count++] = low || 32
+                x++
+                continue
+            }
+            text += taken(count)
+            count = 0
+            const shown = content(low)
             const code = shown & CODE_POINT
             text += shown & COMBINED ? core.cluster(this.line, x) : code === 0 ? ' ' : String.fromCodePoint(code)
+            // `cluster` may have moved it.
+            memory = core.memory
             x += (shown >> WIDTH_SHIFT) || 1
         }
-        return text
+        text += taken(count)
+        return x < end ? text + ' '.repeat(end - x) : text
     }
 
     private read(): void {

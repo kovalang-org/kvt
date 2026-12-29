@@ -5,13 +5,17 @@ export const CODE_POINT = 0x1f_ffff
 export const COMBINED = 0x20_0000
 export const SHOWN = COMBINED | CODE_POINT
 export const WIDTH_SHIFT = 22
+// In `Cell.bg`: only then does `Cell.extended` count.
+export const HAS_EXTENDED = 0x1000_0000
 // The `content` of an empty cell.
 export const EMPTY = 1 << WIDTH_SHIFT
 
-// The `content` of a cell from the lower half of kvt's: `Cell` in ../../src/cell.kova. Nearly all are one narrow
-// character, for which the bits above it are 0.
+// The bits of kvt's cells that nearly all have as 0: all but those of one narrow character.
+export const SPECIAL = 0xf000_0000 | 0
+
+// The `content` of a cell from the lower half of kvt's: `Cell` in ../../src/cell.kova.
 export function content(kvt: number): number {
-    if ((kvt & 0xf000_0000) === 0) return kvt | EMPTY
+    if ((kvt & SPECIAL) === 0) return kvt | EMPTY
     // Bits 29 and 30, and bit 31 for a mark with nothing before it, which has no width.
     const part = kvt >>> 29
     const width = part === 1 ? 2 : part === 0 || part === 3 ? 1 : 0
@@ -52,11 +56,11 @@ export class Cell implements IBufferCell {
 
     isInverse(): number { return this.fg & 0x400_0000 }
     isBold(): number { return this.fg & 0x800_0000 }
-    isUnderline(): number { return this.extended.underlineStyle ? 1 : this.fg & 0x1000_0000 }
+    isUnderline(): number { return this.bg & HAS_EXTENDED && this.extended.underlineStyle ? 1 : this.fg & 0x1000_0000 }
     isProtected(): number { return this.bg & 0x2000_0000 }
-    hasExtendedAttrs(): number { return this.bg & 0x1000_0000 }
-    getUnderlineStyle(): number { return this.fg & 0x1000_0000 ? this.extended.underlineStyle || 1 : 0 }
-    getUnderlineColor(): number { return this.extended.underlineColor ? color(this.extended.underlineColor) : this.getFgColor() }
+    hasExtendedAttrs(): number { return this.bg & HAS_EXTENDED }
+    getUnderlineStyle(): number { return this.fg & 0x1000_0000 ? (this.bg & HAS_EXTENDED ? this.extended.underlineStyle : 1) : 0 }
+    getUnderlineColor(): number { return this.bg & HAS_EXTENDED && this.extended.underlineColor ? color(this.extended.underlineColor) : this.getFgColor() }
     getUnderlineColorMode(): number { return this.hasExtendedAttrs() ? this.extended.underlineColor & 0x300_0000 : this.getFgColorMode() }
     isUnderlineColorDefault(): boolean { return !this.getUnderlineColorMode() }
     isUnderlineColorRGB(): boolean { return this.getUnderlineColorMode() === 0x300_0000 }
