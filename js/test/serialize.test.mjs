@@ -24,3 +24,12 @@ test('the scroll region read by serialize uses inclusive bounds', async () => {
     }
     term.dispose()
 })
+
+test('the pen exposes extended underline attributes before any print', async () => {
+    const term = new Terminal()
+    await new Promise(done => term.write('\x1b[4:3;58:2::1:2:3m', done))
+    const pen = term._core._inputHandler._curAttrData
+    assert.equal(pen.getUnderlineStyle(), 3)
+    assert.equal(pen.getUnderlineColor(), 0x010203)
+    term.dispose()
+})

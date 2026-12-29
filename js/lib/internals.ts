@@ -18,6 +18,7 @@ export function internals(core: Core) {
                 const cell = new Cell()
                 cell.fg = core.styles[at]
                 cell.bg = core.styles[at + 1]
+                cell.extended = core.extended[at / 2]
                 return cell
             }
         }
