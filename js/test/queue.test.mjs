@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Terminal } from '../dist/headless.mjs'
@@ -79,3 +80,34 @@ test('markers track edits and leave the list before disposal listeners run', asy
     assert.equal(c.isDisposed, true)
     assert.equal(b.isDisposed, false)
 })
+
+// Disable the independent slow-handler watchdog on both sides (tested separately in parser.test.mjs).
+// Run uncaught errors in separate processes so the test runner doesn't intercept them. A sync
+// handler or callback aborts the turn, while an async rejection or listener error lets it finish.
+for (const failure of ['handler', 'callback', 'rejection', 'listener']) {
+    test(`write queue after a ${failure} error`, () => {
+        function run(name) {
+            return execFileSync(process.execPath, ['-e', `
+                const { Terminal } = require(${JSON.stringify(name)})
+                const t = new Terminal({ allowProposedApi: true, logLevel: 'off' })
+                const trace = []
+                const fail = ${JSON.stringify(failure)}
+                process.on('uncaughtException', (error, origin) => trace.push(origin))
+                t.parser.registerCsiHandler({ final: 'm' }, () => {
+                    trace.push('handler')
+                    if (fail === 'handler') throw Error(fail)
+                    if (fail === 'rejection') return Promise.reject(Error(fail))
+                    return false
+                })
+                t.onBell(() => { if (fail === 'listener') throw Error(fail) })
+                t.write('a\\x1b[mb\\x07', () => {
+                    trace.push('callback')
+                    if (fail === 'callback') throw Error(fail)
+                })
+                t.write('c', () => trace.push('next'))
+                process.on('beforeExit', () => console.log(trace, t.buffer.active.getLine(0).translateToString(true)))
+            `], { cwd: new URL('..', import.meta.url), encoding: 'utf8' })
+        }
+        assert.equal(run('./dist/headless.cjs'), run('@xterm/headless'))
+    })
+}

@@ -125,3 +125,7 @@ Of the 34 for keyboard and mouse 27 send what libvterm wants. In the other 7 xte
 # Ghostty's tests
 
 `src/input/testdata/ghostty` holds the cases of its `key_encode.zig`, `mouse_encode.zig` and `paste.zig`. In 15 places kvt sends something else, marked in the file: 12 as xterm does, and three by kitty's page: Shift+A sends the text it types, and text without a key has the number 0. Left out are the tests of macOS's Option key and of keys an input method takes, which are for the program that has the window to sort out, those of win32-input-mode and the Help key, and those of pixels outside the window.
+
+The JavaScript binding follows xterm.js 6.0.0 instead. The options in `js/lib/options.ts` are
+adapted from its `OptionsService.ts`; `js/test/api.test.mjs` is its headless public Terminal test
+with types erased and imports for the local package and Node's test runner (MIT, see `LICENSE`).
