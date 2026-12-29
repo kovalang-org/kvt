@@ -579,3 +579,14 @@ fn (t: mut Terminal)->append_random(rng: mut random::PredictableGenerator) {
     let parts: [_]String = ["a", "bcdefg", "\u{4E00}", "\r\n", "\x1B[H", "\x1B[44m\x1B[K", "\x1B[A"]
     t->feed(parts[rng->below(parts.len())])
 }
+
+test "a mark after a wide character that had no room" {
+    for columns in [usize(1), 5] {
+        let options = Options{ columns: columns, rows: 3, unicode: Unicode.V6, .. }
+        var t = Terminal.new(options)
+        // The mark then joins the narrow character before.
+        t->feed("\x1B[?7labcde\u{4E00}\u{301}")
+        t->resize(7, 3)
+        t.screen.expect_sound()
+    }
+}
