@@ -103,7 +103,7 @@ fn (t: mut Terminal)->select_js(code: u32) {
 // Takes the underline's kind and colour and the link of `extended`.
 fn (s: mut Style)->extend(extended: Style) {
     s.line = extended.line
-    s.attrs = (s.attrs & ~LINK) | (extended.attrs & LINK)
+    s.attrs = (s.attrs & ~(LINK | BARE_EXTENDED)) | (extended.attrs & LINK)
     if extended.underline() != 0 {
         s->underline_with(extended.underline())
     }

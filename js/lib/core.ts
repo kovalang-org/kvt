@@ -286,7 +286,7 @@ export class Core {
         }
         for (let i = 0, at = this.styleCount * STYLE; i < read.length; i += 4, at += STYLE) {
             const attrs = read[i + 3]
-            const urlId = attrs >>> 12
+            const urlId = attrs >>> 12 & 0x7ffff
             const kind = attrs >> 9 & 7
             // 7 is an underline whose style xterm.js forgot.
             const underlineStyle = urlId ? 5 : kind === 7 ? 0 : kind
@@ -299,7 +299,7 @@ export class Core {
                 | (attrs & 8) << 26 | (attrs & 32) << 25 | (attrs & 64) << 25
             this.styles[at + 1] = color(read[i + 1])
                 | (attrs & 4) << 24 | (attrs & 2) << 26 | (attrs & 128) << 23
-                | (attrs & 256) << 21 | (underlineStyle ? 0x1000_0000 : 0)
+                | (attrs & 256) << 21 | (underlineStyle || attrs >>> 31 ? 0x1000_0000 : 0)
         }
         this.styleCount = count
     }

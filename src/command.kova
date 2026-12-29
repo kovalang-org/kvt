@@ -87,7 +87,7 @@ fn (t: mut Terminal)->open_link(address: String) {
 
 // The address of the hyperlink a cell belongs to, or null.
 pub fn (t: Terminal).link(cell: Cell) ?String in t {
-    let number: u32 = t.style(cell).attrs >> LINK_SHIFT
+    let number: u32 = (t.style(cell).attrs & LINK) >> LINK_SHIFT
     if number == 0 {
         return null
     }

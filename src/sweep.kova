@@ -139,7 +139,7 @@ fn (w: mut Sweep)->style(old: u32) u32 {
 
 // The style with the new number of its link.
 fn (w: mut Sweep)->renewed(style: Style) Style {
-    let old: usize = usize(style.attrs >> LINK_SHIFT)
+    let old: usize = usize((style.attrs & LINK) >> LINK_SHIFT)
     if old == 0 {
         return style
     }

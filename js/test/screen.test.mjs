@@ -31,6 +31,14 @@ describe('InputHandler', () => {
         }
     })
     test('save and restore cursor', () => same({ cols: 20, rows: 5 }, 'ab\r\n\x1b[31mc\x1b[s', '\x1b[4;9H\x1b[42mx', '\x1b[uy'))
+    test('cursor saves the extended flag but not the link on both screens', async () => {
+        const forms = [['\x1b7', '\x1b8'], ['\x1b[s', '\x1b[u'], ['\x1b[?1048h', '\x1b[?1048l'], ['\x1b[?1049h', '\x1b[?1049l']]
+        for (const screen of ['', '\x1b[?1049h']) for (const [save, restore] of forms) {
+            for (const saved of ['', 'd']) for (const current of ['', 'e']) {
+                await same(small, `${screen}\x1b]8;;${saved}\x07${save}\x1b]8;;${current}\x07${restore}2`)
+            }
+        }
+    })
     test('underlines and links after restoring the cursor', async () => {
         for (const seq of ['4', '4:3', '4:', '4:0', '4:9', '21', '4;58:5:9', '']) for (const link of ['', '\x1b]8;;http://a\x1b\\'])
             for (const next of ['\x1b[59m', '\x1b[58;5;9m', '\x1b[9;58m', '\x1b[24m', '\x1b[m', '\x1b[4m', '\x1b[1m', '\x1b]8;;\x1b\\']) {
