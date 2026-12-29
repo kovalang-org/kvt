@@ -64,7 +64,8 @@ export class Parser implements IParser {
 
     dispose(): void {
         this.handlers.clear()
-        this.watched = 0
+        this.core.watchHook(0, 0, true)
+        this.watched = 1
         this.joined = undefined
     }
 
@@ -149,18 +150,18 @@ export class Parser implements IParser {
     dispatch(kind: number, header: Uint32Array, data: string): Result {
         if (data.length > LIMIT) return true
         const list = this.handlers.get(kind * 0x100000000 + header[0])
-        if (!list) return false
-        return this.call(list, list.length - 1, header, data, kind === OSC || kind === DCS)
+        if (!list) return this.core.isDisposed
+        return this.call(list, list.length - 1, header, data, kind === OSC || kind === DCS, this.core.isDisposed)
     }
 
     private fallback?: () => Result
     resume(done: boolean): Result {
         const next = this.fallback
         this.fallback = undefined
-        return done || (next?.() ?? false)
+        return done || (next?.() ?? this.core.isDisposed)
     }
 
-    private call(list: Handler[], i: number, header: Uint32Array, data: string, payload: boolean): Result {
+    private call(list: Handler[], i: number, header: Uint32Array, data: string, payload: boolean, disposed: boolean): Result {
         for (; i >= 0; i--) {
             const result = list[i](header, data)
             if (result === true) return true
@@ -170,7 +171,7 @@ export class Parser implements IParser {
                     : undefined
                 // Disposal clears the active OSC/DCS list. ESC and CSI resume
                 // from a saved reference to their list even after disposal.
-                if (i) this.fallback = () => (payload && this.core.isDisposed) || this.call(list, i - 1, header, data, payload)
+                this.fallback = () => (payload && this.core.isDisposed) || this.call(list, i - 1, header, data, payload, disposed)
                 // Only OSC and DCS release their payload in a promise continuation.
                 const waiting = payload ? result.then(done => done) : result
                 return waiting.then(done => {
@@ -184,6 +185,6 @@ export class Parser implements IParser {
                 })
             }
         }
-        return false
+        return disposed
     }
 }

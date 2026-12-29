@@ -346,6 +346,7 @@ export class Terminal implements ITerminal {
         addon.activate(this)
     }
     dispose(): void {
+        if (this.#core.isDisposed) return
         this.#core.dispose()
         for (const emitter of Object.values(this.#events)) emitter.dispose()
         for (const addon of this.#addons.slice().reverse()) addon.dispose()

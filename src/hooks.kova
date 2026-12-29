@@ -4,10 +4,12 @@ const ESC_HOOK: u32 = 1
 const CSI_HOOK: u32 = 2
 const DCS_HOOK: u32 = 3
 const OSC_HOOK: u32 = 4
+const EXECUTE_HOOK: u32 = 6
 
 pub struct Hooks {
     watched: Set<u64> = Set<u64>.new(),
     short: usize = 0,
+    all: bool = false,
     pub joined: bool = false,
     // 0 at the end of the input, 1 ESC, 2 CSI, 3 DCS, 4 OSC, 5 events (mask above bit 7).
     pub kind: u32 = 0,
@@ -32,6 +34,9 @@ fn hook_key(kind: u32, id: u32) u64 {
 }
 
 pub fn (h: mut Hooks)->watch(kind: u32, id: u32, enabled: bool) {
+    if kind == 0 {
+        h.all = enabled
+    }
     let key: u64 = hook_key(kind, id)
     if h.watched.contains(key) == enabled {
         return
@@ -149,7 +154,7 @@ fn (h: mut Hooks)->parameter(byte: u8) {
 }
 
 fn (h: mut Hooks)->matches(kind: u32, id: u32) bool {
-    if !h.watched.contains(hook_key(kind, id)) {
+    if !h.all && !h.watched.contains(hook_key(kind, id)) {
         return false
     }
     h.kind = kind
@@ -249,7 +254,9 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
         for i < end && t.pending_events == 0 {
             if t.parser.state == State.Ground && t.parser.needed == 0 {
                 h->start()
-                i = t->feed_ground(bytes[..<end], i, h.short != 0, t.watched != 0)
+                if !h.all {
+                    i = t->feed_ground(bytes[..<end], i, h.short != 0, t.watched != 0)
+                }
             } else if t.parser.is_in_text() {
                 i = t->feed_text(bytes[..<end], i)
             }
@@ -271,6 +278,11 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
                     h.joined = false
                 }
             } else {
+                if h.all && byte < 0x20 && byte != ESC && byte != 0x18 && byte != 0x1A {
+                    h.kind = EXECUTE_HOOK
+                    h.id = u32(byte)
+                    return i
+                }
                 if h.short != 0 && h->short_sequence(state, byte) {
                     h.final_byte = byte
                     return i
@@ -314,6 +326,14 @@ pub fn (t: mut Terminal)->resume_hook(h: mut Hooks, handled: bool) {
                     t->finish_text(State.Device)
                 }
             }
+        }
+        EXECUTE_HOOK => {
+            if !handled {
+                t->step_c0(u8(h.id))
+            } else {
+                t.preceding = 0
+            }
+            return
         }
         // A control within a CSI must leave its parameters intact.
         _ => {

@@ -335,24 +335,6 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
                 return
             }
             if (op[0] === 'options') scrollback = kvt.options.scrollback
-            // What a disposed terminal still shows is not compared, only that it calls nobody and doesn't throw.
-            // What came before in the same step is compared as ever.
-            if (a.side.disposed && b.side.disposed) {
-                const before = side => side.log.slice(0, side.gone ? 0 : side.log.findIndex(e => e[0] === 'disposed'))
-                check('events', before(a), before(b))
-                const after = side => side.log.slice(before(side).length)
-                    .filter(e => e[0] !== 'disposed' && e[0] !== 'callback' && !['end', 'done'].includes(e.at(-1)))
-                const known = after(a).map(e => e[0])
-                for (const e of after(b)) {
-                    const at = known.indexOf(e[0])
-                    if (at < 0) check('disposed', 'nothing', e)
-                    known.splice(at, 1)
-                }
-                a.gone = b.gone = true
-                a.log.length = b.log.length = 0
-                accept('after dispose')
-                continue
-            }
             if (a.hooks.length || b.hooks.length) {
                 check('parser', a.hooks, b.hooks)
                 a.hooks.length = b.hooks.length = 0
@@ -555,7 +537,7 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        const intended = { uncut: 0, 'link markers': 0, 'fractional scrollback': 0, 'after dispose': 0, 'resize while printing': 0 }
+        const intended = { uncut: 0, 'link markers': 0, 'fractional scrollback': 0, 'resize while printing': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8

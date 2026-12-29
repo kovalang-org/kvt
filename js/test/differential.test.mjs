@@ -67,11 +67,11 @@ test('seeded async handlers and scrolled viewports agree with xterm.js', async (
     }
 })
 
-test('after dispose() only calls and errors count', async () => {
+test('after dispose() queued writes still print but control handlers are gone', async () => {
     const accepted = new Set()
     const ops = [['on', 'onLineFeed', 'none'], ['hook', 0, 'false'], ['post', 'a'], ['dispose'], ['post', 'b\r\n\x1b[1m'], ['settle']]
     assert.equal(await run({ options: {}, ops }, { accepted }), undefined)
-    assert.deepEqual([...accepted], ['after dispose'])
+    assert.deepEqual([...accepted], [])
 })
 
 test('a resize by an onScroll listener is told apart only during a write', async () => {

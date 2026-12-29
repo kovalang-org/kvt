@@ -216,3 +216,17 @@ test('option descriptors, facade identity, listener context and cell data match 
     }
     assert.deepEqual(probe(Local), probe(xterm.Terminal))
 })
+
+test('disposal leaves printing, wrapping and callbacks but not control handlers', async () => {
+    async function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true, cols: 6 })
+        const b = t.buffer.active
+        await write(t, '\x1b[1mA')
+        const queued = write(t, 'B\r\n\x1b[0mC\x1b[2J')
+        t.dispose()
+        await queued
+        await write(t, '\x1b[?1049hD\x1b]2;title\x07EFG')
+        return [b.type, b.cursorX, b.cursorY, b.getLine(0).translateToString(), b.getLine(1).translateToString(), b.getLine(0).getCell(2).isBold()]
+    }
+    assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
+})

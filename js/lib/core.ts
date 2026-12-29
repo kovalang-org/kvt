@@ -96,7 +96,8 @@ export class Core {
     get input(): Input { return this.pendingInput ??= this.lib.input() }
     dispose(): void {
         this.isDisposed = true
-        this.handlers?.dispose()
+        // Headless unregisters the control handlers but leaves printing and the queue alive.
+        if (!this.failure) this.parser.dispose()
     }
     watchEvents = false
     watchHook(kind: number, id: number, enabled: boolean): boolean {
@@ -180,7 +181,7 @@ export class Core {
         while (kind) {
             if (kind >= 256) this.onEvents?.(kind >>> 8)
             const handled = kind >= 256 || this.parser.dispatch(kind, this.lib.header(this.input),
-                kind >= 3 ? this.payload() : '')
+                (kind === 3 || kind === 4) ? this.payload() : '')
             if (handled instanceof Promise) return handled
             kind = this.lib.resume(this.term, this.input, handled)
             this.changed()
