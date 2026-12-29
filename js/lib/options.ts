@@ -131,3 +131,14 @@ function validate(key: string, value: any): unknown {
     }
     return value
 }
+
+// Indices are the first parameter of CSI t.
+const windows: (keyof Options['windowOptions'] | null)[] = [
+    null, 'restoreWin', 'minimizeWin', 'setWinPosition', 'setWinSizePixels', 'raiseWin', 'lowerWin',
+    'refreshWin', 'setWinSizeChars', 'maximizeWin', 'fullscreenWin', 'getWinState', null, 'getWinPosition',
+    'getWinSizePixels', 'getScreenSizePixels', 'getCellSizePixels', null, 'getWinSizeChars', 'getScreenSizeChars',
+    'getIconTitle', 'getWinTitle', 'pushTitle', 'popTitle', 'setWinLines'
+]
+export function windowFlags(o: Options): number {
+    return windows.reduce((flags, key, n) => key && o.windowOptions?.[key] ? flags | 1 << n : flags, 0)
+}

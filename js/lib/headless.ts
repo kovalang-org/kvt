@@ -14,9 +14,9 @@ export class Terminal implements ITerminal {
     private settings: Options
     private buffers?: IBufferNamespace
     private events = {
-        bell: new Emitter<void>(), binary: new Emitter<string>(), data: new Emitter<string>(),
+        bell: this.watched<void>(1), binary: new Emitter<string>(), data: this.watched<string>(4),
         cursorMove: new Emitter<void>(), lineFeed: new Emitter<void>(), scroll: new Emitter<number>(),
-        resize: new Emitter<{ cols: number, rows: number }>(), title: new Emitter<string>(),
+        resize: new Emitter<{ cols: number, rows: number }>(), title: this.watched<string>(2),
         writeParsed: new Emitter<void>(), buffer: new Emitter<IBuffer>()
     }
     get onBell() { return this.events.bell.event }
@@ -30,8 +30,29 @@ export class Terminal implements ITerminal {
     get onWriteParsed() { return this.events.writeParsed.event }
 
     constructor(initial: ITerminalOptions & ITerminalInitOnlyOptions = {}) {
-        const o = this.settings = options(initial, () => {})
+        const o = this.settings = options(initial, () => this.core.configure(this.settings))
         this.core = new Core(Math.max(o.cols, 2), Math.max(o.rows, 1), o.scrollback)
+        this.core.configure(o)
+    }
+    private mask = 0
+    private watched<T>(kind: number): Emitter<T> {
+        return new Emitter(active => {
+            this.mask = active ? this.mask | kind : this.mask & ~kind
+            this.core.watch(this.mask)
+            this.core.beforeHandler = this.mask ? () => this.flush() : undefined
+        })
+    }
+    private flush(): void {
+        const data = this.core.notifications()
+        for (let i = 0; i < data.length;) {
+            const end = data.indexOf('\0', i)
+            switch (data.charCodeAt(i)) {
+                case 1: this.events.bell.fire(); break
+                case 2: this.events.title.fire(data.slice(i + 1, end)); break
+                case 4: this.input(data.slice(i + 1, end), false); break
+            }
+            i = end + 1
+        }
     }
     get cols(): number { return this.core.cols }
     get rows(): number { return this.core.rows }
@@ -71,13 +92,18 @@ export class Terminal implements ITerminal {
     }
     // Keep the current write queued through its callback: more writes can arrive from there or
     // from a parser handler. Only an asynchronous handler yields within one write.
-    private async drain(): Promise<void> {
-        const start = performance.now()
-        let count = 0
+    private drain(count = 0, start = performance.now(), resume = false): void {
         while (count < this.queue.length) {
             const { data, done } = this.queue[count++]
-            const waiting = this.core.feed(data)
-            if (waiting) await waiting
+            if (!resume) {
+                const waiting = this.core.feed(data)
+                if (waiting) {
+                    waiting.then(() => this.drain(count - 1, start, true))
+                    return
+                }
+            }
+            resume = false
+            if (this.mask) this.flush()
             done?.()
             this.pending -= data.length
             if (performance.now() - start >= 12) break
@@ -110,8 +136,8 @@ export class Terminal implements ITerminal {
     scrollToLine(line: number): void { integers(line) }
     scrollToTop(): void {}
     scrollToBottom(): void {}
-    clear(): void {}
-    reset(): void {}
+    clear(): void { this.core.clear() }
+    reset(): void { this.core.reset() }
     loadAddon(addon: ITerminalAddon): void { addon.activate(this) }
     dispose(): void { for (const emitter of Object.values(this.events)) emitter.dispose() }
 }

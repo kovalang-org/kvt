@@ -41,6 +41,8 @@ pub struct Terminal {
     charsets: Charsets = Charsets{ .. },
     // The shape set by DECSCUSR, 0 to 6.
     cursor_shape: u8 = 0,
+    watched: u32 = 0,
+    notifications: String = "",
     title_text: String = "",
     replies: String = "",
     events: List<Event> = List<Event>.new(),

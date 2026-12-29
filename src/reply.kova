@@ -11,6 +11,10 @@ pub fn (t: mut Terminal)->take_replies() String {
 // Adds an answer to the terminal's own, after those to what was fed so far; dropped if too many
 // wait.
 pub fn (t: mut Terminal)->reply(text: String) {
+    if t.options.xterm_js {
+        t->notify(WATCH_DATA, text)
+        return
+    }
     if t.replies.len() + text.len() <= t.options.sequence_bytes {
         t.replies->append(text)
     }
@@ -33,7 +37,10 @@ fn (t: mut Terminal)->report_status(is_private: bool) {
         6 => {
             var y: usize = t.screen.y + 1
             var x: usize = t.screen.x + 1
-            if (t.modes & ORIGIN) != 0 {
+            if t.options.xterm_js {
+                x += usize(t.screen.is_wrapping)
+            }
+            if !t.options.xterm_js && (t.modes & ORIGIN) != 0 {
                 y -= min(t.top, t.screen.y)
                 x -= min(t.left, t.screen.x)
             }

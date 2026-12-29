@@ -3,6 +3,7 @@
 // A call into the wasm costs far more than reading an array, so cells are copied a block of lines at a time, and
 // kept until the terminal changes. `version` counts its changes: whatever holds a copy compares it. Lines have
 // kvt's numbers here, which a line keeps while it is kept, not places in the buffer.
+import { windowFlags, type Options } from './options.ts'
 import { instantiate, type Term, type Library } from '#kvt'
 
 // Lines copied at once: about a screen.
@@ -54,6 +55,23 @@ export class Core {
         else this.lib.feed(this.term, data)
         this.changed()
     }
+
+    windowFlags = 0
+    configure(o: Options): void {
+        const { backend, buildNumber } = o.windowsPty
+        const conpty = backend === 'conpty'
+        this.windowFlags = windowFlags(o)
+        this.lib.screen_options(this.term,
+            buildNumber !== undefined ? conpty && buildNumber < 21376 : !!o.windowsMode,
+            !!o.windowsMode || backend !== undefined || buildNumber !== undefined,
+            buildNumber ? conpty && buildNumber >= 21376 : !o.windowsMode,
+            o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, o.tabStopWidth, this.windowFlags)
+        this.changed()
+    }
+    clear(): void { this.lib.clear(this.term); this.changed() }
+    reset(): void { this.lib.reset(this.term); this.changed() }
+    watch(mask: number): void { this.lib.watch(this.term, mask) }
+    notifications(): string { return this.lib.notifications(this.term) }
 
     resize(cols: number, rows: number): void {
         this.lib.resize(this.term, cols, rows)

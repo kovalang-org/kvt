@@ -115,3 +115,11 @@ export js fn screen_options(
         scrollback,
     )
 }
+
+export js fn watch(t: mut Term, mask: u32) {
+    t.inner->watch(mask)
+}
+
+export js fn notifications(t: mut Term) String {
+    return t.inner->take_notifications()
+}

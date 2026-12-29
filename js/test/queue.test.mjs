@@ -20,3 +20,17 @@ test('writes wait their turn, even writes made by a callback', async () => {
     assert.equal(b.getLine(1).isWrapped, true)
     t.dispose()
 })
+
+test('individual events stay in input order, before callback and writeParsed', async () => {
+    const t = new Terminal()
+    const calls = []
+    t.onData(data => calls.push(data))
+    t.onBell(() => calls.push('bell'))
+    t.onTitleChange(title => calls.push(title))
+    t.onWriteParsed(() => calls.push('parsed'))
+    await new Promise(resolve => t.write('hi\x07\x07\x1b]0;title\x07\x1b[6n\x1b]2;title\x07', () => {
+        calls.push('callback')
+        resolve()
+    }))
+    assert.deepEqual(calls, ['bell', 'bell', 'title', '\x1b[1;3R', 'title', 'callback', 'parsed'])
+})

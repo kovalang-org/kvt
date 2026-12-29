@@ -20,7 +20,8 @@ fn (t: mut Terminal)->act_on(text: String) {
     }
     match number {
         0, 2 => {
-            if t.title_text != rest {
+            if t.options.xterm_js || t.title_text != rest {
+                t->notify(WATCH_TITLE, rest)
                 t.title_text = rest.clone()
                 t->note(Event.Title)
             }

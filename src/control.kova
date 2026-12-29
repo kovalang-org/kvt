@@ -15,7 +15,13 @@ fn (t: mut Terminal)->control(last: u8) {
         '>' => {
             if t.parser.intermediate == 0 {
                 match last {
-                    'c' => t->reply("\x1B[>1;10;0c")
+                    'c' => {
+                        if !t.options.xterm_js {
+                            t->reply("\x1B[>1;10;0c")
+                        } else if t.parser.number(0, 0) == 0 {
+                            t->reply("\x1B[>0;276;0c")
+                        }
+                    }
                     'q' => t->reply("\x1BP>|kvt\x1B\\")
                     _ => t->keyboard_control(last)
                 }
@@ -67,7 +73,9 @@ fn (t: mut Terminal)->plain_control(last: u8) {
         'a' => t->go_by(0, count)
         'b' => t->repeat(count)
         'c' => {
-            if first == 0 {
+            if first == 0 && t.options.xterm_js {
+                t->reply("\x1B[?1;2c")
+            } else if first == 0 {
                 t->reply(ATTRIBUTES)
             }
         }
