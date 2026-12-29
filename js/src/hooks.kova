@@ -1,4 +1,5 @@
 import kvt
+import std::utf8
 
 // Keep the suffix in wasm only on an actual stop. Passing it through JS at every handler would turn
 // a write with many sequences into quadratic work.
@@ -17,6 +18,25 @@ export js fn watch_hook(q: mut Input, kind: u32, id: u32, enabled: bool) {
 }
 
 export js fn watched(t: mut Term, q: mut Input, bytes: []u8, allow_surrogates: bool) u32 {
+    // InputText has already held back incomplete characters. Discard malformed bytes before they
+    // can enter a payload, but keep literal surrogates from string writes.
+    if !allow_surrogates {
+        let first: ?usize = utf8::index_of_invalid(bytes)
+        if first != null {
+            var clean = List<u8>.from(bytes[..<first])
+            var start: usize = first + 1
+            for let bad = utf8::index_of_invalid(bytes[start..]) {
+                clean->append(bytes[start..<(start + bad)])
+                start += bad + 1
+            }
+            clean->append(bytes[start..])
+            return t->observe(mut q, clean, false)
+        }
+    }
+    return t->observe(mut q, bytes, allow_surrogates)
+}
+
+fn (t: mut Term)->observe(q: mut Input, bytes: []u8, allow_surrogates: bool) u32 {
     t.inner->raw_allow_surrogates(allow_surrogates)
     let n: usize = t.inner->feed_to_hook(bytes, mut q.hooks)
     if q.hooks.kind != 0 {
@@ -28,7 +48,7 @@ export js fn watched(t: mut Term, q: mut Input, bytes: []u8, allow_surrogates: b
 }
 
 export js fn watched_text(t: mut Term, q: mut Input, text: String) u32 {
-    return watched(mut t, mut q, text.bytes(), false)
+    return t->observe(mut q, text.bytes(), false)
 }
 
 export js fn resume(t: mut Term, q: mut Input, handled: bool) u32 {
@@ -44,6 +64,6 @@ export js fn header(q: Input) List<u32> {
     return q.hooks.header()
 }
 
-export js fn payload(t: Term, q: Input) String {
-    return t.inner.hook_payload(q.hooks).clone()
+export js fn payload(t: Term, q: Input) List<u8> {
+    return List<u8>.from(t.inner.hook_payload(q.hooks).bytes())
 }

@@ -261,3 +261,31 @@ for (const Term of [xterm.Terminal, Terminal]) {
         t.dispose()
     })
 }
+
+for (const Term of [xterm.Terminal, Terminal]) {
+    const name = Term === Terminal ? 'kvt' : 'xterm.js'
+    test(`${name}: DCS drops DEL at the start of a new data run`, async () => {
+        const t = new Term({ allowProposedApi: true }), seen = []
+        t.parser.registerDcsHandler({ final: 'q' }, s => { seen.push(s); return true })
+        await write(t, '\x1bPqabc')
+        await write(t, '\x7f\x7fd\x7fe\x1b\\')
+        assert.deepEqual(seen, ['abcd\x7fe'])
+        t.dispose()
+    })
+    test(`${name}: OSC and DCS drop malformed bytes but preserve literal surrogates and U+FFFD`, async () => {
+        const t = new Term({ allowProposedApi: true }), seen = []
+        const hook = s => { seen.push(s); return true }
+        t.parser.registerOscHandler(77, hook)
+        t.parser.registerDcsHandler({ final: 'q' }, hook)
+        for (const start of ['\x1b]77;', '\x1bPq']) {
+            t.write(start)
+            t.write(Uint8Array.of(255, 97, 0xe2))
+            t.write(Uint8Array.of(0x82, 98, 0xed, 0xa0))
+            t.write(Uint8Array.of(0x80, 0xef, 0xbf, 0xbd))
+            t.write('\ud800a\udc00\ufeff')
+            await write(t, '🦊\x1b\\')
+        }
+        assert.deepEqual(seen, Array(2).fill('ab\ufffd\ud800a\udc00🦊'))
+        t.dispose()
+    })
+}

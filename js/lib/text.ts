@@ -66,3 +66,17 @@ export class InputText {
         return data
     }
 }
+
+// A payload may mix byte and string writes. The only non-UTF-8 left is a literal
+// surrogate encoded by InputText. TextDecoder would replace each of its three bytes.
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+export function payloadText(bytes: Uint8Array): string {
+    let text = '', start = 0
+    for (let i = bytes.indexOf(0xed); i >= 0; i = bytes.indexOf(0xed, i + 1)) {
+        if (bytes[i + 1] < 0xa0) continue
+        text += decoder.decode(bytes.subarray(start, i)) +
+            String.fromCharCode(0xd000 | (bytes[i + 1] & 63) << 6 | bytes[i + 2] & 63)
+        start = i + 3
+    }
+    return (text + decoder.decode(bytes.subarray(start))).replaceAll('\ufeff', '')
+}

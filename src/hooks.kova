@@ -188,6 +188,12 @@ fn (h: mut Hooks)->short_sequence(state: State, byte: u8) bool {
 pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
     h.kind = 0
     var i: usize = 0
+    // xterm.js starts a fresh DCS_PUT run on each write. DEL only survives inside a run.
+    if t.parser.state == State.Device && t.options.xterm_js {
+        for i < bytes.len() && bytes[i] == 0x7F {
+            i += 1
+        }
+    }
     for i < bytes.len() && t.pending_events == 0 {
         t->sweep_when_due()
         let end: usize = i + min(PIECE, bytes.len() - i)

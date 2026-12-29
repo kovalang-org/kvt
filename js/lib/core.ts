@@ -5,7 +5,7 @@
 // while it is kept: it is not a place in the buffer.
 import { windowFlags, type Options } from './options.ts'
 import { emptyExtended } from './cell.ts'
-import { InputText } from './text.ts'
+import { InputText, payloadText } from './text.ts'
 import { Parser } from './parser.ts'
 import { instantiate, type Input, type Term, type Library } from '#kvt'
 import { Unicode } from './unicode.ts'
@@ -144,7 +144,7 @@ export class Core {
         while (kind) {
             if (kind >= 256) this.onEvents?.(kind >>> 8)
             const handled = kind >= 256 || this.parser.dispatch(kind, this.lib.header(this.input),
-                kind >= 3 ? this.lib.payload(this.term, this.input) : '')
+                kind >= 3 ? payloadText(this.lib.payload(this.term, this.input)) : '')
             if (handled instanceof Promise) return handled
             kind = this.lib.resume(this.term, this.input, handled)
             this.changed()
