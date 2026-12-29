@@ -30,4 +30,5 @@ The default is Unicode 6. Load `@xterm/addon-unicode11` and set `terminal.unicod
 - When a resize wraps a line into more rows than `scrollback` has room for, the newest rows stay. xterm.js can put older rows of that line in their place.
 - With `scrollback: 0`, resizing to fewer rows and columns can put the bottom of xterm.js’s viewport (`baseY + rows - 1`) past its last line, so typing overwrites row 0. Here the viewport stays within the buffer.
 - A character whose UTF-8 bytes come in two writes is always kept. xterm.js drops it if the last byte of the first write is 0x80 and not the character's first, which hits dashes, curly quotes, `…` and CJK punctuation such as `。`.
+- After a listener of `onScroll` calls `resize()` while text is written, the rest of that text wraps at the new width at once. xterm.js goes on with the old width until the next control character, and loses what no longer fits.
 - `terminal.markers` holds only markers you registered. It does not expose the internal markers xterm.js creates to track OSC 8 hyperlinks.
