@@ -170,3 +170,9 @@ test('DECALN copies an explicit underline, not the link style', async () => {
 
 test('a mark after a dropped wide glyph widens the preceding cell without a placeholder', () =>
     same(small, '\x1b[?7l123a가x'))
+
+test('a mark whose character was cropped or dropped lands on a blank as wide as that was', async () => {
+    await same({}, '\u754c\u754c\u754c', ['resize', 6, 2], '\u0301')
+    await same({}, '\u754ca', ['resize', 2, 2], '\u0301', 'x')
+    await same({ cols: 13 }, 'xy0123456789\x1b[?7l\u1100\u1161', '\rab\x1b[12Gz')
+})

@@ -81,12 +81,25 @@ fn (t: mut Terminal)->join(code_point: u32, kind: u8, forced: u32) bool {
     if x > 0 && t.screen.cell(y, x).is_second_half() {
         x -= 1
     }
-    let cell: Cell = t.screen.cell(y, x)
+    var cell: Cell = t.screen.cell(y, x)
+    if forced != 0 && cell.is_wide() && t.screen.x == x + 1 && !t.screen.is_wrapping {
+        // A resize can leave the cursor on the second half. xterm.js empties both before printing.
+        if t.screen.cell(y, x + 1).is_second_half() {
+            t.screen->fill(y, x, x + 2, t->base())
+            cell = t.screen.cell(y, x)
+        }
+    }
     if forced != 0 && cell.is_empty() {
-        // The character before went elsewhere, as in a resize. xterm.js then puts the mark here.
+        // The character before went elsewhere, as in a resize, or had no room. xterm.js then puts
+        // the mark here, as wide as that was.
         let at: Place = t.screen.line
         t.screen->prepare(at, x, x + 1)
-        t.screen.pages[at.page][at.start + x] = Cell{ bits: cell.emptied().bits | u64(code_point) }
+        var bits: u64 = cell.emptied().bits | u64(code_point)
+        if forced == 3 && (t.preceding & 6) == 4 {
+            bits |= WIDE
+            t.screen->row(y).flags |= HAS_WIDE
+        }
+        t.screen.pages[at.page][at.start + x] = Cell{ bits: bits }
         return true
     }
     if (
