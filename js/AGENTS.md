@@ -1,6 +1,6 @@
 # The drop-in for @xterm/headless
 
-An npm package with the public API of `@xterm/headless` 6.0.0 (`typings/headless.d.ts`, unchanged from xterm.js) on kvt compiled to WebAssembly. A program changes the import and nothing else.
+An npm package with the public API of `@xterm/headless` 6.0.0 (`dist/headless.d.ts`, built from xterm.js’s declarations without the fixed module name) on kvt compiled to WebAssembly. A program changes the import and nothing else.
 
 ## Build and test
 

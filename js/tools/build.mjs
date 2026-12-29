@@ -18,3 +18,9 @@ for (const [format, name] of [['esm', 'mjs'], ['cjs', 'cjs']]) {
         alias: { '#kvt': `${wasm}/module.js` },
     })
 }
+
+// Declare the file's own module, not an ambient module tied to the upstream package name.
+const types = fs.readFileSync(`${root}node_modules/@xterm/headless/typings/xterm-headless.d.ts`, 'utf8')
+fs.writeFileSync(`${root}dist/headless.d.ts`, types
+    .replace("declare module '@xterm/headless' {\n", '').replace(/\n}\s*$/, '\n')
+    .replace(/^  /gm, '').replace(/^interface /gm, 'export interface '))
