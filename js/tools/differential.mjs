@@ -9,6 +9,11 @@ import { join } from 'node:path'
 import { classes, generate, random, targets } from './differential-input.mjs'
 export { generate }
 
+// Replaced after the import, the timer drives our queued writes too, so both terminals take turns on one
+// clock. Otherwise ours, sooner by design, may have run a listener's write when the two are compared.
+const timer = globalThis.setTimeout
+globalThis.setTimeout = Object.assign((...args) => timer(...args), timer)
+
 const cellMethods = `getChars getWidth getCode getFgColorMode getBgColorMode getFgColor getBgColor
     isFgRGB isBgRGB isFgPalette isBgPalette isFgDefault isBgDefault isAttributeDefault
     isInverse isBold isUnderline isBlink isInvisible isStrikethrough isItalic isDim isOverline`.split(/\s+/)
@@ -321,8 +326,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             const [left, right] = await Promise.allSettled([a.apply(reference[index]), b.apply(op)])
             if (op[0] === 'timerRace') {
                 check('callback', 'microtask timer callback', left.value)
-                if (right.value === 'microtask callback timer') accept('write before timer')
-                else check('callback', left.value, right.value)
+                check('callback', left.value, right.value)
             }
             const silent = [left, right].filter(result => result.reason === noCallback).length
             if (silent === 1) check('callback', left.reason, right.reason)
@@ -576,7 +580,7 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        const intended = { uncut: 0, 'link markers': 0, 'cursor past edge': 0, 'fractional scrollback': 0, 'after dispose': 0, 'resize while printing': 0, 'write before timer': 0 }
+        const intended = { uncut: 0, 'link markers': 0, 'cursor past edge': 0, 'fractional scrollback': 0, 'after dispose': 0, 'resize while printing': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8
