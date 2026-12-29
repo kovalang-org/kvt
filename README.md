@@ -1,6 +1,8 @@
 # kvt
 
-**A terminal emulator core in pure Kova, 7x faster than libghostty-vt. For JavaScript, C and Kova.**
+**The fastest terminal emulator core, for JavaScript and C. 48x faster than [@xterm/headless](https://www.npmjs.com/package/@xterm/headless) in Node.js, 7x faster than [libghostty-vt](https://github.com/ghostty-org/ghostty) natively.**
+
+A drop-in replacement for `@xterm/headless`, and a C library with no dependencies. Written in pure [Kova](https://github.com/kovalang-org/kova) and measured on [vtebench](#benchmarks).
 
 <p align="center">
 <a href="https://github.com/kovalang-org/kvt/blob/main/js/bench/README.md">
