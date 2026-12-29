@@ -37,41 +37,47 @@ await row('load, first write (ms)', () => loaded)
 const wait = (t, data) => new Promise((done) => t.write(data, done))
 
 const registered = 'agent log with OSC handlers registered', shell = 'agent log with shell integration'
-const inputs = { 'agent log': logBytes, [registered]: logBytes, [shell]: shellLog, 'agent log with onLineFeed': logBytes }
+const listened = 'agent log with onLineFeed'
+const cold = ['agent log', listened, shell]
+const inputs = { 'agent log': logBytes, [registered]: logBytes, [shell]: shellLog, [listened]: logBytes }
 if (folder) for (const file of fs.readdirSync(folder).filter((f) => f.endsWith('.bin')).sort()) {
     const fd = fs.openSync(path.join(folder, file)), head = Buffer.alloc(4 << 20)
     inputs[path.basename(file, '.bin')] = new Uint8Array(head.subarray(0, fs.readSync(fd, head)))
     fs.closeSync(fd)
 }
-for (const [input, data] of Object.entries(inputs)) {
-    await row(`parse ${input} (ns/byte)`, async () => {
-        const pieces = []
-        for (let i = 0; i < data.length; i += 65536) pieces.push(data.subarray(i, i + 65536))
-        const list = []
-        let calls = 0, characters = 0
-        // The first passes, by which either engine's code is compiled, don't count.
-        for (let i = 0; i < 14; i++) {
-            const t = make()
-            if (input === 'agent log with onLineFeed') t.onLineFeed(() => {})
-            if (input === registered || input === shell) {
-                for (const id of [133, 633, 1337, 7, 9]) {
-                    t.parser.registerOscHandler(id, (data) => {
-                        calls++
-                        characters += data.length
-                        return id === 633
-                    })
-                }
+// Gives the time of each pass, in a terminal of its own, and how often handlers were called.
+async function parse(input, data, passes) {
+    const pieces = []
+    for (let i = 0; i < data.length; i += 65536) pieces.push(data.subarray(i, i + 65536))
+    const list = []
+    let calls = 0, characters = 0
+    for (let i = 0; i < passes; i++) {
+        const t = make()
+        if (input === listened) t.onLineFeed(() => {})
+        if (input === registered || input === shell) {
+            for (const id of [133, 633, 1337, 7, 9]) {
+                t.parser.registerOscHandler(id, (data) => {
+                    calls++
+                    characters += data.length
+                    return id === 633
+                })
             }
-            start = performance.now()
-            for (const piece of pieces) t.write(piece)
-            await wait(t, '')
-            list.push(performance.now() - start)
-            t.dispose()
         }
-        // Not a time: bench/run.mjs checks that it is the same for all.
-        if (calls > 0) results[`= calls and characters, ${input}`] = `${calls} ${characters}`
-        return median(list.slice(7)) * 1e6 / data.length
-    })
+        start = performance.now()
+        for (const piece of pieces) t.write(piece)
+        await wait(t, '')
+        list.push((performance.now() - start) * 1e6 / data.length)
+        t.dispose()
+    }
+    // Not a time: bench/run.mjs checks that it is the same for all.
+    if (calls > 0) results[`= calls and characters, ${input}, ${passes} passes`] = `${calls} ${characters}`
+    return list
+}
+for (const [input, data] of Object.entries(inputs)) {
+    // Cold: the first pass in a process of its own, as a program's first half megabyte is. Warm: the later half of 14,
+    // when the engine has compiled what it will.
+    if (cold.includes(input)) await row(`cold parse ${input} (ns/byte)`, async () => (await parse(input, data, 1))[0])
+    await row(`parse ${input} (ns/byte)`, async () => median((await parse(input, data, 14)).slice(7)))
 }
 
 {

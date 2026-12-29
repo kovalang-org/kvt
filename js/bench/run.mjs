@@ -4,7 +4,8 @@
 // What else a machine does moves a time by a third, and by more than most rows differ. So each part of the rows runs in
 // short processes of its own, the engines right after each other and in turned order each round (A B, B A, ...). A
 // round's ratio is of two times taken seconds apart; shown are its median and its range over the rounds, and of the
-// times the medians. For parsing there are also the instructions a byte, where `perf` can count them: load doesn't
+// times the medians. `cold` is the first half megabyte in a new process; all other rows but the load are measured once the
+// code is compiled. For parsing there are also the instructions a byte, where `perf` can count them: load doesn't
 // move those.
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -22,7 +23,7 @@ const wanted = new RegExp(rows)
 const load = os.loadavg()[0]
 
 // The rows that are measured in one process.
-const PARTS = ['^load', '^parse', '^write', '^cells', '^text', '^resize', '^new']
+const PARTS = ['^load', '^cold parse agent log .ns', '^cold parse agent log with onL', '^cold parse agent log with sh', '^parse', '^write', '^cells', '^text', '^resize', '^new']
 const scripts = PARTS.map((part) => ['one.mjs', `(?=${part})(?=.*(?:${rows}))`, ...args])
 for (const [kind, what] of Object.entries(MEMORY)) if (wanted.test(what)) scripts.push(['memory.mjs', kind])
 
@@ -80,5 +81,6 @@ if (wanted.test(counted)) {
     if (counts.every((n) => n > 0)) console.log([counted, ...counts.map(show), ...counts.slice(1).map(compared(counts[0]))].join(' | '))
 }
 for (const [what, value] of Object.entries(same)) console.log(`${what.slice(2)}: ${value} in each`)
+console.log('cold: the first pass in a new process; the other rows but `load` are warm: measured after passes that count for nothing')
 console.log(`\n${runtime.split('/').pop()}, ${os.cpus().length} threads; load average ${load.toFixed(1)} before, ${os.loadavg()[0].toFixed(1)} after`
     + (load > 1.5 ? ': the machine had other work' : ''))
