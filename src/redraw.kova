@@ -1,0 +1,103 @@
+import std::math
+
+// A checkpoint is a point from which ordinary feeding does everything observable. Nothing is
+// retained by the terminal: if none is found it feeds the whole piece.
+fn (t: mut Terminal)->redraw(bytes: []u8) usize {
+    if !t.is_plain || t.watched != 0 || t.js.infer_wrap {
+        return 0
+    }
+    let s: mut Screen = mut t.screen
+    if s.y + 1 != t.bottom || s.is_wrapping || s.columns - s.x < 64 {
+        return 0
+    }
+    if t.top == 0 && (s.scrollback != 0 || s.held != 0) {
+        return 0
+    }
+    let height: usize = t.bottom - t.top
+    // Keep a region's worth of complete lines. Their line feeds discard the entire old region,
+    // including the row the replay starts on.
+    let cut: ScrollCut = scroll_cut(bytes, height)
+    if cut.lines == 0 {
+        return 0
+    }
+    if t.top == 0 {
+        s->advance_lines(cut.lines)
+    }
+    s.x = 0
+    t.preceding = 0
+    return cut.at
+}
+
+struct ScrollCut {
+    at: usize = 0,
+    lines: usize = 0,
+}
+
+// CR LF and short printable lines only. One LF in each half-block proves no line reaches 64
+// columns. Thus there are no wraps or cursor moves into the static rows, even if a pair straddles
+// two blocks.
+fn scroll_cut(bytes: []u8, keep: usize) ScrollCut {
+    var carry: u64 = 0
+    var i: usize = 0
+    var lines: usize = 0
+    if bytes[0] == '\n' {
+        i = 1
+        lines = 1
+    }
+    for i + 64 <= bytes.len() {
+        let part: []u8 = bytes[i..<(i + 64)]
+        var cr: u64 = 0
+        var lf: u64 = 0
+        var control: u64 = 0
+        for j in 0..<4 {
+            let v = u8x16.load(part[(16 * j)..<(16 * j + 16)])
+            let shift: u64 = u64(j * 16)
+            cr |= u64((v == u8x16.filled(13)).to_bits()) << shift
+            lf |= u64((v == u8x16.filled(10)).to_bits()) << shift
+            control |= u64(((v -% u8x16.filled(32)) >= u8x16.filled(95)).to_bits()) << shift
+        }
+        if (
+            control != (cr | lf)
+            || (lf & ~((cr << 1) | carry)) != 0
+            || (lf << 32) == 0
+            || (lf >> 32) == 0
+        ) {
+            break
+        }
+        carry = cr >> 63
+        lines += math::count_ones(lf)
+        i += 64
+    }
+    if lines <= keep {
+        return ScrollCut{ .. }
+    }
+    var left: usize = keep
+    for i > 0 {
+        i -= 1
+        if bytes[i] == '\n' {
+            if left == 0 {
+                return ScrollCut{ at: i + 1, lines: lines - keep }
+            }
+            left -= 1
+        }
+    }
+    return ScrollCut{ .. }
+}
+
+// A scroll from row zero changes the terminal's line numbers even with history disabled. Rebase the
+// live range in the ring, without moving cells.
+fn (s: mut Screen)->advance_lines(count: usize) {
+    var rows = List<Row>.new()
+    for y in 0..<s.height {
+        rows->push(s.row(y))
+    }
+    let until_shift: usize = ALTERNATE - MAX_SIDE -% (s.head & (ALTERNATE - 1))
+    s.head += count
+    if ABOVE_32_BITS == 0 && count >= until_shift {
+        s->shift_lines()
+    }
+    for y, row in rows {
+        s->row(y).* = row
+    }
+    s->move_to_row(s.y)
+}

@@ -1,0 +1,38 @@
+import std::testing
+
+// Compare with small writes which cannot use a checkpoint. Include hidden rows, line numbers, the
+// pending wrap and the text written after the scroll.
+fn (options: Options).check_scroll(setup: String, text: String, split: usize) {
+    var slow = Terminal.new(options)
+    var fast = Terminal.new(options)
+    slow->feed(setup)
+    fast->feed(setup)
+    for p in text.bytes().chunks(53) {
+        slow->feed(p)
+    }
+    fast->feed(text.bytes()[..<split])
+    fast->feed(text.bytes()[split..])
+    testing::expect(fast.state() == slow.state())
+    slow->feed("\x1B[6n\x1B[2;1H\x1B[K\x1B[?1049l")
+    fast->feed("\x1B[6n\x1B[2;1H\x1B[K\x1B[?1049l")
+    testing::expect(fast.state() == slow.state())
+}
+
+test "only complete short lines scroll out between two looks" {
+    let lines: String = "one\r\ntwo\r\nthree\r\n".repeat(300)
+    testing::expect(scroll_cut(lines, 2).lines > 800)
+    for js in [false, true] {
+        let options = Options{ rows: 5, xterm_js: js, .. }
+        for region in ["\x1B[1;4r", "\x1B[2;4r"] {
+            let setup = "main\x1B[?1049hFIRST\x1B[5;1HLAST${region}\x1B[4;1H\x1B[33;45m"
+            for i in 0..<65 {
+                options.check_scroll(setup, lines, i)
+            }
+            for odd in ["界", "\t", "\r", "\x08", "\x1B[32m", "\x07", "\n", "x".repeat(100)] {
+                options.check_scroll(setup, "${lines}${odd}${lines}end", 0)
+            }
+            options.check_scroll("${setup}${"x".repeat(80)}", lines, 0)
+        }
+        Options{ rows: 1, scrollback_lines: 0, xterm_js: js, .. }.check_scroll("", lines, 0)
+    }
+}
