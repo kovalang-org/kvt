@@ -86,3 +86,20 @@ fn (t: mut Terminal)->notify(kind: u32, text: String) {
 pub fn (t: mut Terminal)->take_notification() String {
     return mem::replace(mut t.notification, "")
 }
+
+const WATCH_MARKERS: u32 = 128
+
+// A splice of the normal buffer: the range and how far its lines move. Zero clears markers
+// throughout the range. The range ends before `end`, and its indices include scrollback.
+fn (t: mut Terminal)->splice(from: usize, end: usize, shift: i32) {
+    if !t.on_alternate && (t.watched & WATCH_MARKERS) != 0 && from < end {
+        t.pending_events |= WATCH_MARKERS
+        t.splice_rows = [i32(t.screen.history + from), i32(t.screen.history + end), shift]
+    }
+}
+
+pub fn (t: mut Terminal)->take_splice() List<i32> {
+    let rows: [3]i32 = t.splice_rows
+    t.splice_rows = [0, 0, 0]
+    return List<i32>.from(rows)
+}

@@ -2,6 +2,18 @@
 fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
     let y: usize = t.screen.y
     let x: usize = t.screen.x
+    if (t.watched & WATCH_MARKERS) != 0 {
+        match part {
+            0 => t->splice(y + 1, t.screen.height, 0)
+            1 => t->splice(0, y, 0)
+            2 => {
+                if !t.js.scroll_on_erase {
+                    t->splice(0, t.screen.height, 0)
+                }
+            }
+            _ => {}
+        }
+    }
     // From the first place, or up to the last, it is the whole screen, and rows lose their double
     // width.
     let is_whole: bool = (
@@ -27,7 +39,7 @@ fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
         }
         3 => {
             if t.screen.history > 0 {
-                t.pending_events |= t.watched & WATCH_SCROLL
+                t.pending_events |= t.watched & (WATCH_SCROLL | WATCH_MARKERS)
                 t.screen.history = 0
             }
         }

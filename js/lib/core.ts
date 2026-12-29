@@ -42,6 +42,7 @@ export class Core {
     cols: number
     rows: number
     version = 0
+    isDisposed = false
 
     private decoder = new InputText()
     private state: State = { version: -1, oldest: 0, top: 0, cursorY: 0, cursorX: 0, isAlternate: false }
@@ -126,12 +127,16 @@ export class Core {
         }
     }
 
-    resize(cols: number, rows: number): void {
+    markerSplice(): Int32Array { return this.lib.splice_rows(this.term) }
+    resize(cols: number, rows: number, lines?: Uint32Array): Uint32Array | undefined {
         checkSize(cols, rows)
-        this.lib.resize(this.term, cols, rows)
+        let moved: Uint32Array | undefined
+        if (lines) moved = this.lib.resize_marked(this.term, cols, rows, lines)
+        else this.lib.resize(this.term, cols, rows)
         this.cols = cols
         this.rows = rows
         this.changed()
+        return moved
     }
 
     // To be called after whatever may have changed the terminal. Nothing is read of it before it is asked for: most

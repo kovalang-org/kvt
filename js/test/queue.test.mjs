@@ -62,3 +62,20 @@ test('parser stops on each event, even inside CSI, not on each cursor move', asy
     assert.deepEqual(calls, [['lf', 1, 1], ['scroll', 1, 1], ['lf', 1, 2], ['scroll', 2, 2],
         ['lf', 1, 2], ['bell', 2], [31], ['cursor', 3]])
 })
+
+test('markers track edits and leave the list before disposal listeners run', async () => {
+    const t = new Terminal({ allowProposedApi: true, rows: 3, scrollback: 1 })
+    const a = t.registerMarker()
+    const b = t.registerMarker(1)
+    const calls = []
+    a.onDispose(() => calls.push([a.line, a.isDisposed, t.markers.includes(a)]))
+    await new Promise(done => t.write('\n\n\n\n', done))
+    assert.deepEqual(calls, [[-1, true, false]])
+    assert.equal(b.line, 0)
+    const c = t.registerMarker(-1)
+    await new Promise(done => t.write('\x1b[H\x1b[L', done))
+    assert.equal(c.line, 3)
+    await new Promise(done => t.write('\x1b[2J', done))
+    assert.equal(c.isDisposed, true)
+    assert.equal(b.isDisposed, false)
+})

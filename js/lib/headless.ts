@@ -3,6 +3,7 @@ import type { Terminal as ITerminal, ITerminalOptions, ITerminalInitOnlyOptions,
     IMarker, IModes, IParser, IUnicodeHandling, ITerminalAddon } from '@xterm/headless'
 import { Buffer } from './buffer.ts'
 import { Core } from './core.ts'
+import { Markers } from './markers.ts'
 import { Emitter } from './events.ts'
 import { options, type Options } from './options.ts'
 
@@ -37,6 +38,7 @@ export class Terminal implements ITerminal {
         const { settings: o, values } = options(initial, key => {
             if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
                 'scrollOnEraseInDisplay', 'tabStopWidth', 'windowOptions'].includes(key)) this.core.configure(o)
+            if (key === 'scrollback') this.marks?.trim()
         })
         this.settings = o
         this.values = values
@@ -47,16 +49,19 @@ export class Terminal implements ITerminal {
     }
     private mask = 0
     private watched<T>(kind: number): Emitter<T> {
-        return new Emitter(active => {
-            this.mask = active ? this.mask | kind : this.mask & ~kind
-            if (!this.core.failure) this.core.watch(this.mask)
-            this.core.onEvents = this.mask ? events => this.flush(events) : undefined
-        })
+        return new Emitter(active => this.watch(kind, active))
+    }
+    private watch(kind: number, active: boolean): void {
+        this.mask = active ? this.mask | kind : this.mask & ~kind
+        if (!this.core.failure) this.core.watch(this.mask)
+        this.core.onEvents = this.mask ? events => this.flush(events) : undefined
     }
     private flush(mask: number): void {
         if (mask & 1) this.events.bell.fire()
         if (mask & 2) this.events.title.fire(this.core.notification())
         if (mask & 4) this.input(this.core.notification(), false)
+        if (mask & 64) this.forgetBuffer()
+        if (mask & 128) this.marks?.splice()
         if (mask & 16) this.events.scroll.fire(this.namespace.active.viewportY)
         if (mask & 32) this.events.buffer.fire(this.namespace.active)
         if (mask & 8) this.events.lineFeed.fire()
@@ -146,7 +151,8 @@ export class Terminal implements ITerminal {
         cols = Math.max(cols, 2)
         rows = Math.max(rows, 1)
         const event = { cols, rows, colsChanged: cols !== this.cols, rowsChanged: rows !== this.rows }
-        this.core.resize(cols, rows)
+        if (this.marks) this.marks.resize(cols, rows)
+        else this.core.resize(cols, rows)
         this.events.resize.fire(event)
     }
     get modes(): IModes {
@@ -160,8 +166,25 @@ export class Terminal implements ITerminal {
             wraparoundMode: on(2)
         }
     }
-    get markers(): readonly IMarker[] { this.checkProposedApi(); return [] }
-    registerMarker(offset = 0): IMarker | undefined { this.checkProposedApi(); integers(offset); return undefined }
+    private marks?: Markers
+    get markers(): readonly IMarker[] {
+        this.checkProposedApi()
+        if (this.core.isAlternate) return []
+        return (this.marks ??= new Markers(this.core)).list
+    }
+    registerMarker(offset = 0): IMarker | undefined {
+        this.checkProposedApi()
+        integers(offset)
+        if (this.core.isAlternate) return undefined
+        const marks = this.marks ??= new Markers(this.core)
+        if (!marks.list.length) {
+            marks.rebase()
+            this.watch(64 | 128, true)
+        }
+        return marks.add(offset, () => {
+            if (this.marks === marks) this.watch(64 | 128, false)
+        })
+    }
     addMarker(offset: number): IMarker | undefined { return this.registerMarker(offset) }
     scrollLines(amount: number): void {
         integers(amount)
@@ -181,17 +204,41 @@ export class Terminal implements ITerminal {
         const b = this.namespace.active
         if (!b.baseY && !b.cursorY) return
         this.core.clear()
+        this.marks?.rebase()
         b.viewportY = 0
         this.events.scroll.fire(0)
     }
-    reset(): void {
+    private forgetBuffer(): void {
+        // Reset replaces the buffer. Old markers remain valid objects, but no longer track output.
+        if (this.marks) {
+            this.marks = undefined
+            this.watch(64 | 128, false)
+        }
         this.values.cols = this.cols
         this.values.rows = this.rows
-        this.core.reset()
         if (this.buffers) this.buffers.normal.viewportY = 0
+    }
+    reset(): void {
+        this.core.reset()
+        this.forgetBuffer()
         this.events.scroll.fire(0)
         if (this.buffers) this.events.buffer.fire(this.buffers.normal)
     }
-    loadAddon(addon: ITerminalAddon): void { addon.activate(this) }
-    dispose(): void { for (const emitter of Object.values(this.events)) emitter.dispose() }
+    private addons: ITerminalAddon[] = []
+    loadAddon(addon: ITerminalAddon): void {
+        const dispose = addon.dispose
+        this.addons.push(addon)
+        addon.dispose = () => {
+            const at = this.addons.indexOf(addon)
+            if (at < 0) return
+            this.addons.splice(at, 1)
+            dispose.call(addon)
+        }
+        addon.activate(this)
+    }
+    dispose(): void {
+        this.core.isDisposed = true
+        for (const emitter of Object.values(this.events)) emitter.dispose()
+        for (const addon of this.addons.slice().reverse()) addon.dispose()
+    }
 }

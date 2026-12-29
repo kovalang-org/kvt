@@ -45,6 +45,7 @@ fn (t: Terminal).has_side_margins() bool {
 
 fn (t: mut Terminal)->insert_lines(count: usize) {
     if t.is_in_region() {
+        t->splice(t.screen.y, t.bottom, i32(min(count, t.bottom - t.screen.y)))
         t->scroll_down(t.screen.y, count)
         t->carriage_return()
     }
@@ -52,6 +53,7 @@ fn (t: mut Terminal)->insert_lines(count: usize) {
 
 fn (t: mut Terminal)->delete_lines(count: usize) {
     if t.is_in_region() {
+        t->splice(t.screen.y, t.bottom, -i32(min(count, t.bottom - t.screen.y)))
         t->scroll_up(t.screen.y, count)
         t->carriage_return()
     }

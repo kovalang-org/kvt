@@ -3,6 +3,7 @@ import type { Core } from './core.ts'
 
 export function internals(core: Core) {
     return {
+        _store: { get isDisposed() { return core.isDisposed } },
         // Unicode11Addon tests the active provider via the core width service.
         unicodeService: core.unicode,
         // SerializeAddon 0.15 (VS Code) includes DECSTBM in replay data.
