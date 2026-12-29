@@ -142,4 +142,9 @@ describe('Buffer', () => {
                 ['registerMarker'], '\r\n', ['resize', cols, rows], ['resize', 10, 16], '\n'.repeat(30))
         }
     })
+    test('markers below the screen move with a scrolling region above them', async () => {
+        for (const scrollback of [0, 1, 1000]) for (const offset of [1, 2, 9]) {
+            await same({ cols: 10, rows: 3, scrollback }, '\r\n\r\n', ['registerMarker', offset], '\x1b[1;2r\x1b[2H', '\n', '\n\n', '\x1b[r\x1b[3H', '\n'.repeat(4))
+        }
+    })
 })

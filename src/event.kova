@@ -179,7 +179,8 @@ fn (t: mut Terminal)->note_scroll() {
             t.pending_events |= t.watched & WATCH_MARKERS
         }
         if t.bottom != t.screen.height {
-            t->splice(t.bottom, t.screen.height + 1, 1)
+            // Markers may sit below the screen, and those move along.
+            t->splice(t.bottom, 1 << 30, 1)
         }
     }
 }
