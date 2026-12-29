@@ -39,7 +39,7 @@ export function syncModule(folder) {
     }
 
     view(Type, at, count) {`)
-    const wasm = withRoom(fs.readFileSync(`${folder}/app.wasm`)).toString('base64')
+    const wasm = withRoom(fs.readFileSync(`${folder}/optimized.wasm`)).toString('base64')
     return `${text}
 const $wasm = "${wasm}";
 
