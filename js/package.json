@@ -2,6 +2,14 @@
   "name": "headless",
   "version": "0.1.0",
   "private": true,
+  "description": "Headless terminal emulator powered by kvt in WebAssembly, compatible with @xterm/headless 6.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kovalang-org/kvt.git",
+    "directory": "js"
+  },
+  "keywords": ["terminal", "terminal-emulator", "xterm", "headless", "webassembly", "kvt"],
+  "engines": { "node": ">=19" },
   "license": "MIT",
   "main": "dist/headless.cjs",
   "module": "dist/headless.mjs",
@@ -13,8 +21,9 @@
       "require": "./dist/headless.cjs"
     }
   },
-  "files": ["dist", "typings"],
+  "files": ["dist", "typings", "LICENSE", "NOTICES"],
   "scripts": {
+    "prepack": "node -e \"for (const file of ['LICENSE', 'NOTICES']) require('node:fs').copyFileSync('../' + file, file)\"",
     "build": "node tools/build.mjs",
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"

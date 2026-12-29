@@ -1,3 +1,5 @@
 node_modules
 dist
 kova-out
+/LICENSE
+/NOTICES
