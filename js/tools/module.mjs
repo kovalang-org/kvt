@@ -2,7 +2,7 @@
 // into one that holds the wasm and is there at once, as `new Terminal()` has to be.
 import fs from 'node:fs'
 
-export function syncModule(folder) {
+export function syncModule(folder, bytes) {
     let text = fs.readFileSync(`${folder}/app.js`, 'utf8')
     const swap = (from, to) => {
         if (text.split(from).length !== 2) throw new Error(`app.js isn't as this Kova wrote it: ${from}`)
@@ -39,7 +39,7 @@ export function syncModule(folder) {
     }
 
     view(Type, at, count) {`)
-    const wasm = withRoom(fs.readFileSync(`${folder}/optimized.wasm`)).toString('base64')
+    const wasm = withRoom(bytes).toString('base64')
     return `${text}
 const $wasm = "${wasm}";
 

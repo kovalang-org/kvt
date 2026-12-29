@@ -7,10 +7,11 @@ const root = new URL('..', import.meta.url).pathname
 execFileSync('../tools/kova', ['build', '--release'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] })
 const wasm = `${root}kova-out/browser-wasm/release`
 // Keep Kova's output intact: an incremental build may reuse it.
-execFileSync(process.execPath, [`${root}node_modules/binaryen/bin/wasm-opt`, '-O3',
-    '--enable-multivalue', '--enable-simd', '--enable-bulk-memory', '--enable-nontrapping-float-to-int', '--enable-sign-ext',
-    `${wasm}/app.wasm`, '-o', `${wasm}/optimized.wasm`], { stdio: 'inherit' })
-fs.writeFileSync(`${wasm}/module.js`, syncModule(wasm))
+const bytes = process.argv.includes('--no-wasm-opt') ? fs.readFileSync(`${wasm}/app.wasm`)
+    : execFileSync(process.execPath, [`${root}node_modules/binaryen/bin/wasm-opt`, '-O3',
+        '--enable-multivalue', '--enable-simd', '--enable-bulk-memory', '--enable-nontrapping-float-to-int', '--enable-sign-ext',
+        `${wasm}/app.wasm`, '-o', '-'], { stdio: ['ignore', 'pipe', 'inherit'] })
+fs.writeFileSync(`${wasm}/module.js`, syncModule(wasm, bytes))
 fs.writeFileSync(`${wasm}/module.d.ts`,
     fs.readFileSync(`${wasm}/app.d.ts`, 'utf8').replace('instantiate(): Promise<Library>', 'instantiate(properties: (code: number, preceding: number) => number, onPanic: (error: Error) => void, onMemory: (memory: Int32Array) => void, windowFlags: () => number): Library'))
 await build({

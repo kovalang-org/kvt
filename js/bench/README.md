@@ -1,6 +1,6 @@
 # Headless races
 
-From `js/`, after building. `INPUTS` is a directory of 80×24 terminal recordings (`cat.bin`, etc.). `ONLY='^agent$'` needs no files. Use the same Node version, machine and inputs for every engine. Each command installs pinned rivals in a new temporary directory, or set `RACE_DIR` to an empty directory once and reuse it. No rivals are installed into this project.
+From `js/`, after `npm run build` (or `npm run build -- --no-wasm-opt` for a comparison with unoptimized compiler output). `INPUTS` is a directory of 80×24 terminal recordings (`cat.bin`, etc.). `ONLY='^agent$'` needs no files. Use the same Node version, machine and inputs for every engine. Each command installs pinned rivals in a new temporary directory, or set `RACE_DIR` to an empty directory once and reuse it. No rivals are installed into this project.
 
 ```sh
 node bench/race.mjs "$INPUTS"                          # fresh and agent operations
