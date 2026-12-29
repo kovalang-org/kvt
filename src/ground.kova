@@ -350,10 +350,7 @@ fn (t: mut Terminal)->feed_text(bytes: []u8, from: usize) usize {
         if p.pending_c2 {
             return from
         }
-        var i: usize = from
-        for i < bytes.len() && bytes[i] >= 0x20 && bytes[i] < 0x7F {
-            i += 1
-        }
+        let i: usize = from + text_length(bytes[from..], bytes.len() - from)
         p->add_text(bytes[from..<i])
         return i
     }
@@ -415,6 +412,7 @@ fn (t: mut Terminal)->short_csi(b: []u8) usize {
 struct PaintCode {
     key: u64 = 0,
     tail: u8x16,
+    mask: u32 = 0,
     len: usize = 0,
     ready: bool = false,
     keep: Style = Style{ .. },
@@ -443,7 +441,7 @@ fn (t: mut Terminal)->paint_code(bytes: []u8, from: usize) usize {
     let matches: bool = (
         entry.key == key
         && entry.len != 0
-        && (u32((entry.tail != tail).to_bits()) & ((u32(1) << u32(entry.len - 8)) - 1)) == 0
+        && (u32((entry.tail != tail).to_bits()) & entry.mask) == 0
     )
     if matches && entry.ready {
         t.pen.fg = (t.pen.fg & entry.keep.fg) | entry.set.fg
@@ -466,7 +464,13 @@ fn (t: mut Terminal)->paint_code(bytes: []u8, from: usize) usize {
             && bytes[from + 2] >= '0'
             && bytes[from + 2] <= '9'
         ) {
-            t.paint_cache[pos] = PaintCode{ key: key, tail: tail, len: end - from - 2, .. }
+            t.paint_cache[pos] = PaintCode{
+                key: key,
+                tail: tail,
+                mask: (u32(1) << u32(end - from - 10)) - 1,
+                len: end - from - 2,
+                ..
+            }
         }
     } else {
         let pen: Style = t.pen
@@ -481,6 +485,7 @@ fn (t: mut Terminal)->paint_code(bytes: []u8, from: usize) usize {
         t.paint_cache[pos] = PaintCode{
             key: key,
             tail: tail,
+            mask: entry.mask,
             len: end - from - 2,
             ready: true,
             keep: t.pen,
