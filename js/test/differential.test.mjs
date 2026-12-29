@@ -76,3 +76,21 @@ test('seeded async handlers and scrolled viewports agree with xterm.js', async (
         for (let seed = 1; seed <= 8; seed++) assert.equal(await run(generate(kind, seed)), undefined, `${kind} ${seed}`)
     }
 })
+
+test('after dispose() only calls and errors count', async () => {
+    const accepted = new Set()
+    const ops = [['on', 'onLineFeed', 'none'], ['hook', 0, 'false'], ['post', 'a'], ['dispose'], ['post', 'b\r\n\x1b[1m'], ['settle']]
+    assert.equal(await run({ options: {}, ops }, { accepted }), undefined)
+    assert.deepEqual([...accepted], ['after dispose'])
+})
+
+test('a resize by an onScroll listener is told apart only during a write', async () => {
+    const options = { cols: 4, rows: 2 }, accepted = new Set()
+    const ops = ['CD x', ['on', 'onScroll', 'resize'], 'aABCDABCD']
+    assert.equal(await run({ options, ops }, { accepted }), undefined)
+    assert.deepEqual([...accepted], ['resize while printing'])
+    const calm = new Set()
+    const scrolled = ['a\r\n\n\n', ['on', 'onScroll', 'resize'], ['scrollLines', -1], 'b']
+    assert.equal(await run({ options, ops: scrolled }, { accepted: calm }), undefined)
+    assert.deepEqual([...calm], [])
+})

@@ -17,7 +17,7 @@ const events = ['onBell', 'onBinary', 'onCursorMove', 'onData', 'onLineFeed', 'o
     'onResize', 'onScroll', 'onTitleChange', 'onBufferChange', 'onDispose']
 
 export const screen = [...bufferProps, ...cellMethods, 'getLine', 'getCell', 'isWrapped', 'translateToString']
-const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners', 'parser', 'unicode', 'throws', 'callback', 'reentry']
+const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners', 'parser', 'unicode', 'throws', 'callback', 'reentry', 'disposed']
 
 // Where xterm.js doesn't wrap lines again, narrowing leaves them their old length and the text past
 // the edge; ours cuts them. Remember what each of its lines kept, by column, to accept that and nothing else.
@@ -114,7 +114,7 @@ const writing = new AsyncLocalStorage()
 const noCallback = 'no callback'
 function write(term, method, args) {
     return new Promise((resolve, reject) => {
-        const pending = { reject }
+        const pending = { reject, write: true }
         // After dispose() a callback may never come.
         const late = setTimeout(reject, 3000, noCallback)
         writing.run(pending, () => term[method](...args, () => {
@@ -146,10 +146,15 @@ function observe(term, listen, snapshotProps, options) {
     // Written without waiting: what follows runs before the data is parsed.
     function post(data) {
         const id = queued++
-        const pending = { reject(error) { side.crash ??= error } }
+        const pending = { write: true, reject(error) { side.crash ??= error } }
         writing.run(pending, () => term.write(data, () => {
             log.push(['callback', id])
         }))
+    }
+    function dispose() {
+        if (!side.disposed) log.push(['disposed'])
+        side.disposed = true
+        term.dispose()
     }
     function act(name, self) {
         switch (name) {
@@ -157,10 +162,12 @@ function observe(term, listen, snapshotProps, options) {
             case 'disposeSelf': self.disposable?.dispose(); break
             case 'disposeOther': tagged.find(t => t !== self && !t.gone)?.off(); break
             case 'input': term.input('z', false); break
-            case 'resize': term.resize(term.cols === 7 ? 9 : 7, term.rows); break
+            case 'resize':
+                if (self.event === 'onScroll' && writing.getStore()?.write) side.printing = true
+                term.resize(term.cols === 7 ? 9 : 7, term.rows); break
             case 'scroll': term.scrollLines(-1); break
             case 'write': post('w'); break
-            case 'dispose': term.dispose()
+            case 'dispose': dispose()
         }
     }
     function on(event, name) {
@@ -228,6 +235,7 @@ function observe(term, listen, snapshotProps, options) {
                 case 'options': term.options = structuredClone(args[0]); return wait()
                 case 'windowOption': if (options.windowOptions) term.options.windowOptions[args[0]] = args[1]; break
                 case 'quiet': break
+                case 'dispose': dispose(); break
                 case 'post': post(args[0]); break
                 case 'on': on(...args); break
                 case 'off': tagged[args[0]]?.off(); break
@@ -277,7 +285,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
     // Also of a resize that a listener does.
     ref.onResize(() => rememberUncut(ref))
     void ref.buffer // Made at the first look, which warns if that is after dispose().
-    let difference, buffer
+    let difference, buffer, sides = []
     const accept = name => accepted.add(name)
     function check(key, expected, actual, y, x) {
         if (expected === actual || !enabled(key) || isDeepStrictEqual(expected, actual)) return
@@ -291,12 +299,14 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         const props = ['cols', 'rows', 'modes'].filter(name => available(name))
         const capture = listeners && enabled('listeners') ? props : undefined
         const a = observe(ref, listen, capture, opts), b = observe(kvt, listen, capture, opts)
+        sides = [a.side, b.side]
         const keys = available('options') ? Object.keys(ref.options).filter(key => available(key, kvt.options)) : []
         const buffers = !screen.some(enabled) ? [] : ['active', 'normal', 'alternate'].filter(name => available(name, kvt.buffer))
         // A look at the markers makes ours keep track of lines.
         const text = ops.map(op => Array.isArray(op) ? '' : op.toString()).join('')
         const markers = (text.includes(']8;') || ops.some(op => op[0] === 'registerMarker')) && available('markers')
         const unicode = available('unicode')
+        let scrollback = kvt.options.scrollback
         for (const [index, op] of ops.entries()) {
             if (Array.isArray(op) && op[0] in xterm.Terminal.prototype && !available(op[0])) continue
             const [left, right] = await Promise.allSettled([a.apply(reference[index]), b.apply(op)])
@@ -307,6 +317,33 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             if (b.side.crash) return { key: 'kvt crashes', actual: String(b.side.crash) }
             if (a.side.crash) return { key: 'xterm.js crashes', expected: String(a.side.crash) }
             if (quiet && index < ops.length - 1) continue
+            // Ours refuses a scrollback with a fraction at once and keeps the old one. xterm.js takes it, and its
+            // buffer fails later.
+            if (op[0] === 'options' && op[1].scrollback % 1 && b.log.some(e => e[0] === 'throws')
+                && !a.log.some(e => e[0] === 'throws' && !e[1].startsWith('later: '))) {
+                check('options', scrollback, kvt.options.scrollback)
+                accept('fractional scrollback')
+                return
+            }
+            if (op[0] === 'options') scrollback = kvt.options.scrollback
+            // What a disposed terminal still shows is not compared, only that it calls nobody and doesn't throw.
+            // What came before in the same step is compared as ever.
+            if (a.side.disposed && b.side.disposed) {
+                const before = side => side.log.slice(0, side.gone ? 0 : side.log.findIndex(e => e[0] === 'disposed'))
+                check('events', before(a), before(b))
+                const after = side => side.log.slice(before(side).length)
+                    .filter(e => e[0] !== 'disposed' && e[0] !== 'callback' && !['end', 'done'].includes(e.at(-1)))
+                const known = after(a).map(e => e[0])
+                for (const e of after(b)) {
+                    const at = known.indexOf(e[0])
+                    if (at < 0) check('disposed', 'nothing', e)
+                    known.splice(at, 1)
+                }
+                a.gone = b.gone = true
+                a.log.length = b.log.length = 0
+                accept('after dispose')
+                continue
+            }
             if (a.hooks.length || b.hooks.length) {
                 check('parser', a.hooks, b.hooks)
                 a.hooks.length = b.hooks.length = 0
@@ -369,6 +406,11 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
     } catch (error) {
         // Reading a disposed terminal can throw.
         if (error !== difference) return { key: 'kvt crashes', actual: String(error.stack).slice(0, 300) }
+        // xterm.js prints on to the end of the run with the width it had, even past the end of the row.
+        if (sides.length && sides.every(side => side.printing)) {
+            accept('resize while printing')
+            return
+        }
         return broken(ref) ? { ...difference, key: 'xterm.js breaks its buffer', field: difference.key } : difference
     } finally {
         ref.dispose()
@@ -520,7 +562,7 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        const intended = { uncut: 0, 'link markers': 0, 'cursor past edge': 0 }
+        const intended = { uncut: 0, 'link markers': 0, 'cursor past edge': 0, 'fractional scrollback': 0, 'after dispose': 0, 'resize while printing': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8
