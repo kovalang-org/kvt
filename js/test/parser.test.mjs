@@ -247,6 +247,40 @@ for (const Term of [xterm.Terminal, Terminal]) {
         }
     })
 
+    test(`${name}: async handlers resume writes after input on the same microtask as xterm.js`, async ctx => {
+        // Keep the scheduler inside its 12 ms slice even on a busy machine.
+        ctx.mock.method(performance, 'now', () => 1)
+        for (const [kind, id, sequence, event] of [
+            ['Esc', { final: 'D' }, '\x1bD', 1],
+            ['Csi', { final: 'n' }, '\x1b[6n', '\x1b[2;1R'],
+            ['Dcs', { intermediates: '$', final: 'q' }, '\x1bP$qm\x1b\\', '\x1bP1$r0m\x1b\\'],
+            ['Osc', 2, '\x1b]2;title\x07', 'title']
+        ]) {
+            for (const handled of [true, false]) {
+                const t = new Term({ rows: 2, allowProposedApi: true, logLevel: 'off' }), seen = []
+                await write(t, '\n')
+                t.parser[`register${kind}Handler`](id, async () => handled)
+                t.input('a')
+                t.input('b')
+                for (const key of ['onScroll', 'onLineFeed', 'onCursorMove', 'onData', 'onBell', 'onTitleChange', 'onWriteParsed']) {
+                    t[key](value => seen.push(value ?? key))
+                }
+                t.write(sequence, () => seen.push('first'))
+                t.write('X\x07', () => seen.push('second'))
+                t.write('\n', () => seen.push('third'))
+                await Promise.resolve()
+                if (kind === 'Osc' || kind === 'Dcs') await Promise.resolve()
+                assert.deepEqual(seen, [], kind)
+                await Promise.resolve()
+                const expected = handled ? [] : [event]
+                expected.push('first', 'onBell', 'onCursorMove', 'second',
+                    !handled && kind === 'Esc' ? 2 : 1, 'onLineFeed', 'third', 'onWriteParsed')
+                assert.deepEqual(seen, expected, kind)
+                t.dispose()
+            }
+        }
+    })
+
     test(`${name}: a slow parser handler yields before fallback, suffix and callback`, async () => {
         const t = new Term({ allowProposedApi: true, logLevel: 'off' }), calls = []
         t.parser.registerCsiHandler({ final: 'z' }, () => { calls.push('older'); return true })
@@ -299,10 +333,11 @@ for (const Term of [xterm.Terminal, Terminal]) {
         ['Dcs', { final: 'q' }, '\x1bP42qab', 'cd\x1b\\', ['abcd', [42]], ['cd', [0]]]
     ]) {
         test(`${name}: register and dispose ${kind} handlers midway through a sequence`, async () => {
-            for (const action of ['first', 'add', 'remove', 'replace']) {
+            for (const action of ['first', 'add', 'remove', 'replace', 'empty']) {
                 const t = new Term({ allowProposedApi: true }), calls = []
                 const add = () => t.parser[`register${kind}Handler`](id, (...args) => { calls.push(args); return false })
                 const first = action === 'first' ? undefined : add()
+                if (action === 'empty') first.dispose()
                 await write(t, before)
                 if (action === 'remove' || action === 'replace') first.dispose()
                 if (action !== 'remove') add()

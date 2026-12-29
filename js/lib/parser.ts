@@ -11,6 +11,12 @@ type Result = boolean | Promise<boolean>
 type Params = (number | number[])[]
 type Handler = (header: Uint32Array, data: string) => Result
 
+// xterm.js's OSC and DCS handlers release their payload in a promise
+// continuation. ESC and CSI return the user's promise directly.
+function payloadResult(result: Result): Result {
+    return result instanceof Promise ? result.then(done => done) : result
+}
+
 function identifier(id: IFunctionIdentifier, min = 64): number {
     let n = 0
     if (id.prefix) {
@@ -55,7 +61,8 @@ export class Parser implements IParser {
     // xterm.js selects a live list at the end of the header. An empty list is
     // still live after disposing its last handler, unlike an absent list.
     private joined?: { active: boolean }
-    get active(): boolean { return this.handlers.size !== 0 || !!this.currentList() }
+    private watched = 0
+    get active(): boolean { return this.watched !== 0 || !!this.currentList() }
     private currentList() {
         if (this.joined && !this.core.joined) this.joined = undefined
         return this.joined
@@ -63,6 +70,7 @@ export class Parser implements IParser {
 
     dispose(): void {
         this.handlers.clear()
+        this.watched = 0
         this.joined = undefined
     }
 
@@ -77,10 +85,10 @@ export class Parser implements IParser {
         return this.register(ESC, identifier(id, 48), () => callback())
     }
     registerDcsHandler(id: IFunctionIdentifier, callback: (data: string, params: Params) => Result): IDisposable {
-        return this.register(DCS, identifier(id), (header, data) => callback(data, params(header)))
+        return this.register(DCS, identifier(id), (header, data) => payloadResult(callback(data, params(header))))
     }
     registerOscHandler(id: number, callback: (data: string) => Result): IDisposable {
-        return this.register(OSC, id, (_, data) => callback(data))
+        return this.register(OSC, id, (_, data) => payloadResult(callback(data)))
     }
 
     addCsiHandler = this.registerCsiHandler
@@ -128,6 +136,7 @@ export class Parser implements IParser {
             }
         }
         if (!list) this.handlers.set(key, list = [])
+        if (!list.length) this.watched++
         if (fallback) list.unshift(callback)
         else list.push(callback)
         return { dispose: () => {
@@ -135,7 +144,8 @@ export class Parser implements IParser {
             if (at === -1) return
             list.splice(at, 1)
             if (!list.length && this.handlers.get(key) === list) {
-                this.handlers.delete(key)
+                this.watched--
+                if (kind === ESC || kind === CSI) this.handlers.delete(key)
                 const current = this.currentList()
                 if (this.core.watchHook(kind, id, false)) this.joined = current ?? { active: true }
             }
@@ -167,12 +177,13 @@ export class Parser implements IParser {
                 // Return to the write scheduler before even trying the next handler.
                 if (i) this.fallback = () => this.call(list, i - 1, header, data)
                 // Report a rejection on a separate microtask and still run older handlers.
-                return result.catch(error => {
-                    queueMicrotask(() => { throw error })
-                    return false
-                }).then(done => {
+                return result.then(done => {
                     clearTimeout(timer)
                     return done !== false
+                }, error => {
+                    clearTimeout(timer)
+                    queueMicrotask(() => { throw error })
+                    return false
                 })
             }
         }
