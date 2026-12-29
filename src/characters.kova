@@ -102,15 +102,21 @@ fn write_characters(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Wri
             break
         }
         let columns: usize
-        match rule {
-            Unicode.Kvt => {
-                let kind: u8 = width::properties(one.code_point)
-                if width::may_join(kind) && (i == 0 || !width::joins_only_joined(kind)) {
-                    break
+        // The built-in rules agree on unified ideographs and Hangul syllables: always wide, never
+        // joining. Avoid the table lookups and the choice of rule altogether.
+        if (one.code_point -% 0x4E00) < 0x5200 || (one.code_point -% 0xAC00) < 0x2BA4 {
+            columns = 2
+        } else {
+            match rule {
+                Unicode.Kvt => {
+                    let kind: u8 = width::properties(one.code_point)
+                    if width::may_join(kind) && (i == 0 || !width::joins_only_joined(kind)) {
+                        break
+                    }
+                    columns = width::columns(kind)
                 }
-                columns = width::columns(kind)
+                _ => columns = width::xterm(one.code_point, rule.is_v11())
             }
-            _ => columns = width::xterm(one.code_point, rule.is_v11())
         }
         if columns == 2 {
             if n + 2 > cells.len() {

@@ -115,7 +115,8 @@ pub fn xterm(code_point: u32, version11: bool) usize {
     if code_point >= 0x20000 {
         return columns(above(code_point))
     }
-    let block: usize = usize(XTERM_INDEX[usize(version11) * 1024 + usize(code_point >> 7)])
-    let pp: u8 = XTERM_BLOCKS[(block << 5) | usize((code_point >> 2) & 31)]
+    let page: usize = usize(XTERM_INDEX[usize(version11) * 256 + usize(code_point >> 9)])
+    let block: usize = usize(XTERM_PAGES[(page << 4) | usize((code_point >> 5) & 15)])
+    let pp: u8 = XTERM_BLOCKS[(block << 3) | usize((code_point >> 2) & 7)]
     return usize((pp >> u8((code_point & 3) * 2)) & 3)
 }
