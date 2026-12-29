@@ -1,5 +1,9 @@
 import std::testing
 
+fn (s: State).pending() bool {
+    return (s.bracket | s.seed | s.more) != 0
+}
+
 test "structural masks across every split" {
     let input = "a\r\n\x1b[m\x1b[12;0m\x1b[0m\x1b[2K\x1b[K\x1b[3;4H\t中"
     var whole = State{ .. }
@@ -17,7 +21,6 @@ test "structural masks across every split" {
         testing::expect(all.lines == (l.lines | (r.lines << n)))
         testing::expect(all.reset == (l.reset | (r.reset << n)))
         testing::expect(all.move_cursor == (l.move_cursor | (r.move_cursor << n)))
-        testing::expect(all.position == (l.position | (r.position << n)))
     }
 }
 
@@ -59,9 +62,9 @@ test "absolute positions and C1 leads in every lane" {
         data[i] = 'H'
         let block: Block = s->next(data)
         testing::expect(!block.has_c2 && block.bad == 0)
-        testing::expect(block.position == (u64(1) << u64(i)) && block.position == block.move_cursor)
+        testing::expect(block.move_cursor == (u64(1) << u64(i)))
     }
     var s = State{ .. }
     let b: Block = s->next("\x1b[A\x1b[12G\x1b[2B\x1b[H\xC2")
-    testing::expect(b.has_c2 && b.bad == 0 && b.position == 0x4000 && b.move_cursor == 0x4884)
+    testing::expect(b.has_c2 && b.bad == 0 && b.move_cursor == 0x4884)
 }

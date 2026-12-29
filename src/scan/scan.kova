@@ -25,18 +25,12 @@ pub struct Block {
     pub move_cursor: u64 = 0,
     pub bad: u64 = 0,
     pub osc: u64 = 0,
-    // Subset of move_cursor whose parameter can take the cursor to any row.
-    pub position: u64 = 0,
     // A possible UTF-8 lead for a C1 control. Also check the byte before the block.
     pub has_c2: bool = false,
 }
 
-pub fn (s: State).pending() bool {
-    return (s.bracket | s.seed | s.more) != 0
-}
-
-// At most 64 bytes, including a possibly short last block. pending() means the input stopped after
-// ESC or within CSI; continue with more bytes or replay from that ESC.
+// At most 64 bytes, including a possibly short last block. If the input stops after ESC or within
+// CSI, continue with more bytes or replay from that ESC.
 pub fn (s: mut State)->next(input: []u8) Block {
     if input.len() == 0 {
         return Block{ .. }
@@ -127,7 +121,6 @@ pub fn (s: mut State)->next(input: []u8) Block {
     let reset: u64 = (bare | ((seed & zero) << 1) | s.after_zero) & m
 
     let sgr: u64 = end & m
-    var position: u64 = 0
     var move_cursor: u64 = 0
     var osc: u64 = 0
     var bad: u64 = controls
@@ -139,10 +132,9 @@ pub fn (s: mut State)->next(input: []u8) Block {
         )
 
         let os: u64 = equal(x0, x16, x32, x48, ']')
-        position = end & equal(x0, x16, x32, x48, 'H')
-        move_cursor = end & (move_set | position)
+        move_cursor = end & (move_set | equal(x0, x16, x32, x48, 'H'))
         osc = expected & os
-        bad |= (expected & ~(br | os)) | (end & ~(m | move_set | position | k))
+        bad |= (expected & ~(br | os)) | (end & ~(m | move_cursor | k))
     }
     s.bracket = esc >> 63
     s.seed = start >> 63
@@ -158,7 +150,6 @@ pub fn (s: mut State)->next(input: []u8) Block {
         move_cursor: move_cursor,
         bad: bad,
         osc: osc,
-        position: position,
         has_c2: has_c2,
     }
     if n == 0 {
@@ -177,7 +168,6 @@ fn (x: Block).shift(n: u64) Block {
         move_cursor: x.move_cursor >> n,
         bad: x.bad >> n,
         osc: x.osc >> n,
-        position: x.position >> n,
         has_c2: x.has_c2,
     }
 }
