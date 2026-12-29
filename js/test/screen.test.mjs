@@ -160,3 +160,6 @@ describe('Buffer', () => {
 test('resize restores stops from the last tab even when the buffer narrows', async () => {
     assert.equal(await run({ options: {}, ops: ['\x1b[3g', ['resize', 16, 4], '\t'] }), undefined)
 })
+
+test('shrinking the alternate buffer trims hyperlink markers above the cursor', () =>
+    same(small, '\x1b[?1049h\x1b]8;;u\x07a\nb\nc\nd\ne', ['resize', 5, 3], '\nf'))

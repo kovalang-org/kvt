@@ -261,7 +261,12 @@ export class Terminal implements ITerminal {
         rows = Math.max(rows, 1)
         const event = { cols, rows, colsChanged: cols !== this.#core.cols, rowsChanged: rows !== this.#core.rows }
         if (!(this.#mask & 1024)) this.#readLinks()
+        // The alternate buffer never reflows. Shrinking it pops rows below the cursor
+        // first, then trims any excess from the top of the circular list.
+        const trim = this.#altMarks && this.#core.isAlternate ? this.#core.cursorY + 1 - rows : 0
         this.#keepViewport(() => this.#marks ? this.#marks.resize(cols, rows) : this.#core.resize(cols, rows))
+        this.#altMarks?.rebase()
+        if (trim > 0) this.#altMarks?.change(-1, trim)
         this.#events.resize.fire(event)
     }
     get modes(): IModes {
