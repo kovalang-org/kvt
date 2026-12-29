@@ -14,9 +14,12 @@ function integers(...values: number[]): void {
 
 // Yield to I/O between slices without a timer's minimum delay. A replaced timer
 // belongs to the caller's clock, including when only setTimeout is mocked.
-const initialTimer = globalThis.setTimeout
+// A clock installed before import may be a bound function (node:test), a
+// Sinon clock (Vitest and modern Jest), or a Jest mock.
+const timer = globalThis.setTimeout
+const initialTimer = timer?.name === 'setTimeout' && !('clock' in timer) && !('_isMockFunction' in timer) ? timer : undefined
 function schedule(run: () => void): void {
-    if (setTimeout !== initialTimer || 'clock' in setTimeout || '_isMockFunction' in setTimeout) setTimeout(run)
+    if (globalThis.setTimeout !== initialTimer) setTimeout(run)
     else if (typeof setImmediate === 'function') setImmediate(run)
     else if (typeof MessageChannel === 'function') {
         const { port1, port2 } = new MessageChannel()

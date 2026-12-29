@@ -246,7 +246,7 @@ function observe(term, listen, snapshotProps, options) {
                     const order = []
                     const timer = wait().then(() => order.push('timer'))
                     const callback = write(term, 'write', [''], () => order.push('callback'))
-                    order.push('returned')
+                    queueMicrotask(() => order.push('microtask'))
                     await Promise.all([timer, callback])
                     return order.join(' ')
                 }
@@ -320,8 +320,8 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             if (Array.isArray(op) && op[0] in xterm.Terminal.prototype && !available(op[0])) continue
             const [left, right] = await Promise.allSettled([a.apply(reference[index]), b.apply(op)])
             if (op[0] === 'timerRace') {
-                check('callback', 'returned timer callback', left.value)
-                if (right.value === 'returned callback timer') accept('write before timer')
+                check('callback', 'microtask timer callback', left.value)
+                if (right.value === 'microtask callback timer') accept('write before timer')
                 else check('callback', left.value, right.value)
             }
             const silent = [left, right].filter(result => result.reason === noCallback).length

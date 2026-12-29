@@ -202,3 +202,27 @@ test('a clock mocking only setTimeout drives queued writes', ctx => {
     assert.equal(called, true)
     t.dispose()
 })
+
+test('a test clock installed before import also drives writes', () => {
+    execFileSync(process.execPath, ['-e', `
+        const { mock } = require('node:test')
+        mock.timers.enable({ apis: ['setTimeout'] })
+        const t = new (require('headless').Terminal)()
+        let called = false
+        t.write('x', () => { called = true })
+        require('node:assert/strict').equal(called, false)
+        mock.timers.tick(1)
+        require('node:assert/strict').equal(called, true)
+        t.dispose()
+    `])
+})
+
+test('without setImmediate, a write yields to microtasks and leaves no live ports', () => {
+    const trace = execFileSync(process.execPath, ['-e', `
+        globalThis.setImmediate = undefined
+        const t = new (require('headless').Terminal)()
+        t.write('x', () => process.stdout.write('callback'))
+        queueMicrotask(() => process.stdout.write('microtask '))
+    `], { timeout: 5000 })
+    assert.equal(String(trace), 'microtask callback')
+})
