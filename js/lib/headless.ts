@@ -125,7 +125,14 @@ export class Terminal implements ITerminal {
                 }
                 const waiting = this.core.feed(data)
                 if (waiting) {
-                    waiting.then(() => this.drain(count - 1, start, true))
+                    waiting.then(() => {
+                        if (!this.core.failure) this.drain(count - 1, start, true)
+                    }).catch(error => {
+                        if (error !== this.core.failure) throw error
+                        // A trap on resume, or in the next queued write, is still a
+                        // parser exception. There is no promise on the public API.
+                        queueMicrotask(() => { throw error })
+                    })
                     return
                 }
             }

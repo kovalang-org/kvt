@@ -45,3 +45,24 @@ other.dispose()
 await write(live, 'alive')
 assert.equal(live.buffer.active.getLine(0).translateToString(true), 'alive')
 assert.equal(called, false)
+
+// A trap during resume is still an error from processing input, not a rejected
+// promise the caller can handle (write doesn't return one).
+const asyncTerm = new Terminal({ allowProposedApi: true, scrollback: 20000 })
+asyncTerm.parser.registerCsiHandler({ final: 'z' }, async () => true)
+const resumed = new Promise(resolve => process.once('uncaughtException', (error, origin) => resolve({ error, origin })))
+asyncTerm.write('\x1b[z' + '\n'.repeat(20000))
+const failure = await resumed
+assert.equal(failure.error.name, 'Panic')
+assert.equal(failure.origin, 'uncaughtException')
+
+// A separate synchronous failure while a handler waits has already been thrown.
+// Settling the handler must not re-enter the dead module and throw it again.
+const paused = open()
+let release
+paused.parser.registerCsiHandler({ final: 'z' }, () => new Promise(resolve => { release = resolve }))
+paused.input('')
+paused.write('\x1b[z')
+assert.throws(() => paused.resize(2000, 2000), { name: 'Panic' })
+release(true)
+await write(live, '!')

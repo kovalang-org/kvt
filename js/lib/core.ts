@@ -135,7 +135,10 @@ export class Core {
             const handled = kind >= 256 || this.parser.dispatch(kind, this.lib.header(this.input),
                 kind >= 3 ? this.lib.payload(this.term, this.input) : '')
             if (handled instanceof Promise) {
-                return handled.then(done => this.finishInput(this.lib.resume(this.term, this.input, done)))
+                return handled.then(done => {
+                    // Another call can have ended the terminal while the handler waited.
+                    if (!this.failure) return this.finishInput(this.lib.resume(this.term, this.input, done))
+                })
             }
             kind = this.lib.resume(this.term, this.input, handled)
             this.changed()
