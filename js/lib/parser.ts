@@ -1,0 +1,113 @@
+// ParserApi and identifier rules from xterm.js. Copyright (c) 2019-2021 The xterm.js authors. MIT.
+import type { IFunctionIdentifier, IParser, IDisposable } from '@xterm/headless'
+import type { Core } from './core.ts'
+
+const ESC = 1, CSI = 2, DCS = 3, OSC = 4
+const LIMIT = 10_000_000 // UTF-16 code units, not bytes
+
+type Result = boolean | Promise<boolean>
+type Params = (number | number[])[]
+type Handler = (header: Uint32Array, data: string) => Result
+
+function identifier(id: IFunctionIdentifier, min = 64): number {
+    let n = 0
+    if (id.prefix) {
+        if (id.prefix.length > 1) throw new Error('only one byte as prefix supported')
+        n = id.prefix.charCodeAt(0)
+        if (n && (n < 60 || n > 63)) throw new Error('prefix must be in range 0x3c .. 0x3f')
+    }
+    if (id.intermediates) {
+        if (id.intermediates.length > 2) throw new Error('only two bytes as intermediates are supported')
+        for (let i = 0; i < id.intermediates.length; i++) {
+            const c = id.intermediates.charCodeAt(i)
+            if (c < 32 || c > 47) throw new Error('intermediate must be in range 0x20 .. 0x2f')
+            n = n << 8 | c
+        }
+    }
+    if (id.final.length !== 1) throw new Error('final must be a single byte')
+    const c = id.final.charCodeAt(0)
+    if (c < min || c > 126) throw new Error(`final must be in range ${min} .. 126`)
+    return n << 8 | c
+}
+
+// Each callback sees its own arrays, even if the previous callback mutated them.
+function params(header: Uint32Array): Params {
+    const out: Params = []
+    for (let i = 1; i < header.length;) {
+        out.push(header[i++])
+        if (header[i] !== 0x80000000) continue
+        const sub: number[] = []
+        while (header[i] === 0x80000000) {
+            sub.push(header[i + 1] | 0)
+            i += 2
+        }
+        out.push(sub)
+    }
+    return out
+}
+
+export class Parser implements IParser {
+    private core: Core
+    private handlers = new Map<number, Handler[]>()
+    constructor(core: Core) { this.core = core }
+    get active(): boolean { return this.handlers.size !== 0 }
+
+    registerCsiHandler(id: IFunctionIdentifier, callback: (params: Params) => Result): IDisposable {
+        const key = identifier(id)
+        return this.register(CSI, key, header => {
+            if (key === 116 && !(this.core.windowFlags & 1 << Math.min(24, header[1]))) return true
+            return callback(params(header))
+        })
+    }
+    registerEscHandler(id: IFunctionIdentifier, callback: () => Result): IDisposable {
+        return this.register(ESC, identifier(id, 48), () => callback())
+    }
+    registerDcsHandler(id: IFunctionIdentifier, callback: (data: string, params: Params) => Result): IDisposable {
+        return this.register(DCS, identifier(id), (header, data) => callback(data, params(header)))
+    }
+    registerOscHandler(id: number, callback: (data: string) => Result): IDisposable {
+        return this.register(OSC, id, (_, data) => callback(data))
+    }
+
+    private register(kind: number, id: number, callback: Handler): IDisposable {
+        if (id !== (id >>> 0)) return { dispose() {} }
+        const key = kind * 0x100000000 + id
+        let list = this.handlers.get(key)
+        if (!list) {
+            this.handlers.set(key, list = [])
+            this.core.watchHook(kind, id, true)
+        }
+        list.push(callback)
+        return { dispose: () => {
+            const at = list.indexOf(callback)
+            if (at === -1) return
+            list.splice(at, 1)
+            if (!list.length) {
+                this.handlers.delete(key)
+                this.core.watchHook(kind, id, false)
+            }
+        } }
+    }
+
+    dispatch(kind: number, header: Uint32Array, data: string): Result {
+        if (data.length > LIMIT) return true
+        const list = this.handlers.get(kind * 0x100000000 + header[0])
+        if (!list) return false
+        return call(list, list.length - 1, header, data)
+    }
+}
+
+function call(list: Handler[], i: number, header: Uint32Array, data: string): Result {
+    for (; i >= 0; i--) {
+        const result = list[i](header, data)
+        if (result === true) return true
+        if (result instanceof Promise) {
+            // xterm reports a rejection on a separate microtask and still runs older handlers.
+            return result.catch(error => {
+                queueMicrotask(() => { throw error })
+                return false
+            }).then(done => done !== false || call(list, i - 1, header, data))
+        }
+    }
+    return false
+}

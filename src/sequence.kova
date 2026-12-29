@@ -22,7 +22,7 @@ pub fn (t: mut Terminal)->feed_to_sequence(bytes: []u8) Fed {
     var i: usize = 0
     for i < end {
         if t.parser.state == State.Ground && t.parser.needed == 0 {
-            i = t->feed_ground(bytes[..<end], i)
+            i = t->feed_ground(bytes[..<end], i, false)
         } else if t.parser.is_in_text() {
             i = t.parser->feed_text(bytes[..<end], i)
         }

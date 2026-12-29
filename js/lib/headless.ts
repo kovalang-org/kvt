@@ -65,7 +65,7 @@ export class Terminal implements ITerminal {
     private checkProposedApi(): void {
         if (!this.settings.allowProposedApi) throw new Error('You must set the allowProposedApi option to true to use proposed API')
     }
-    get parser(): IParser { this.checkProposedApi(); throw new Error('Parser not implemented') }
+    get parser(): IParser { this.checkProposedApi(); return this.core.parser }
     get unicode(): IUnicodeHandling { this.checkProposedApi(); throw new Error('Unicode not implemented') }
     get buffer(): IBufferNamespace {
         this.checkProposedApi()

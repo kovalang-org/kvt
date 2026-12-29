@@ -5,7 +5,7 @@
 const MAX_DIGITS: usize = 18
 
 // Reads from `from` on, in the ground state, up to the first byte that has to go through `step`.
-fn (t: mut Terminal)->feed_ground(bytes: []u8, from: usize) usize {
+fn (t: mut Terminal)->feed_ground(bytes: []u8, from: usize, stop_at_escape: bool) usize {
     var i: usize = from
     for i < bytes.len() {
         let byte: u8 = bytes[i]
@@ -26,6 +26,9 @@ fn (t: mut Terminal)->feed_ground(bytes: []u8, from: usize) usize {
                 i += 1
             }
             ESC => {
+                if stop_at_escape {
+                    return i
+                }
                 let next: usize = t->feed_control(bytes, i)
                 if next == i {
                     // Else one that chooses a character set: many programs write `ESC ( B` each

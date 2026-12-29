@@ -12,6 +12,8 @@ export js fn open(columns: usize, rows: usize, scrollback: usize) Term {
                 columns: columns,
                 rows: rows,
                 scrollback_lines: scrollback,
+                // A hook accepts 10 million UTF-16 units, plus the OSC or DCS header.
+                sequence_bytes: 30_001_024,
                 xterm_js: true,
                 ..
             },

@@ -14,7 +14,7 @@ fn (t: mut Terminal)->feed_piece(bytes: []u8) {
     var i: usize = 0
     for i < bytes.len() {
         if t.parser.state == State.Ground && t.parser.needed == 0 {
-            i = t->feed_ground(bytes, i)
+            i = t->feed_ground(bytes, i, false)
         } else if t.parser.is_in_text() {
             i = t.parser->feed_text(bytes, i)
         }

@@ -1,0 +1,240 @@
+// Optional stops for hosts which run their own handlers. In particular, registering just OSC
+// handlers leaves the fast paths for printing and CSI intact.
+const ESC_HOOK: u32 = 1
+const CSI_HOOK: u32 = 2
+const DCS_HOOK: u32 = 3
+const OSC_HOOK: u32 = 4
+
+pub struct Hooks {
+    watched: Set<u64> = Set<u64>.new(),
+    short: usize = 0,
+    // 0 at the end of the input, 1 ESC, 2 CSI, 3 DCS, 4 OSC.
+    pub kind: u32 = 0,
+    id: u32 = 0,
+    offset: usize = 0,
+    final_byte: u8 = 0,
+    // kvt itself only needs one intermediate, 16-bit numbers and 32 places altogether. The handler
+    // sees both intermediates, and 32 parameters and 32 subparameters of 31 bits each.
+    collect: u32 = 0,
+    params: List<u32> = List<u32>.new(),
+    main: usize = 0,
+    sub: usize = 0,
+    ignore: bool = false,
+}
+
+pub fn Hooks.new() Hooks {
+    return Hooks{ .. }
+}
+
+fn hook_key(kind: u32, id: u32) u64 {
+    return (u64(kind) << 32) | u64(id)
+}
+
+pub fn (h: mut Hooks)->watch(kind: u32, id: u32, enabled: bool) {
+    let key: u64 = hook_key(kind, id)
+    if h.watched.contains(key) == enabled {
+        return
+    }
+    if enabled {
+        h.watched->add(key)
+        h.short += usize(kind <= CSI_HOOK)
+    } else {
+        h.watched->remove(key)
+        h.short -= usize(kind <= CSI_HOOK)
+    }
+}
+
+fn (h: mut Hooks)->start() {
+    h.collect = 0
+    h.params->clear()
+    h.main = 1
+    h.sub = 0
+    h.ignore = false
+}
+
+// The identifier, then parameters. A colon is 0x80000000, an empty subparameter 0xffffffff.
+pub fn (h: Hooks).header() List<u32> {
+    var out = List<u32>.from([h.id])
+    if h.kind == CSI_HOOK || h.kind == DCS_HOOK {
+        if h.params.len() == 0 {
+            out->push(0)
+        } else {
+            out->append(h.params)
+        }
+    }
+    return out
+}
+
+fn (h: mut Hooks)->parameter(byte: u8) {
+    if h.params.len() == 0 {
+        h.params->push(0)
+    }
+    if byte == ';' {
+        h.ignore = h.main >= 32
+        if !h.ignore {
+            h.main += 1
+            h.params->push(0)
+        } else {
+            h.main = 33
+        }
+    } else if byte == ':' {
+        h.ignore = h.main > 32 || h.sub >= 32
+        if !h.ignore {
+            h.sub += 1
+            h.params->append([0x80000000, u32.MAX])
+        }
+    } else if !h.ignore {
+        let i: usize = h.params.len() - 1
+        let value: u32 = h.params[i]
+        var n: u64 = u64(byte - '0')
+        if value != u32.MAX {
+            n += u64(value) * 10
+        }
+        if n > 0x7FFFFFFF {
+            n = 0x7FFFFFFF
+        }
+        h.params[i] = u32(n)
+    }
+}
+
+fn (h: mut Hooks)->matches(kind: u32, id: u32) bool {
+    if !h.watched.contains(hook_key(kind, id)) {
+        return false
+    }
+    h.kind = kind
+    h.id = id
+    return true
+}
+
+fn (h: mut Hooks)->text(state: State, text: String) bool {
+    if state == State.Command {
+        let end: usize = text.index_of(";") ?? text.len()
+        let id: ?u32 = u32.parse(text[..<end])
+        h.offset = min(text.len(), end + 1)
+        return id != null && h->matches(OSC_HOOK, id)
+    }
+    if state != State.Device {
+        return false
+    }
+    h->start()
+    var intermediate: bool = false
+    for i, byte in text.bytes() {
+        if byte < 0x20 || byte == 0x7F {
+            continue
+        }
+        if byte >= '@' {
+            h.offset = i + 1
+            return byte < 0x7F && h->matches(DCS_HOOK, (h.collect << 8) | u32(byte))
+        }
+        if byte < '0' {
+            intermediate = true
+        } else if intermediate || (byte >= '<' && (h.collect != 0 || h.params.len() != 0)) {
+            return false
+        } else if byte < '<' {
+            h->parameter(byte)
+            continue
+        }
+        h.collect = (h.collect << 8) | u32(byte)
+    }
+    return false
+}
+
+fn (h: mut Hooks)->short_sequence(state: State, byte: u8) bool {
+    if byte < 0x20 || byte >= 0x7F {
+        return false
+    }
+    if state == State.Escape {
+        if byte >= '0' {
+            if h.collect == 0 {
+                match byte {
+                    '[', ']', 'P', 'X', '^', '_' => return false
+                    _ => {}
+                }
+            }
+            return h->matches(ESC_HOOK, (h.collect << 8) | u32(byte))
+        }
+    } else if state == State.Control || state == State.ControlEnd {
+        if byte >= '@' {
+            return h->matches(CSI_HOOK, (h.collect << 8) | u32(byte))
+        }
+        if byte >= '0' && byte < '<' {
+            h->parameter(byte)
+            return false
+        }
+    } else {
+        return false
+    }
+    h.collect = (h.collect << 8) | u32(byte)
+    return false
+}
+
+// Returns the number of bytes taken. Where `kind` is not zero, call `resume_hook` before feeding
+// more bytes, even at the very end of a write.
+pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
+    h.kind = 0
+    var i: usize = 0
+    for i < bytes.len() {
+        t->sweep_when_due()
+        let end: usize = i + min(PIECE, bytes.len() - i)
+        for i < end {
+            if t.parser.state == State.Ground && t.parser.needed == 0 {
+                i = t->feed_ground(bytes[..<end], i, h.short != 0)
+            } else if t.parser.is_in_text() {
+                i = t.parser->feed_text(bytes[..<end], i)
+            }
+            if i == end {
+                break
+            }
+            let state: State = t.parser.state
+            let byte: u8 = bytes[i]
+            i += 1
+            if t.parser.is_in_text() {
+                if t.parser->read_text(byte) {
+                    h->start()
+                    if !t.parser.is_too_long && h->text(state, t.sequence()) {
+                        return i
+                    }
+                    t->finish_text(state)
+                }
+            } else {
+                if h.short != 0 && h->short_sequence(state, byte) {
+                    h.final_byte = byte
+                    return i
+                }
+                t->step(byte)
+                if byte == ESC || (t.parser.state == State.Control && state != State.Control) {
+                    h->start()
+                }
+            }
+        }
+    }
+    return i
+}
+
+pub fn (t: Terminal).hook_payload(h: Hooks) String in t {
+    let text: String = t.sequence()
+    return text[min(h.offset, text.len())..]
+}
+
+pub fn (t: mut Terminal)->resume_hook(h: mut Hooks, handled: bool) {
+    match h.kind {
+        ESC_HOOK, CSI_HOOK => {
+            if handled {
+                t.parser.state = State.Ground
+            } else {
+                t->step(h.final_byte)
+            }
+        }
+        OSC_HOOK, DCS_HOOK => {
+            if !handled {
+                if h.kind == OSC_HOOK {
+                    t->finish_text(State.Command)
+                } else {
+                    t->finish_text(State.Device)
+                }
+            }
+        }
+        _ => {}
+    }
+    h->start()
+}

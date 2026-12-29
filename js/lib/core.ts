@@ -4,8 +4,9 @@
 // kept until the terminal changes. `version` counts its changes: whatever holds a copy compares it. Lines have
 // kvt's numbers here, which a line keeps while it is kept, not places in the buffer.
 import { windowFlags, type Options } from './options.ts'
-import { instantiate, type Term, type Library } from '#kvt'
 import { InputText } from './text.ts'
+import { Parser } from './parser.ts'
+import { instantiate, type Input, type Term, type Library } from '#kvt'
 
 // Lines copied at once: about a screen.
 const BLOCK = 32
@@ -33,7 +34,7 @@ export class Core {
     rows: number
     version = 0
 
-    private input = new InputText()
+    private decoder = new InputText()
     private state: State = { version: -1, oldest: 0, top: 0, cursorY: 0, cursorX: 0, isAlternate: false }
     private blocks = new Map<number, Uint32Array>()
     private styleCount = 0
@@ -48,12 +49,26 @@ export class Core {
         this.term = this.lib.open(cols, rows, scrollback)
     }
 
+    private handlers?: Parser
+    private pendingInput?: Input
+    get parser(): Parser { return this.handlers ??= new Parser(this) }
+    get input(): Input { return this.pendingInput ??= this.lib.input() }
+    watchEvents = false
+    watchHook(kind: number, id: number, enabled: boolean): void {
+        this.lib.watch_hook(this.input, kind, id, enabled)
+    }
+
     // Flush pending events before control passes to a registered parser handler.
     beforeHandler?: () => void
 
     // A promise holds the write queue at this input until all its handlers have finished.
     feed(data: string | Uint8Array): void | Promise<void> {
-        data = this.input.decode(data)
+        data = this.decoder.decode(data)
+        if (this.handlers?.active || this.watchEvents) {
+            const kind = typeof data === 'string' ? this.lib.watched_text(this.term, this.input, data)
+                : this.lib.watched(this.term, this.input, data)
+            return this.finishInput(kind)
+        }
         if (typeof data === 'string') this.lib.feed_text(this.term, data)
         else this.lib.feed(this.term, data)
         this.changed()
@@ -75,6 +90,19 @@ export class Core {
     reset(): void { this.lib.reset(this.term); this.changed() }
     watch(mask: number): void { this.lib.watch(this.term, mask) }
     notifications(): string { return this.lib.notifications(this.term) }
+    private finishInput(kind: number): void | Promise<void> {
+        this.changed()
+        while (kind) {
+            this.beforeHandler?.()
+            const handled = kind === 5 || this.parser.dispatch(kind, this.lib.header(this.input),
+                kind >= 3 ? this.lib.payload(this.term, this.input) : '')
+            if (handled instanceof Promise) {
+                return handled.then(done => this.finishInput(this.lib.resume(this.term, this.input, done)))
+            }
+            kind = this.lib.resume(this.term, this.input, handled)
+            this.changed()
+        }
+    }
 
     resize(cols: number, rows: number): void {
         this.lib.resize(this.term, cols, rows)

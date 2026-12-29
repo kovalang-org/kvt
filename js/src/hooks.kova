@@ -1,0 +1,48 @@
+import kvt
+
+// Keep the suffix in wasm only on an actual stop. Passing it through JS at every handler would turn
+// a write with many sequences into quadratic work.
+pub struct Input {
+    hooks: kvt::Hooks,
+    rest: List<u8> = List<u8>.new(),
+    at: usize = 0,
+}
+
+export js fn input() Input {
+    return Input{ hooks: kvt::Hooks.new(), .. }
+}
+
+export js fn watch_hook(q: mut Input, kind: u32, id: u32, enabled: bool) {
+    q.hooks->watch(kind, id, enabled)
+}
+
+export js fn watched(t: mut Term, q: mut Input, bytes: []u8) u32 {
+    let n: usize = t.inner->feed_to_hook(bytes, mut q.hooks)
+    if q.hooks.kind != 0 {
+        q.rest->clear()
+        q.rest->append(bytes[n..])
+        q.at = 0
+    }
+    return q.hooks.kind
+}
+
+export js fn watched_text(t: mut Term, q: mut Input, text: String) u32 {
+    return watched(mut t, mut q, text.bytes())
+}
+
+export js fn resume(t: mut Term, q: mut Input, handled: bool) u32 {
+    t.inner->resume_hook(mut q.hooks, handled)
+    q.at += t.inner->feed_to_hook(q.rest[q.at..], mut q.hooks)
+    if q.hooks.kind == 0 {
+        q.rest->clear()
+    }
+    return q.hooks.kind
+}
+
+export js fn header(q: Input) List<u32> {
+    return q.hooks.header()
+}
+
+export js fn payload(t: Term, q: Input) String {
+    return t.inner.hook_payload(q.hooks).clone()
+}
