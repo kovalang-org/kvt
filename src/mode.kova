@@ -334,6 +334,7 @@ pub fn (t: mut Terminal)->reset() {
     t->reset_tabs()
     t.cursor_shape = 0
     if t.options.xterm_js {
+        t.reset_size = u32(t.columns()) | (u32(t.rows()) << 16)
         t->set_mode(NEWLINE, t.js.convert_eol)
         t->set_mode(CURSOR_BLINK, t.js.cursor_blink)
     } else if t.title_text.len() != 0 {

@@ -122,6 +122,7 @@ export class Core {
             ['xterm', 'rxvt-unicode', 'linux', 'screen'].findIndex(name => o.termName?.startsWith(name)) + 1)
         this.changed()
     }
+    get resetSize(): number { return this.lib.reset_size(this.term) }
     get modes(): number { return this.lib.modes(this.term) }
     clear(): void { this.lib.clear(this.term); this.changed() }
     reset(): void { this.lib.reset(this.term); this.changed() }

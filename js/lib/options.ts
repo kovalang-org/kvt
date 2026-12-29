@@ -52,7 +52,7 @@ const defaults: Record<string, unknown> = {
     overviewRuler: {}
 }
 
-export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, changed: (key: string) => void, sync: () => void) {
+export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, changed: (key: string) => void, sync: (key?: string) => void) {
     const values = { ...defaults }
     for (const [key, value] of Object.entries(initial)) {
         if (Object.hasOwn(values, key)) {
@@ -60,10 +60,10 @@ export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, ch
         }
     }
     const settings = new Proxy(values, {
-        // CSI 20 and DECSET 12 update these two options directly. Pull them on access,
-        // never at the end of a write.
+        // CSI 20 and DECSET 12 update modes; RIS adopts the current size as the initial
+        // size. Pull these options on access, never at the end of a write.
         get(target, key: string) {
-            if (key === 'convertEol' || key === 'cursorBlink') sync()
+            if (key === 'convertEol' || key === 'cursorBlink' || key === 'cols' || key === 'rows') sync(key)
             return target[key]
         },
         set(target, key: string, value) {

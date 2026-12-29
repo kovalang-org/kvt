@@ -126,6 +126,10 @@ export js fn reset(t: mut Term) {
     t.inner->reset()
 }
 
+export js fn reset_size(t: Term) u32 {
+    return t.inner.reset_size
+}
+
 export js fn screen_options(
     t: mut Term,
     infer_wrap: bool,

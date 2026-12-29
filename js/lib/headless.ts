@@ -16,7 +16,6 @@ export class Terminal implements ITerminal {
     private internal?: ReturnType<typeof internals>
     get _core() { return this.internal ??= internals(this.core) }
     private settings: Options
-    private values: Options
     private buffers?: { active: Buffer, normal: Buffer, alternate: Buffer, onBufferChange: IBufferNamespace['onBufferChange'] }
     private events = {
         bell: this.watched<void>(1), binary: new Emitter<string>(), data: this.watched<string>(4),
@@ -40,14 +39,21 @@ export class Terminal implements ITerminal {
                 'scrollOnEraseInDisplay', 'tabStopWidth', 'windowOptions', 'cursorBlink', 'cursorStyle',
                 'termName'].includes(key)) this.keepViewport(() => this.core.configure(values))
             if (key === 'scrollback') this.marks?.trim()
-        }, () => {
+        }, key => {
+            if (key === 'cols' || key === 'rows') {
+                const size = this.core.resetSize
+                if (size) {
+                    values.cols = size & 0xffff
+                    values.rows = size >>> 16
+                }
+                return
+            }
             const modes = this.core.modes
             values.convertEol = !!(modes & 2)
             values.cursorBlink = !!(modes & 1024)
         })
         this.settings = o
-        this.values = values
-        this.core = new Core(Math.max(o.cols, 2), Math.max(o.rows, 1), o.scrollback, () => {
+        this.core = new Core(Math.max(values.cols, 2), Math.max(values.rows, 1), o.scrollback, () => {
             this.queue.length = this.pending = 0
         })
         this.core.configure(values)
@@ -152,7 +158,10 @@ export class Terminal implements ITerminal {
     input(data: string, wasUserInput = true): void {
         if (this.settings.disableStdin) return
         if (wasUserInput) {
-            if (this.settings.scrollOnUserInput && this.buffers) this.scrollToBottom()
+            if (this.settings.scrollOnUserInput && this.buffers) {
+                const b = this.buffers.active
+                if (b.viewportY !== b.baseY) this.scrollToBottom()
+            }
             this.userInput = true
         }
         this.events.data.fire(data)
@@ -235,8 +244,6 @@ export class Terminal implements ITerminal {
             this.marks = undefined
             this.watch(64 | 128, false)
         }
-        this.values.cols = this.cols
-        this.values.rows = this.rows
         this.buffers?.normal.unpin()
         this.buffers?.alternate.unpin()
     }
