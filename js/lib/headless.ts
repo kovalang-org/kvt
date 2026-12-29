@@ -18,19 +18,39 @@ function integers(...values: number[]): void {
 // A clock installed before import may be a bound function (node:test), a
 // Sinon clock (Vitest and modern Jest), or a Jest mock.
 const timer = globalThis.setTimeout
+const clearTimer = globalThis.clearTimeout
 const initialTimer = timer?.name === 'setTimeout' && !('clock' in timer) && !('_isMockFunction' in timer) ? timer : undefined
 function schedule(run: () => void): void {
-    if (globalThis.setTimeout !== initialTimer) setTimeout(run)
-    else if (typeof setImmediate === 'function') setImmediate(run)
-    else if (typeof MessageChannel === 'function') {
+    if (globalThis.setTimeout !== initialTimer) {
+        setTimeout(run)
+        return
+    }
+    // Whichever comes first runs the write. Timers fire in order, so with one of our own
+    // a zero-delay timer that a program starts after write() always finds the text there.
+    const late = initialTimer(() => {
+        cancel()
+        run()
+    })
+    const soon = () => {
+        clearTimer(late)
+        run()
+    }
+    let cancel: () => void
+    if (typeof setImmediate === 'function') {
+        const immediate = setImmediate(soon)
+        cancel = () => clearImmediate(immediate)
+    } else if (typeof MessageChannel === 'function') {
         const { port1, port2 } = new MessageChannel()
-        port1.onmessage = () => {
+        cancel = () => {
             port1.close()
             port2.close()
-            run()
+        }
+        port1.onmessage = () => {
+            cancel()
+            soon()
         }
         port2.postMessage(null)
-    } else setTimeout(run)
+    } else cancel = () => {}
 }
 
 let warnedSync = false

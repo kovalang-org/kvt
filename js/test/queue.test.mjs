@@ -197,6 +197,20 @@ test('RIS snapshots the current dimensions for the constructor-only options with
     assert.deepEqual([t.options.cols, t.options.rows], [9, 6])
 })
 
+test('a zero-delay timer started after write() finds the text there, however long the work in between', async () => {
+    const t = new Terminal({ allowProposedApi: true })
+    const seen = []
+    for (let i = 1; i <= 20; i++) {
+        await new Promise(done => t.write('a', done))
+        t.write('b')
+        const timer = new Promise(resolve => setTimeout(() => resolve(t.buffer.active.cursorX), 0))
+        for (const end = performance.now() + 1.5; performance.now() < end;);
+        seen.push(await timer)
+    }
+    assert.deepEqual(seen, Array.from(seen, (_, i) => 2 * i + 2))
+    t.dispose()
+})
+
 test('a clock mocking only setTimeout drives queued writes', ctx => {
     ctx.mock.timers.enable({ apis: ['setTimeout'] })
     const t = new Terminal()
