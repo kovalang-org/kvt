@@ -2,7 +2,7 @@
   "name": "@kovalang/kvt-headless",
   "version": "6.0.1",
   "publishConfig": { "access": "public" },
-  "description": "The fastest terminal emulator core, for JavaScript and C. 48x faster than @xterm/headless in Node.js, 7x faster than libghostty-vt natively.",
+  "description": "The fastest terminal emulator core for JavaScript and C. 48x faster than @xterm/headless in Node.js, 7x faster than libghostty-vt natively.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kovalang-org/kvt.git",

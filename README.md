@@ -1,6 +1,6 @@
 # kvt
 
-**The fastest terminal emulator core, for JavaScript and C. 48x faster than [@xterm/headless](https://www.npmjs.com/package/@xterm/headless) in Node.js, 7x faster than [libghostty-vt](https://github.com/ghostty-org/ghostty) natively.**
+**The fastest terminal emulator core for JavaScript and C. 48x faster than [@xterm/headless](https://www.npmjs.com/package/@xterm/headless) in Node.js, 7x faster than [libghostty-vt](https://github.com/ghostty-org/ghostty) natively.**
 
 <p align="center">
 <a href="https://github.com/kovalang-org/kvt/blob/main/js/bench/README.md">
