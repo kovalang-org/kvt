@@ -43,6 +43,9 @@ fn decode_four(lead: u32, bytes: []u8) u32 {
 
 fn decode_first(text: []u8) Decoded {
     let lead: u32 = u32(text[0])
+    if (lead -% 0xF0) < 5 && text.len() >= 4 {
+        return Decoded{ code_point: decode_four(lead, text[..<4]), length: 4 }
+    }
     if (lead -% 0xE0) < 16 && text.len() >= 3 {
         let cp: u32 = decode_triple(lead, text[..<3])
         if valid_triple(cp) {
@@ -51,9 +54,6 @@ fn decode_first(text: []u8) Decoded {
     }
     if (lead -% 0xC2) < 30 && text.len() >= 2 {
         return Decoded{ code_point: decode_pair(lead, text[1]), length: 2 }
-    }
-    if (lead -% 0xF0) < 5 && text.len() >= 4 {
-        return Decoded{ code_point: decode_four(lead, text[..<4]), length: 4 }
     }
     return Decoded{ code_point: 0, length: 0 }
 }
@@ -115,19 +115,34 @@ fn (s: mut Screen)->cut_before(at: Place, x: usize, base: Cell) {
 // Writes the characters `text` starts with, as far as there are cells and none joins the one
 // before.
 fn write_characters(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Written {
+    if (u32(text[0]) -% 0xE4) < 9 {
+        let groups: usize = write_wide(mut cells, text, base)
+        if groups != 0 {
+            let length: usize = groups * 15
+            let columns: usize = groups * 10
+            let tail: Written = write_mixed(mut cells[columns..], text[length..], base, rule)
+            var preceding: u32 = 4
+            if tail.length != 0 {
+                preceding = tail.preceding
+            }
+            return Written{
+                length: length + tail.length,
+                columns: columns + tail.columns,
+                has_wide: true,
+                preceding: preceding,
+            }
+        }
+    }
+    return write_mixed(mut cells, text, base, rule)
+}
+
+// Keep both calls: inlining this loop into the ground parser costs even ASCII text in wasm. The
+// tail starts a fresh run, so a possible join there goes back to the general printer.
+fn write_mixed(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Written {
     var i: usize = 0
     var n: usize = 0
     var has_wide: bool = false
     var preceding: u32 = 0
-    if (u32(text[0]) -% 0xE4) < 9 {
-        let groups: usize = write_wide(mut cells, text, base)
-        i = groups * 15
-        n = groups * 10
-        if groups != 0 {
-            has_wide = true
-            preceding = 4
-        }
-    }
     for i < text.len() && n < cells.len() {
         // Keep short stretches of ASCII in the same run without a second caller for write_text.
         if text[i] < 0x80 {
@@ -164,8 +179,14 @@ fn write_characters(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Wri
                 break
             }
             one = Decoded{ code_point: cp, length: 3 }
-        } else if (lead -% 0xC2) < 30 {
-            if i + 2 > text.len() {
+        } else if (lead -% 0xF0) < 5 {
+            let after: usize = i + 4
+            if after > text.len() {
+                break
+            }
+            one = Decoded{ code_point: decode_four(lead, text[i..<after]), length: 4 }
+        } else {
+            if (lead -% 0xC2) >= 30 || i + 2 > text.len() {
                 break
             }
             let cp: u32 = decode_pair(lead, text[i + 1])
@@ -178,10 +199,6 @@ fn write_characters(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Wri
                 continue
             }
             one = Decoded{ code_point: cp, length: 2 }
-        } else if (lead -% 0xF0) < 5 && i + 4 <= text.len() {
-            one = Decoded{ code_point: decode_four(lead, text[i..<(i + 4)]), length: 4 }
-        } else {
-            break
         }
         if one.code_point == 0 {
             break
