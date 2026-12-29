@@ -28,6 +28,7 @@ export class BufferLine implements IBufferLine {
         if (into.content & 0x20_0000) into.combinedData = core.cluster(this.line, x)
         into.fg = core.styles[style]
         into.bg = core.styles[style + 1]
+        into.extended = core.extended[style / 2]
         return into
     }
 

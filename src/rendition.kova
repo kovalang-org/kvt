@@ -1,6 +1,6 @@
 // SGR: changes the style of what is printed next.
 fn (t: mut Terminal)->select_rendition() {
-    if t.parser.colons == 0 {
+    if t.parser.colons == 0 && (!t.options.xterm_js || t.parser.count == 0) {
         if t.parser.count == 0 {
             t.pen->select(0)
         } else {
@@ -28,8 +28,21 @@ fn (t: mut Terminal)->select_rendition() {
             continue
         }
         i += 1
+        if t.options.xterm_js {
+            if code == 0 {
+                pen.attrs &= ~PROTECTED
+            }
+            if code != 6 {
+                pen->select(code)
+            }
+            if code == 59 {
+                pen.line = RGB | 0xFFFFFF
+            }
+        }
         if !t.parser.is_after_colon(i) {
-            pen->select(code)
+            if !t.options.xterm_js {
+                pen->select(code)
+            }
             continue
         }
         // Of the others only the underline takes a further number.
@@ -133,6 +146,9 @@ struct Color {
 // The colour whose 38, 48 or 58 is parameter `i`: `38;5;n`, `38;2;r;g;b`, or with colons, where
 // `38:2:` may have a colour space before the red.
 fn (p: Parser).color(i: usize, count: usize) Color {
+    if p.xterm_js {
+        return p.js_color(i, count)
+    }
     let first: usize = i + 2
     if first > count {
         return Color{ value: 0, next: count }
@@ -168,4 +184,41 @@ fn (p: Parser).color(i: usize, count: usize) Color {
         return Color{ value: PALETTE | number, next: next }
     }
     return Color{ value: RGB | number, next: next }
+}
+
+// xterm.js keeps P256 even for the first sixteen colours. Colons reserve the colour-space slot for
+// RGB; semicolons omit it. Missing components are zero.
+fn (p: Parser).js_color(i: usize, count: usize) Color {
+    let kind: usize = p.number(i + 1, 0)
+    var first: usize = i + 2
+    var next: usize = first
+    if p.is_after_colon(i + 1) || p.is_after_colon(first) {
+        for p.is_after_colon(next) {
+            next += 1
+        }
+        if kind == 2 {
+            first += 1
+        }
+    } else {
+        next = min(count, first + 3)
+        if kind == 5 {
+            next = min(count, first + 1)
+        }
+    }
+    var value: u32 = 0
+    if kind == 5 {
+        value = PALETTE_256
+        if first < next {
+            value |= u32(p.parameters[first]) & 255
+        }
+    } else if kind == 2 {
+        for j in first..<(first + 3) {
+            value <<= 8
+            if j < next {
+                value |= u32(p.parameters[j]) & 255
+            }
+        }
+        value |= RGB
+    }
+    return Color{ value: value, next: next }
 }

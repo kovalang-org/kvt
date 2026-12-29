@@ -109,7 +109,7 @@ pub fn (t: Terminal).colors(style: Style) Colors {
 // The colour of a style's number.
 fn (t: Terminal).resolved(color: u32, default_place: usize) u32 {
     match color & ~0xFFFFFF {
-        PALETTE => return t.color(usize(color & 0xFF))
+        PALETTE, PALETTE_256 => return t.color(usize(color & 0xFF))
         RGB => return color & 0xFFFFFF
         _ => return t.color(default_place)
     }

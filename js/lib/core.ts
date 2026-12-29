@@ -4,6 +4,7 @@
 // kept until the terminal changes. `version` counts its changes: whatever holds a copy compares it. Lines have
 // kvt's numbers here, which a line keeps while it is kept, not places in the buffer.
 import { windowFlags, type Options } from './options.ts'
+import { emptyExtended } from './cell.ts'
 import { InputText } from './text.ts'
 import { Parser } from './parser.ts'
 import { instantiate, type Input, type Term, type Library } from '#kvt'
@@ -41,6 +42,7 @@ export class Core {
     private sweeps = 0
     private normalOffset = 0
     private alternateOffset = ALTERNATE - RAW_ALTERNATE
+    extended: (typeof emptyExtended)[] = []
     styles = new Int32Array(64 * STYLE)
 
     constructor(cols: number, rows: number, scrollback: number) {
@@ -191,11 +193,18 @@ export class Core {
         }
         for (let i = 0, at = this.styleCount * STYLE; i < read.length; i += 4, at += STYLE) {
             const attrs = read[i + 3]
+            const urlId = attrs >>> 12
+            const underlineStyle = urlId ? 5 : attrs >> 9 & 7
+            const underlineColor = color(read[i + 2])
+            this.extended[at / STYLE] = underlineStyle ? {
+                ext: underlineStyle << 26 | underlineColor, urlId, underlineStyle, underlineColor, underlineVariantOffset: 0
+            } : emptyExtended
             this.styles[at] = color(read[i])
                 | (attrs & 16) << 22 | (attrs & 1) << 27 | (attrs & 0xe00 ? 0x1000_0000 : 0)
                 | (attrs & 8) << 26 | (attrs & 32) << 25 | (attrs & 64) << 25
             this.styles[at + 1] = color(read[i + 1])
                 | (attrs & 4) << 24 | (attrs & 2) << 26 | (attrs & 128) << 23
+                | (attrs & 256) << 21 | (underlineStyle ? 0x1000_0000 : 0)
         }
         this.styleCount = count
     }
@@ -216,9 +225,9 @@ export class Core {
     offset(line: number): number { return (line % BLOCK) * this.cols * 2 }
 }
 
-// kvt's palette colours have no mark of how they were chosen: 0 to 15 are taken for xterm's 16.
+// kvt's RGB and P256 tags are the reverse of xterm.js's.
 function color(kvt: number): number {
     if (kvt === 0) return 0
     const value = kvt & 0xff_ffff
-    return kvt >>> 24 === 2 ? 0x300_0000 | value : value < 16 ? 0x100_0000 | value : 0x200_0000 | value
+    return kvt >>> 24 === 2 ? 0x300_0000 | value : kvt >>> 24 === 3 ? 0x200_0000 | value : kvt
 }

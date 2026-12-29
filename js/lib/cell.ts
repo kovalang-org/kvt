@@ -5,11 +5,13 @@ const CODE_POINT = 0x1f_ffff
 const COMBINED = 0x20_0000
 const WIDTH_SHIFT = 22
 
+export const emptyExtended = { ext: 0, urlId: 0, underlineStyle: 0, underlineColor: 0, underlineVariantOffset: 0 }
+
 export class Cell implements IBufferCell {
     content = 0
     fg = 0
     bg = 0
-    extended = { ext: 0, urlId: 0 }
+    extended = emptyExtended
     combinedData = ''
 
     getWidth(): number { return this.content >> WIDTH_SHIFT }
@@ -37,7 +39,16 @@ export class Cell implements IBufferCell {
 
     isInverse(): number { return this.fg & 0x400_0000 }
     isBold(): number { return this.fg & 0x800_0000 }
-    isUnderline(): number { return this.fg & 0x1000_0000 }
+    isUnderline(): number { return this.extended.underlineStyle ? 1 : this.fg & 0x1000_0000 }
+    isProtected(): number { return this.bg & 0x2000_0000 }
+    hasExtendedAttrs(): number { return this.bg & 0x1000_0000 }
+    getUnderlineStyle(): number { return this.fg & 0x1000_0000 ? this.extended.underlineStyle || 1 : 0 }
+    getUnderlineColor(): number { return this.extended.underlineColor ? color(this.extended.underlineColor) : this.getFgColor() }
+    getUnderlineColorMode(): number { return this.hasExtendedAttrs() ? this.extended.underlineColor & 0x300_0000 : this.getFgColorMode() }
+    isUnderlineColorDefault(): boolean { return !this.getUnderlineColorMode() }
+    isUnderlineColorRGB(): boolean { return this.getUnderlineColorMode() === 0x300_0000 }
+    isUnderlineColorPalette(): boolean { return !this.isUnderlineColorDefault() && !this.isUnderlineColorRGB() }
+    getUnderlineVariantOffset(): number { return 0 }
     isBlink(): number { return this.fg & 0x2000_0000 }
     isInvisible(): number { return this.fg & 0x4000_0000 }
     isStrikethrough(): number { return this.fg & 0x8000_0000 }
