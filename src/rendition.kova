@@ -61,12 +61,10 @@ fn (t: mut Terminal)->select_as_xterm_js() {
         if code == 38 || code == 48 || code == 58 {
             let color: Color = t.parser.js_color(i, count)
             i = color.next
-            if code == 58 {
-                t.pen->extend(t.extended)
-            }
             t.pen->set_color(code, color.value)
             if code == 58 {
-                t.extended = t.pen
+                // This alone doesn't bring back the others.
+                t.extended->set_color(code, color.value)
             }
             continue
         }

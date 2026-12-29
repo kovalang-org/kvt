@@ -33,7 +33,7 @@ describe('InputHandler', () => {
     test('save and restore cursor', () => same({ cols: 20, rows: 5 }, 'ab\r\n\x1b[31mc\x1b[s', '\x1b[4;9H\x1b[42mx', '\x1b[uy'))
     test('underlines and links after restoring the cursor', async () => {
         for (const seq of ['4', '4:3', '4:', '4:0', '4:9', '21', '4;58:5:9', '']) for (const link of ['', '\x1b]8;;http://a\x1b\\'])
-            for (const next of ['\x1b[59m', '\x1b[24m', '\x1b[m', '\x1b[4m', '\x1b[1m', '\x1b]8;;\x1b\\']) {
+            for (const next of ['\x1b[59m', '\x1b[58;5;9m', '\x1b[9;58m', '\x1b[24m', '\x1b[m', '\x1b[4m', '\x1b[1m', '\x1b]8;;\x1b\\']) {
                 await same({}, `${link}\x1b[${seq}mA\x1b[?1049lB${next}C`)
                 await same({}, `${link}\x1b[${seq}mA\x1b7\x1b[mB\x1b8C${next}D`)
                 await same({}, `\x1b7${link}\x1b[${seq}mA\x1b8B${next}C`)
