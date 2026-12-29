@@ -116,6 +116,7 @@ export class Buffer implements IBuffer {
         this.type = type
     }
     private get active(): boolean { return this.core.isAlternate === (this.type === 'alternate') }
+    private get top(): number { return this.active ? this.core.top : this.core.inactive[1] }
     private get oldest(): number { return this.active ? this.core.oldest : this.core.inactive[0] }
     get cursorY(): number { return this.active ? this.core.cursorY : this.core.inactive[2] }
     get cursorX(): number { return this.active ? this.core.cursorX : this.core.inactive[3] }
@@ -123,7 +124,7 @@ export class Buffer implements IBuffer {
     private pinned?: number
     private followAfter?: number
     get viewportY(): number {
-        if (this.followAfter !== undefined && this.active && this.core.top !== this.followAfter) this.unpin()
+        if (this.followAfter !== undefined && this.top !== this.followAfter) this.unpin()
         return this.pinned === undefined ? this.baseY : Math.min(this.baseY, Math.max(0, this.pinned - this.oldest))
     }
     get isPinned(): boolean { return this.pinned !== undefined }
@@ -147,9 +148,11 @@ export class Buffer implements IBuffer {
         if (this.pinned === undefined) return change()
         this.core.view = this.viewportY
         change()
-        this.pinned = this.oldest + this.core.view
+        if (this.pinned !== undefined) this.pinned = this.oldest + this.core.view
+        // Reflow can move the top without scrolling the normal screen.
+        if (this.followAfter !== undefined) this.followAfter = this.top
     }
-    get baseY(): number { return (this.active ? this.core.top : this.core.inactive[1]) - this.oldest }
+    get baseY(): number { return this.top - this.oldest }
     get length(): number {
         return this.type === 'alternate' && !this.active ? 0 : this.baseY + this.core.rows
     }

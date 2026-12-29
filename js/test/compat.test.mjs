@@ -44,6 +44,26 @@ for (const [name, Terminal] of Object.entries({ xterm: xterm.Terminal, local: Lo
         assert.equal(t.buffer.active.viewportY, 1)
     })
 
+    test(`${name}: the inactive normal viewport follows a scroll but not a resize`, async () => {
+        const t = new Terminal({ cols: 4, rows: 2, allowProposedApi: true })
+        const normal = t.buffer.normal
+        await write(t, '123456789')
+        t.scrollToTop()
+        await write(t, '\x1b[?1049h')
+        t.scrollToLine(3)
+        assert.equal(normal.viewportY, 0)
+        await write(t, '\x1b[?1049l3789\x1b[?1049h')
+        assert.equal(normal.viewportY, 2)
+        await write(t, '\x1b[?1049l')
+        t.scrollToTop()
+        await write(t, '\x1b[?1049h')
+        t.scrollToBottom()
+        t.resize(4, 3)
+        assert.equal(normal.baseY, 1)
+        assert.equal(normal.viewportY, 0)
+        t.dispose()
+    })
+
     test(`${name}: window queries use the current nested option`, async () => {
         const t = new Terminal({ windowOptions: { getWinSizeChars: true } })
         const replies = []
