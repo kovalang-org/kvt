@@ -153,7 +153,7 @@ Run is the geometric mean of the 12 workloads, each 4 MiB fed to a warmed-up ter
 
 | Package | Run | Peak Memory | Package Size |
 | --- | --- | --- | --- |
-| **@kovalang/kvt-headless** | **3.0 ms** (1x) | 81 MB | **150 KB** (1x) |
+| **@kovalang/kvt-headless** | **3 ms** (1x) | 81 MB | **150 KB** (1x) |
 | [wongtty](https://www.npmjs.com/package/wongtty) | 29 ms (9.5x) | 85 MB | 496 KB (3.3x) |
 | [@gkoreli/ghostty-vt-js](https://www.npmjs.com/package/@gkoreli/ghostty-vt-js) | 29 ms (9.5x) | 88 MB | 704 KB (4.7x) |
 | [kitty-vt-wasm](https://www.npmjs.com/package/kitty-vt-wasm) | 49 ms (16x) | 93 MB | 278 KB (1.9x) |
