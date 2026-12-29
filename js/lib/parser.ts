@@ -56,7 +56,7 @@ export class Parser implements IParser {
     // still live after disposing its last handler, unlike an absent list.
     private joined?: { active: boolean }
     private watched = 0
-    get active(): boolean { return this.watched !== 0 || !!this.currentList() }
+    get active(): boolean { return !!this.diagnostic || this.watched !== 0 || !!this.currentList() }
     private currentList() {
         if (this.joined && !this.core.joined) this.joined = undefined
         return this.joined
@@ -91,30 +91,17 @@ export class Parser implements IParser {
     addEscHandler = this.registerEscHandler
     addOscHandler = this.registerOscHandler
 
-    // Ordinary (no prefix or intermediates) final bytes not registered by xterm.js.
-    // Use fallback hooks so a user's own handler can claim the sequence first.
-    logUnknown(debug: (message: string, details: object) => void): IDisposable {
-        const hooks: IDisposable[] = []
-        for (let code = 48; code <= 126; code++) {
-            const identifier = String.fromCharCode(code)
-            if (code >= 64 && !'@ABCDEFGHIJKLMPSTXZ`abcdefghlmnrstu'.includes(identifier)) {
-                hooks.push(this.register(CSI, code, header => {
-                    debug('Unknown CSI code: ', { identifier, params: params(header) })
-                    return false
-                }, true))
-            }
-            // The parser itself swallows the seven-bit string terminator (ESC backslash).
-            if (!'78DEHM=>cno|}~\\'.includes(identifier)) {
-                hooks.push(this.register(ESC, code, () => {
-                    debug('Unknown ESC code: ', { identifier })
-                    return false
-                }, true))
-            }
-        }
-        return { dispose: () => { for (const hook of hooks) hook.dispose() } }
+    private diagnostic?: (kind: number, id: number, values: Params, data: string) => void
+    logUnknown(diagnostic: NonNullable<Parser['diagnostic']>): IDisposable {
+        this.diagnostic = diagnostic
+        this.core.watchHook(0, 0, true)
+        return { dispose: () => {
+            this.diagnostic = undefined
+            if (!this.core.isDisposed) this.core.watchHook(0, 0, false)
+        } }
     }
 
-    private register(kind: number, id: number, callback: Handler, fallback = false): IDisposable {
+    private register(kind: number, id: number, callback: Handler): IDisposable {
         if (id !== (id >>> 0)) return { dispose() {} }
         const key = kind * 0x100000000 + id
         let list = this.handlers.get(key)
@@ -132,8 +119,7 @@ export class Parser implements IParser {
         }
         if (!list) this.handlers.set(key, list = [])
         if (!list.length) this.watched++
-        if (fallback) list.unshift(callback)
-        else list.push(callback)
+        list.push(callback)
         return { dispose: () => {
             const at = list.indexOf(callback)
             if (at === -1) return
@@ -150,8 +136,16 @@ export class Parser implements IParser {
     dispatch(kind: number, header: Uint32Array, data: string): Result {
         if (data.length > LIMIT) return true
         const list = this.handlers.get(kind * 0x100000000 + header[0])
+        const payload = kind === OSC || kind === DCS
+        // OSC and DCS select their fallback at the header, not when a handler declines.
+        if (this.diagnostic && (!payload || (!list?.length && !this.core.isDisposed &&
+            !(kind === OSC ? builtins.has(header[0]) : header[0] === 0x2471)))) {
+            const log = () => this.diagnostic?.(kind, header[0], params(header), data)
+            if (list?.length) return this.call(list, list.length - 1, header, data, payload, this.core.isDisposed, log)
+            log()
+        }
         if (!list) return this.core.isDisposed
-        return this.call(list, list.length - 1, header, data, kind === OSC || kind === DCS, this.core.isDisposed)
+        return this.call(list, list.length - 1, header, data, payload, this.core.isDisposed)
     }
 
     private fallback?: () => Result
@@ -161,7 +155,7 @@ export class Parser implements IParser {
         return done || (next?.() ?? this.core.isDisposed)
     }
 
-    private call(list: Handler[], i: number, header: Uint32Array, data: string, payload: boolean, disposed: boolean): Result {
+    private call(list: Handler[], i: number, header: Uint32Array, data: string, payload: boolean, disposed: boolean, log?: () => void): Result {
         for (; i >= 0; i--) {
             const result = list[i](header, data)
             if (result === true) return true
@@ -171,7 +165,7 @@ export class Parser implements IParser {
                     : undefined
                 // Disposal clears the active OSC/DCS list. ESC and CSI resume
                 // from a saved reference to their list even after disposal.
-                this.fallback = () => (payload && this.core.isDisposed) || this.call(list, i - 1, header, data, payload, disposed)
+                this.fallback = () => (payload && this.core.isDisposed) || this.call(list, i - 1, header, data, payload, disposed, log)
                 // Only OSC and DCS release their payload in a promise continuation.
                 const waiting = payload ? result.then(done => done) : result
                 return waiting.then(done => {
@@ -185,6 +179,7 @@ export class Parser implements IParser {
                 })
             }
         }
+        log?.()
         return disposed
     }
 }

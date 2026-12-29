@@ -230,3 +230,18 @@ test('disposal leaves printing, wrapping and callbacks but not control handlers'
     }
     assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
 })
+
+test('debug and trace log parser fallbacks, mode changes and unknown attributes', async () => {
+    async function probe(Terminal, logLevel) {
+        const calls = []
+        const logger = { debug: (...args) => calls.push(args), trace: (...args) => calls.push(args) }
+        const t = new Terminal({ logLevel, logger, allowProposedApi: true })
+        t.parser.registerCsiHandler({ prefix: '>', final: 'z' }, async () => true)
+        t.parser.registerOscHandler(993, () => false)
+        await write(t, '\x1b[>1z\x1b[?2;3:1z\x1b[38;2;77;88;99;777m\x1b[?1005;66h\x1b[?1015l\x1b>\x1b=\x01')
+        await write(t, '\x1b]993;hello\x07\x1b]991;world\x07\x1bP?22!ytext\x1b\\\x1b(D\x1b(B')
+        t.dispose()
+        return calls
+    }
+    for (const level of ['debug', 'trace']) assert.deepEqual(await probe(Local, level), await probe(xterm.Terminal, level))
+})
