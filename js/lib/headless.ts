@@ -121,28 +121,29 @@ export class Terminal implements ITerminal {
     }
     // Keep the current write queued through its callback: more writes can arrive from there or
     // from a parser handler. Only an asynchronous handler yields within one write.
-    private drain(count = 0, start = performance.now(), resume = false): void {
+    private drain(count = 0, start = performance.now(), resume?: boolean): void {
         while (count < this.queue.length) {
             const { data, done } = this.queue[count++]
-            if (!resume) {
-                if (this.events.cursorMove.active) {
-                    this.startX = this.core.cursorX
-                    this.startY = this.core.cursorY
-                }
-                const waiting = this.core.feed(data)
-                if (waiting) {
-                    waiting.then(() => {
-                        if (!this.core.failure) this.drain(count - 1, start, true)
-                    }).catch(error => {
-                        if (error !== this.core.failure) throw error
-                        // A trap on resume, or in the next queued write, is still a
-                        // parser exception. There is no promise on the public API.
-                        queueMicrotask(() => { throw error })
-                    })
-                    return
-                }
+            if (resume === undefined && this.events.cursorMove.active) {
+                this.startX = this.core.cursorX
+                this.startY = this.core.cursorY
             }
-            resume = false
+            const waiting = resume === undefined ? this.core.feed(data) : this.core.resume(resume)
+            if (waiting) {
+                waiting.then(result => {
+                    if (this.core.failure) return
+                    if (performance.now() - start >= 12) {
+                        setTimeout(() => this.drain(count - 1, undefined, result))
+                    } else this.drain(count - 1, start, result)
+                }).catch(error => {
+                    if (error !== this.core.failure) throw error
+                    // A trap on resume, or in the next queued write, is still a
+                    // parser exception. There is no promise on the public API.
+                    queueMicrotask(() => { throw error })
+                })
+                return
+            }
+            resume = undefined
             if (this.events.cursorMove.active &&
                 (this.core.cursorX !== this.startX || this.core.cursorY !== this.startY)) this.events.cursorMove.fire()
             done?.()
@@ -269,7 +270,7 @@ export class Terminal implements ITerminal {
         addon.activate(this)
     }
     dispose(): void {
-        this.core.isDisposed = true
+        this.core.dispose()
         for (const emitter of Object.values(this.events)) emitter.dispose()
         for (const addon of this.addons.slice().reverse()) addon.dispose()
     }

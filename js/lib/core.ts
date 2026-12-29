@@ -77,6 +77,10 @@ export class Core {
     private pendingInput?: Input
     get parser(): Parser { return this.handlers ??= new Parser(this) }
     get input(): Input { return this.pendingInput ??= this.lib.input() }
+    dispose(): void {
+        this.isDisposed = true
+        this.handlers?.dispose()
+    }
     watchEvents = false
     watchHook(kind: number, id: number, enabled: boolean): void {
         this.lib.watch_hook(this.input, kind, id, enabled)
@@ -88,7 +92,7 @@ export class Core {
     onEvents?: (mask: number) => void
 
     // A promise holds the write queue at this input until all its handlers have finished.
-    feed(data: string | Uint8Array): void | Promise<void> {
+    feed(data: string | Uint8Array): void | Promise<boolean> {
         // Only ill-formed strings become bytes that may encode lone surrogates.
         const fromString = typeof data === 'string'
         data = this.decoder.decode(data)
@@ -131,18 +135,18 @@ export class Core {
         this.lib.watch(this.term, mask)
     }
     notification(): string { return this.lib.notification(this.term) }
-    private finishInput(kind: number): void | Promise<void> {
+    resume(done: boolean): void | Promise<boolean> {
+        const handled = this.parser.resume(done)
+        if (handled instanceof Promise) return handled
+        return this.finishInput(this.lib.resume(this.term, this.input, handled))
+    }
+    private finishInput(kind: number): void | Promise<boolean> {
         this.changed()
         while (kind) {
             if (kind >= 256) this.onEvents?.(kind >>> 8)
             const handled = kind >= 256 || this.parser.dispatch(kind, this.lib.header(this.input),
                 kind >= 3 ? this.lib.payload(this.term, this.input) : '')
-            if (handled instanceof Promise) {
-                return handled.then(done => {
-                    // Another call can have ended the terminal while the handler waited.
-                    if (!this.failure) return this.finishInput(this.lib.resume(this.term, this.input, done))
-                })
-            }
+            if (handled instanceof Promise) return handled
             kind = this.lib.resume(this.term, this.input, handled)
             this.changed()
         }

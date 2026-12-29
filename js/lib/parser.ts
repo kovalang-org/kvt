@@ -52,6 +52,10 @@ export class Parser implements IParser {
     constructor(core: Core) { this.core = core }
     get active(): boolean { return this.handlers.size !== 0 }
 
+    dispose(): void {
+        this.handlers.clear()
+    }
+
     registerCsiHandler(id: IFunctionIdentifier, callback: (params: Params) => Result): IDisposable {
         const key = identifier(id)
         return this.register(CSI, key, header => {
@@ -87,7 +91,7 @@ export class Parser implements IParser {
             const at = list.indexOf(callback)
             if (at === -1) return
             list.splice(at, 1)
-            if (!list.length) {
+            if (!list.length && this.handlers.get(key) === list) {
                 this.handlers.delete(key)
                 this.core.watchHook(kind, id, false)
             }
@@ -101,6 +105,13 @@ export class Parser implements IParser {
         return this.call(list, list.length - 1, header, data)
     }
 
+    private fallback?: () => Result
+    resume(done: boolean): Result {
+        const next = this.fallback
+        this.fallback = undefined
+        return done || (next?.() ?? false)
+    }
+
     private call(list: Handler[], i: number, header: Uint32Array, data: string): Result {
         for (; i >= 0; i--) {
             const result = list[i](header, data)
@@ -109,13 +120,15 @@ export class Parser implements IParser {
                 const timer = this.core.warnSlowHandlers
                     ? setTimeout(() => console.warn('async parser handler taking longer than 5000 ms'), 5000)
                     : undefined
+                // Return to the write scheduler before even trying the next handler.
+                if (i) this.fallback = () => this.call(list, i - 1, header, data)
                 // Report a rejection on a separate microtask and still run older handlers.
                 return result.catch(error => {
                     queueMicrotask(() => { throw error })
                     return false
                 }).then(done => {
                     clearTimeout(timer)
-                    return done !== false || this.call(list, i - 1, header, data)
+                    return done !== false
                 })
             }
         }

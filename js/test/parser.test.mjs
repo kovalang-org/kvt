@@ -1,6 +1,7 @@
 // Adapted from xterm.js test/playwright/Parser.test.ts. Copyright (c) 2019 The xterm.js authors. MIT.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import xterm from '@xterm/headless'
 import { Terminal } from '../dist/headless.mjs'
 
 const make = () => new Terminal({ allowProposedApi: true })
@@ -231,3 +232,32 @@ test('plain and observed SGR agree at number and parameter limits', async () => 
         assert.ok(row.getCell(3).isUnderline())
     }
 })
+
+for (const Term of [xterm.Terminal, Terminal]) {
+    const name = Term === Terminal ? 'kvt' : 'xterm.js'
+    test(`${name}: disposal drops parser handlers but not queued write callbacks`, async () => {
+        for (const bell of [false, true]) {
+            const t = new Term({ allowProposedApi: true }), calls = []
+            t.parser.registerOscHandler(77, s => { calls.push(s); return true })
+            t.onBell(() => t.dispose())
+            const pending = write(t, (bell ? '\x07' : '') + '\x1b]77;abc\x07')
+            if (!bell) t.dispose()
+            await pending
+            assert.deepEqual(calls, [])
+        }
+    })
+
+    test(`${name}: a slow parser handler yields before fallback, suffix and callback`, async () => {
+        const t = new Term({ allowProposedApi: true, logLevel: 'off' }), calls = []
+        t.parser.registerCsiHandler({ final: 'z' }, () => { calls.push('older'); return true })
+        t.parser.registerCsiHandler({ final: 'z' }, async ([n]) => {
+            await new Promise(resolve => setTimeout(resolve, 20))
+            setTimeout(() => calls.push(line(t)))
+            return n === 1
+        })
+        await write(t, 'a\x1b[1zb\x1b[2zc')
+        assert.deepEqual(calls, ['a', 'ab', 'older'])
+        assert.equal(line(t), 'abc')
+        t.dispose()
+    })
+}
