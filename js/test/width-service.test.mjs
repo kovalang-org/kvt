@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 test('the width service follows the active provider', () => {
     const term = new Terminal({ allowProposedApi: true })

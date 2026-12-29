@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { SerializeAddon } from '@xterm/addon-serialize'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 test('serialize restores the pen even after an SGR with no following text', async () => {
     const term = new Terminal({ allowProposedApi: true })

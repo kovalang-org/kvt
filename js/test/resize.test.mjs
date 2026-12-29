@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import xterm from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 import { run } from '../tools/differential.mjs'
 
 const write = (t, data) => new Promise(done => t.write(data, done))

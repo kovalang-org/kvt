@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import xterm from '@xterm/headless'
 import unicode11 from '@xterm/addon-unicode11'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 const graphemes = process.argv[2] && createRequire(import.meta.url)(resolve(process.argv[2]))
 const custom = {

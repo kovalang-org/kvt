@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 import unicode11 from '@xterm/addon-unicode11'
 
 const write = (t, data) => new Promise(resolve => t.write(data, resolve))

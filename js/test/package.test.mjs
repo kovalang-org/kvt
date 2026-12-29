@@ -12,10 +12,10 @@ test('the packed package works by itself and installed as @xterm/headless', t =>
     t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
     const archive = execFileSync('npm', ['pack', '--offline', '--silent', '--pack-destination', cwd], { encoding: 'utf8' }).trim()
     const file = `file:./${archive}`
-    fs.writeFileSync(`${cwd}/package.json`, JSON.stringify({ dependencies: { headless: file, '@xterm/headless': file } }))
+    fs.writeFileSync(`${cwd}/package.json`, JSON.stringify({ dependencies: { '@kovalang/kvt-headless': file, '@xterm/headless': file } }))
     execFileSync('npm', ['install', '--offline', '--ignore-scripts', '--no-audit'], { cwd })
     for (const notice of ['LICENSE', 'NOTICES']) {
-        assert.deepEqual(fs.readFileSync(`${cwd}/node_modules/headless/${notice}`), fs.readFileSync(`../${notice}`))
+        assert.deepEqual(fs.readFileSync(`${cwd}/node_modules/@kovalang/kvt-headless/${notice}`), fs.readFileSync(`../${notice}`))
     }
 
     // Both addons import @xterm/xterm's types, not the headless package's.
@@ -36,8 +36,8 @@ test('the packed package works by itself and installed as @xterm/headless', t =>
     const bundle = contents => buildSync({
         stdin: { contents, resolveDir: cwd }, bundle: true, platform: 'browser', write: false
     }).outputFiles[0].text
-    const imports = "import pkg, { Terminal } from 'headless';"
+    const imports = "import pkg, { Terminal } from '@kovalang/kvt-headless';"
     assert.doesNotMatch(bundle(imports), /WebAssembly/)
     const browser = bundle(`${imports} if (pkg.Terminal !== Terminal) throw Error(); new Terminal().dispose()`)
-    runInNewContext(browser, { atob, crypto, TextEncoder, TextDecoder, performance, setTimeout, clearTimeout })
+    runInNewContext(browser, { atob, TextEncoder, TextDecoder, performance, setTimeout, clearTimeout })
 })

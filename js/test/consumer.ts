@@ -1,5 +1,5 @@
-import pkg, { Terminal } from 'headless'
-import cjs = require('headless')
+import pkg, { Terminal } from '@kovalang/kvt-headless'
+import cjs = require('@kovalang/kvt-headless')
 import { Terminal as Alias, IBufferLine } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { Unicode11Addon } from '@xterm/addon-unicode11'

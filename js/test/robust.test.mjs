@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import test from 'node:test'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 // Isolate deliberate traps, memory measurements and the fixture's temporary build.
 function run(script, ...args) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 let memory
 WebAssembly.Instance = class extends WebAssembly.Instance {

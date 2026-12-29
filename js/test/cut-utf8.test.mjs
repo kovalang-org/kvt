@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 // On purpose not as xterm.js, which drops a character cut after a byte 0x80: see README.md.
 test('a character cut between two byte writes is kept, wherever the cut is', async () => {

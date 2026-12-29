@@ -1,11 +1,11 @@
-# Headless terminal
+# @kovalang/kvt-headless
 
-Read terminal output into a screen and scrollback buffer without rendering it. This package implements the public API of `@xterm/headless` 6.0.0 on [kvt](https://github.com/kovalang-org/kvt) compiled to WebAssembly. It has no runtime dependencies. In Node.js, use version 19 or later.
+A replacement for `@xterm/headless` 6.0.0. It reads terminal output into a screen and scrollback buffer without rendering it, with the same public API, on [kvt](https://github.com/kovalang-org/kvt) compiled to WebAssembly. It has no runtime dependencies and runs in browsers and in Node.js 16.20 or later. It does not replace `@xterm/xterm`, the terminal shown in a browser.
 
 Each `Terminal` has its own WebAssembly instance. Construction is synchronous, but `write` queues input. Read the result in the callback:
 
 ```js
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 const terminal = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
 terminal.write('hello', () => {
@@ -16,26 +16,48 @@ terminal.write('hello', () => {
 
 ## Switching from @xterm/headless
 
-- **Imports.** In Node.js, upstream requires a default ESM import (`import pkg from '@xterm/headless'`, then `new pkg.Terminal()`). Here the default import, the named import above and `require('headless').Terminal` all give access to the same class. The TypeScript declarations also work if you install this package under the name `@xterm/headless`.
+Change the import:
+
+```js
+import pkg from '@kovalang/kvt-headless' // was '@xterm/headless'
+```
+
+Or change no code, and install this package under the old name:
+
+```sh
+npm install @xterm/headless@npm:@kovalang/kvt-headless
+```
+
+This also serves dependencies that import `@xterm/headless`, when they resolve to that install. If a dependency asks for a version range that this package's version is outside of, npm gives it its own copy of xterm.js, or refuses to install when the range is a peer dependency. Then add an override to your `package.json`:
+
+```json
+"overrides": { "@xterm/headless": "$@xterm/headless" }
+```
+
+- **Imports.** In Node.js, `@xterm/headless` can only be imported as a default (`import pkg from '@xterm/headless'`, then `new pkg.Terminal()`). Here that, `import { Terminal }` and `require(...).Terminal` all give the same class.
 - **Addons.** The declarations in `@xterm/addon-serialize` 0.14.0 and `@xterm/addon-unicode11` 0.9.0 import types from `@xterm/xterm`. For strict TypeScript checks, install `@xterm/xterm` 6.0.0 as a dev dependency. The browser terminal is not needed at runtime.
 - **Character widths.** As in xterm.js, the default is Unicode 6. To use Unicode 11, load `@xterm/addon-unicode11` and set `terminal.unicode.activeVersion = '11'`. Enable `allowProposedApi` to access `terminal.unicode`. Version `11` uses a built-in table when printing. Other providers, including `@xterm/addon-unicode-graphemes`, run their `charProperties` or `wcwidth` in JavaScript. This package also accepts `'kvt'` for kvt's grapheme rules, though it does not list that choice in `versions`.
 
 ## Differences that can affect programs
 
-- **Write timing.** A queued write runs on `setImmediate` where available, otherwise a `MessageChannel` task or a zero-delay timer. Its callback can run **before** a previously scheduled zero-delay timer. Wait for the callback, not a timer, to read the result. Writes use `setTimeout` instead when you replace it after import, or when a Jest, Vitest or `node:test` fake clock is detected at import. Advance the clock to run them, as with xterm.js.
-- **Buffer reads.** Fetch lines and cells again after a write, reset or scrollback trim. Objects held across updates can read differently here and in xterm.js. The upstream types also warn against keeping them. To save text, call `translateToString` before the next update.
-- **Logging.** Debug and trace diagnostics for unknown OSC and DCS sequences are emitted when the sequence ends. If it spans writes, the payload is logged in one piece instead of one per write. Cancelled sequences produce no payload diagnostics.
-- **Async parser handlers.** A rejected handler reports the error on a microtask and processing continues with the next handler. The slow-handler warning does not report the same error again as an unhandled rejection. Its five-second timer is cancelled when the handler settles, so it won't keep Node running.
+The most likely to be noticed come first.
+
+- **Write timing.** Writes are processed sooner: an awaited write takes microseconds, not the millisecond or more of a timer. So the callback can run before a zero-delay timer that you started before `write`, or a `setImmediate` started right after it. A timer started after `write` finds the text in the buffer, as in xterm.js. Writes use `setTimeout` alone when you replace it after import, or when a Jest, Vitest or `node:test` fake clock is detected at import. Advance the clock to run them, as with xterm.js.
+- **Private state.** `_core` has only what the serialize, unicode11 and progress addons and the programs in [test/hosts](https://github.com/kovalang-org/kvt/blob/main/js/test/hosts/README.md) use. Anything else there, and `_line` or `_buffer` on lines and buffers, is `undefined`.
+- **Lines held across updates.** A line you keep follows later writes and scrolling as in xterm.js, also when its row is used again. After `reset()`, `clear()`, a resize that rewraps, a scroll within margins, or lines inserted or deleted, it shows what is now at its position. In xterm.js it stays with its old text, on the screen or not. Fetch lines again after an update, as the upstream types advise. Cells are copies in both.
+- **Errors in async parser handlers.** When a handler's promise rejects, both report the error and go on with the next handler. xterm.js reports the same error a second time, as an unhandled rejection of its slow-handler warning, and keeps Node running for five seconds.
+- **Logging.** At `debug` and `trace`, an unknown OSC or DCS sequence is logged when it ends, in one piece. xterm.js logs each write's part as it comes, and cancelled sequences too.
 
 ## Limits and edge cases
 
 - **Size.** Construction and resize throw an `Error` if either dimension exceeds 32,767 cells. A combined character can occupy at most 64 UTF-8 bytes per cell.
-- **Fractional options.** Setting a fractional `scrollback` at runtime throws immediately and keeps the old value. xterm.js accepts it, then throws from a timer. Fractional column counts are rejected here. A fractional tab width repeats from its first reachable whole stop.
-- **Private API.** Calling `_core.writeSync` from a handler or listener queues the write behind the text being parsed instead of re-entering the parser.
-- **Parser hooks.** If you register the first ESC or CSI handler midway through a sequence, the part already read is limited to one intermediate byte, 32 parameter slots and values up to 65,535. This applies only to that sequence.
+- **Fractional numbers.** Setting a fractional `scrollback` throws at once and keeps the old value. xterm.js accepts it, then throws from a timer. A fractional `cols` is refused by the constructor. xterm.js accepts it and loses text.
+- **Split UTF-8.** This package keeps a character split across writes even when the first write ends in the continuation byte `0x80`. xterm.js can drop it. This affects some dashes, curly quotes, `…` and CJK punctuation such as `。`.
 - **Resizing during a write.** If an `onScroll` listener calls `resize()`, the rest of the text wraps at the new width immediately. xterm.js uses the old width until the next control character and loses text that no longer fits.
 - **Resizing with little scrollback.** If rewrapping a line produces more rows than fit, this package keeps the newest rows. xterm.js can keep older rows instead. With `scrollback: 0`, reducing both dimensions keeps the viewport within the buffer. In xterm.js the bottom of the viewport can end up past the last line, causing typing to overwrite row 0.
 - **Marks after a dropped wide character.** With wraparound off, a combining mark that follows a wide character with no room in the last column widens the cell before it. xterm.js clears that cell when the next text arrives in another `write()` or after a sequence such as a color change, but not when it follows directly. This package keeps the cell in all these cases, so the result does not depend on how output is split.
-- **Split UTF-8.** This package keeps a character split across writes even when the first write ends in the continuation byte `0x80`. xterm.js can drop it. This affects some dashes, curly quotes, `…` and CJK punctuation such as `。`.
+- **Writing from a parser handler.** `_core.writeSync` called from a handler or listener queues the write behind the text being parsed. xterm.js parses the current text again from its start and prints part of it twice.
+- **Handlers registered in the middle of a sequence.** If you register the first ESC or CSI handler midway through a sequence, the part already read is limited to one intermediate byte, 32 parameter slots and values up to 65,535. This applies only to that sequence.
+- **After disposal.** If `dispose()` is called while a sequence switches between the normal and alternate screens, later text goes to the screen shown. In xterm.js it goes to the other one.
 - **Memory.** The screen, scrollback and temporary allocations must fit in one 32-bit WebAssembly memory per terminal (4 GiB maximum). `scrollback` limits lines, not bytes. Long, distinct hyperlinks count too: 10,000 lines with a different 2 KB link on each can use about 1.5 GB. A burst can grow that memory permanently. Freed space is reused. The garbage collector can reclaim the whole memory once the terminal and its views are unreachable, even without `dispose()`.
 - **WebAssembly failure.** If an instance runs out of memory or traps, the failing call throws an error named `Panic`. For queued writes this happens during processing, not when enqueuing. The failed write and the rest of the queue receive no callbacks. Further writes and calls requiring that instance throw the same error. `dispose()` and other terminals still work.

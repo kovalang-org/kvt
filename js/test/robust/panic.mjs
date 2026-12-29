@@ -1,7 +1,7 @@
 // Lower the module's memory limit for this process only. Exercise real failed
 // memory.grow calls, not a mock of how Kova handles them.
 import assert from 'node:assert/strict'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 WebAssembly.Module = class extends WebAssembly.Module {
     constructor(bytes) {

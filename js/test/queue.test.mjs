@@ -226,7 +226,7 @@ test('a test clock installed before import also drives writes', () => {
     execFileSync(process.execPath, ['-e', `
         const { mock } = require('node:test')
         mock.timers.enable({ apis: ['setTimeout'] })
-        const t = new (require('headless').Terminal)()
+        const t = new (require('@kovalang/kvt-headless').Terminal)()
         let called = false
         t.write('x', () => { called = true })
         require('node:assert/strict').equal(called, false)
@@ -239,7 +239,7 @@ test('a test clock installed before import also drives writes', () => {
 test('without setImmediate, a write yields to microtasks and leaves no live ports', () => {
     const trace = execFileSync(process.execPath, ['-e', `
         globalThis.setImmediate = undefined
-        const t = new (require('headless').Terminal)()
+        const t = new (require('@kovalang/kvt-headless').Terminal)()
         t.write('x', () => process.stdout.write('callback'))
         queueMicrotask(() => process.stdout.write('microtask '))
     `], { timeout: 5000 })

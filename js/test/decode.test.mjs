@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import xterm from '@xterm/headless'
-import { Terminal } from 'headless'
+import { Terminal } from '@kovalang/kvt-headless'
 
 test('string and byte decoders retain separate partial characters across writes', async () => {
     async function screen(Term) {
