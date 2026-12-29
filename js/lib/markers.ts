@@ -1,10 +1,16 @@
-import type { IMarker } from '@xterm/headless'
+import type { IDisposable, IMarker } from '@xterm/headless'
 import { Emitter } from './events.ts'
 import type { Core } from './core.ts'
 
 let nextId = 1
 export class Marker implements IMarker {
-    readonly id = nextId++
+    private readonly _id = nextId++
+    get id(): number { return this._id }
+    private disposables?: IDisposable[]
+    register<T extends IDisposable>(item: T): T {
+        (this.disposables ??= []).push(item)
+        return item
+    }
     private disposed = new Emitter<void>()
     readonly onDispose = this.disposed.event
     isDisposed = false
@@ -16,6 +22,8 @@ export class Marker implements IMarker {
         this.line = -1
         this.disposed.fire()
         this.disposed.dispose()
+        for (const item of this.disposables ?? []) item.dispose()
+        this.disposables = undefined
     }
 }
 
@@ -59,16 +67,16 @@ export class Markers {
         this.core.resize(cols, rows)
         this.rebase()
         const changes = this.core.resizeChanges()
-        for (let i = 0; i < changes.length; i += 2) {
-            const at = changes[i], count = changes[i + 1]
-            for (const m of this.list.slice()) {
-                if (at < 0) {
-                    m.line -= count
-                    if (m.line < 0) m.dispose()
-                } else if (m.line >= at) {
-                    if (count < 0 && m.line < at - count) m.dispose()
-                    else m.line += count
-                }
+        for (let i = 0; i < changes.length; i += 2) this.change(changes[i], changes[i + 1])
+    }
+    change(at: number, count: number): void {
+        for (const m of this.list.slice()) {
+            if (at < 0) {
+                m.line -= count
+                if (m.line < 0) m.dispose()
+            } else if (m.line >= at) {
+                if (count < 0 && m.line < at - count) m.dispose()
+                else m.line += count
             }
         }
     }

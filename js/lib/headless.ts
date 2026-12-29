@@ -39,7 +39,8 @@ export class Terminal implements ITerminal {
     #core: Core
     #internal?: ReturnType<typeof internals>
     get _core() {
-        return this.#internal ??= internals(this.#core, this.#events.data, (data, limit) => this.#writeSync(data, limit))
+        return this.#internal ??= internals(this.#core, this.#events.data, (data, limit) => this.#writeSync(data, limit),
+            (index, amount) => { if (!this.#core.isAlternate) this.#marks?.change(index, -amount) })
     }
     #settings: Options
     #publicOptions: () => Options

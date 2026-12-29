@@ -245,3 +245,19 @@ test('debug and trace log parser fallbacks, mode changes and unknown attributes'
     }
     for (const level of ['debug', 'trace']) assert.deepEqual(await probe(Local, level), await probe(xterm.Terminal, level))
 })
+
+test('VS Code ConPTY delete notifications shift markers without deleting text', async () => {
+    async function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true })
+        const held = t._core.buffer
+        await write(t, 'one\r\ntwo\r\nthree\x1b[2;8r')
+        const markers = [0, 1, 2].map(y => t.registerMarker(y))
+        const disposed = []
+        markers[1].register({ dispose: () => disposed.push(markers[1].line) })
+        const service = t._core._bufferService.buffer
+        service.lines.onDeleteEmitter.fire({ index: 1, amount: 1 })
+        return [held === service, held.scrollTop, held.scrollBottom, markers.map(m => m.line), disposed,
+            t.buffer.active.getLine(1).translateToString(true)]
+    }
+    assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
+})
