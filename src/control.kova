@@ -19,10 +19,20 @@ fn (t: mut Terminal)->control(last: u8) {
                         if !t.options.xterm_js {
                             t->reply("\x1B[>1;10;0c")
                         } else if t.parser.number(0, 0) == 0 {
-                            t->reply("\x1B[>0;276;0c")
+                            match t.js.term_type {
+                                1 => t->reply("\x1B[>0;276;0c")
+                                2 => t->reply("\x1B[>85;95;0c")
+                                3 => t->reply("0c")
+                                4 => t->reply("\x1B[>83;40003;0c")
+                                _ => {}
+                            }
                         }
                     }
-                    'q' => t->reply("\x1BP>|kvt\x1B\\")
+                    'q' => {
+                        if !t.options.xterm_js {
+                            t->reply("\x1BP>|kvt\x1B\\")
+                        }
+                    }
                     _ => t->keyboard_control(last)
                 }
             }
@@ -94,7 +104,11 @@ fn (t: mut Terminal)->plain_control(last: u8) {
         'b' => t->repeat(count)
         'c' => {
             if first == 0 && t.options.xterm_js {
-                t->reply("\x1B[?1;2c")
+                match t.js.term_type {
+                    1, 2, 4 => t->reply("\x1B[?1;2c")
+                    3 => t->reply("\x1B[?6c")
+                    _ => {}
+                }
             } else if first == 0 {
                 t->reply(ATTRIBUTES)
             }

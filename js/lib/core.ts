@@ -115,7 +115,9 @@ export class Core {
             buildNumber !== undefined ? conpty && buildNumber < 21376 : !!o.windowsMode,
             !!o.windowsMode || backend !== undefined || buildNumber !== undefined,
             buildNumber ? conpty && buildNumber >= 21376 : !o.windowsMode,
-            o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, o.tabStopWidth, this.windowFlags)
+            o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, o.tabStopWidth, this.windowFlags,
+            o.cursorBlink, o.cursorStyle === 'bar' ? 6 : o.cursorStyle === 'underline' ? 4 : 2,
+            ['xterm', 'rxvt-unicode', 'linux', 'screen'].findIndex(name => o.termName?.startsWith(name)) + 1)
         this.changed()
     }
     get modes(): number { return this.lib.modes(this.term) }

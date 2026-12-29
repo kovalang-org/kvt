@@ -1,7 +1,7 @@
 // Defaults and validation adapted from xterm.js, Copyright (c) 2019 The xterm.js authors. MIT.
 import type { ITerminalOptions, ITerminalInitOnlyOptions } from '@xterm/headless'
 
-export type Options = Required<ITerminalOptions & ITerminalInitOnlyOptions> & { scrollOnUserInput: boolean }
+export type Options = Required<ITerminalOptions & ITerminalInitOnlyOptions> & { scrollOnUserInput: boolean, termName: string }
 const defaults: Record<string, unknown> = {
     cols: 80,
     rows: 24,
@@ -52,7 +52,7 @@ const defaults: Record<string, unknown> = {
     overviewRuler: {}
 }
 
-export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, changed: (key: string) => void) {
+export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, changed: (key: string) => void, sync: () => void) {
     const values = { ...defaults }
     for (const [key, value] of Object.entries(initial)) {
         if (Object.hasOwn(values, key)) {
@@ -60,7 +60,14 @@ export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, ch
         }
     }
     const settings = new Proxy(values, {
+        // CSI 20 and DECSET 12 update these two options directly. Pull them on access,
+        // never at the end of a write.
+        get(target, key: string) {
+            if (key === 'convertEol' || key === 'cursorBlink') sync()
+            return target[key]
+        },
         set(target, key: string, value) {
+            sync()
             if (key === 'cols' || key === 'rows') throw new Error(`Option "${key}" can only be set in the constructor`)
             value = validate(key, value)
             if (target[key] !== value) {
@@ -70,7 +77,7 @@ export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, ch
             return true
         }
     }) as Options
-    return { settings, values }
+    return { settings, values: values as Options }
 }
 
 function validate(key: string, value: any): unknown {

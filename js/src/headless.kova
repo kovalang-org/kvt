@@ -127,6 +127,9 @@ export js fn screen_options(
     scrollback: usize,
     tab_width: usize,
     window_flags: u32,
+    cursor_blink: bool,
+    cursor_style: u32,
+    term_type: u32,
 ) {
     t.inner->set_screen_options(
         kvt::ScreenOptions{
@@ -138,6 +141,9 @@ export js fn screen_options(
             convert_eol: convert_eol,
             tab_width: tab_width,
             window_flags: window_flags,
+            cursor_blink: cursor_blink,
+            cursor_style: cursor_style,
+            term_type: term_type,
         },
         scrollback,
     )

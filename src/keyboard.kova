@@ -18,7 +18,7 @@ pub fn (t: Terminal).other_keys() u8 {
 // The CSI sequences about the keys: `u` with a prefix for kitty's flags, `m` and `n` for XTMODKEYS,
 // of which only modifyOtherKeys, number 4, is here.
 fn (t: mut Terminal)->keyboard_control(last: u8) {
-    if t.parser.intermediate != 0 {
+    if t.options.xterm_js || t.parser.intermediate != 0 {
         return
     }
     let first: usize = t.parser.number(0, 0)

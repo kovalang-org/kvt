@@ -111,3 +111,16 @@ for (const failure of ['handler', 'callback', 'rejection', 'listener']) {
         assert.equal(run('./dist/headless.cjs'), run('@xterm/headless'))
     })
 }
+
+test('input changes options, including through soft reset; replies use those options', async () => {
+    const t = new Terminal({ cursorStyle: 'bar' })
+    const replies = []
+    t.onData(s => replies.push(s))
+    await new Promise(done => t.write('\x1b[?12h\x1b[20h\x1b[!p\x1bP$q q\x1b\\\x1b[20$p\x1b]10;?\x07', done))
+    assert.equal(t.options.cursorBlink, true)
+    assert.equal(t.options.convertEol, true)
+    assert.deepEqual(replies, ['\x1bP1$r5 q\x1b\\', '\x1b[20;1$y'])
+    t.options.convertEol = false
+    await new Promise(done => t.write('\x1b[20$p', done))
+    assert.equal(replies.at(-1), '\x1b[20;2$y')
+})

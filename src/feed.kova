@@ -115,7 +115,11 @@ fn (t: mut Terminal)->step_escape(byte: u8) {
         'M' => t->reverse_line_feed()
         'N' => t.charsets.single = 2
         'O' => t.charsets.single = 3
-        'Z' => t->reply(ATTRIBUTES)
+        'Z' => {
+            if !t.options.xterm_js {
+                t->reply(ATTRIBUTES)
+            }
+        }
         'c' => {
             t->reset()
             t.pending_events = t.watched & (WATCH_SCROLL | WATCH_BUFFER | WATCH_RESET)

@@ -16,7 +16,7 @@ export class Terminal implements ITerminal {
     private internal?: ReturnType<typeof internals>
     get _core() { return this.internal ??= internals(this.core) }
     private settings: Options
-    private values: Record<string, unknown>
+    private values: Options
     private buffers?: { active: Buffer, normal: Buffer, alternate: Buffer, onBufferChange: IBufferNamespace['onBufferChange'] }
     private events = {
         bell: this.watched<void>(1), binary: new Emitter<string>(), data: this.watched<string>(4),
@@ -37,15 +37,20 @@ export class Terminal implements ITerminal {
     constructor(initial: ITerminalOptions & ITerminalInitOnlyOptions = {}) {
         const { settings: o, values } = options(initial, key => {
             if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
-                'scrollOnEraseInDisplay', 'tabStopWidth', 'windowOptions'].includes(key)) this.core.configure(o)
+                'scrollOnEraseInDisplay', 'tabStopWidth', 'windowOptions', 'cursorBlink', 'cursorStyle',
+                'termName'].includes(key)) this.core.configure(values)
             if (key === 'scrollback') this.marks?.trim()
+        }, () => {
+            const modes = this.core.modes
+            values.convertEol = !!(modes & 2)
+            values.cursorBlink = !!(modes & 1024)
         })
         this.settings = o
         this.values = values
         this.core = new Core(Math.max(o.cols, 2), Math.max(o.rows, 1), o.scrollback, () => {
             this.queue.length = this.pending = 0
         })
-        this.core.configure(o)
+        this.core.configure(values)
     }
     private mask = 0
     private watched<T>(kind: number): Emitter<T> {

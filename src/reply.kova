@@ -47,7 +47,7 @@ fn (t: mut Terminal)->report_status(is_private: bool) {
             t->reply("\x1B[${mark}${y};${x}R")
         }
         996 => {
-            if is_private {
+            if is_private && !t.options.xterm_js {
                 t->report_brightness()
             }
         }
@@ -71,6 +71,7 @@ fn (t: mut Terminal)->report_size(what: usize) {
             } else if what == 23 {
                 let title: ?String = t.titles->pop()
                 if title != null {
+                    t->notify(WATCH_TITLE, title)
                     t.title_text = own title
                     t->note(Event.Title)
                 }
@@ -101,7 +102,9 @@ fn (t: mut Terminal)->report_mode(is_private: bool) {
     let number: usize = t.parser.number(0, 0)
     let is_screen: bool = is_private && (number == 47 || number == 1047 || number == 1049)
     let state: usize
-    if t.is_on(number, is_private) {
+    if t.options.xterm_js {
+        state = t.js_mode(number, is_private)
+    } else if t.is_on(number, is_private) {
         state = 1
     } else if is_screen || mode_bit(number, is_private) != 0 {
         state = 2
@@ -119,6 +122,17 @@ fn (t: mut Terminal)->report_mode(is_private: bool) {
 fn (t: mut Terminal)->report_setting() {
     let text: String = String.over(t.parser.text)
     if !text.starts_with("$q") {
+        return
+    }
+    if t.options.xterm_js {
+        match text[2..] {
+            "m" => t->reply("\x1BP1$r0m\x1B\\")
+            "r" => t->reply("\x1BP1$r${t.top + 1};${t.bottom}r\x1B\\")
+            " q" => t->reply("\x1BP1$r${t.js.cursor_style - u32(t.js.cursor_blink)} q\x1B\\")
+            "\"q" => t->reply("\x1BP1$r${u32(t.pen.has(PROTECTED))}\"q\x1B\\")
+            "\"p" => t->reply("\x1BP1$r61;1\"p\x1B\\")
+            _ => t->reply("\x1BP0$r\x1B\\")
+        }
         return
     }
     var setting = ""

@@ -119,6 +119,13 @@ fn (t: mut Terminal)->change_modes(is_on: bool, is_private: bool) {
             t.modes &= ~MOUSE_FORMAT
         }
         t->set_mode(bit, is_on)
+        if t.options.xterm_js {
+            if bit == NEWLINE {
+                t.js.convert_eol = is_on
+            } else if bit == CURSOR_BLINK {
+                t.js.cursor_blink = is_on
+            }
+        }
         if !is_private {
             continue
         }
@@ -261,6 +268,9 @@ fn (t: mut Terminal)->reset_margins() {
 // DECSTR.
 fn (t: mut Terminal)->reset_softly() {
     t.modes = (t.modes & ~SOFT_RESET) | ON_AFTER_RESET
+    if t.options.xterm_js {
+        t.modes &= ~((1 << 15) | (1 << 19) | SYNCHRONIZED)
+    }
     t->reset_margins()
     t.charsets = Charsets{ .. }
     t->change_pen(Style{ .. })
@@ -297,6 +307,7 @@ pub fn (t: mut Terminal)->reset() {
     t.cursor_shape = 0
     if t.options.xterm_js {
         t->set_mode(NEWLINE, t.js.convert_eol)
+        t->set_mode(CURSOR_BLINK, t.js.cursor_blink)
     } else if t.title_text.len() != 0 {
         t.title_text->clear()
         t->note(Event.Title)
