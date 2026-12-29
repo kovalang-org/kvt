@@ -44,7 +44,11 @@ fn (t: mut Terminal)->feed_ground(
                         return i
                     }
                     t.preceding = 0
-                    t.charsets->designate(0, bytes[i + 2])
+                    if t.options.xterm_js {
+                        t->designate_as_xterm_js('(', bytes[i + 2])
+                    } else {
+                        t.charsets->designate(0, bytes[i + 2])
+                    }
                     t->update_plain()
                     i += 3
                     continue

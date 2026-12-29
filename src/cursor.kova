@@ -72,7 +72,11 @@ fn (t: mut Terminal)->restore_cursor() {
     t.screen->move_to(saved.y, saved.x)
     t.screen.is_wrapping = saved.is_wrapping
     t->set_mode(ORIGIN, saved.has_origin)
-    t.charsets = saved.charsets
+    if t.options.xterm_js {
+        t.charsets.sets[usize(IN_USE)] = saved.charsets.sets[usize(IN_USE)]
+    } else {
+        t.charsets = saved.charsets
+    }
     var pen: Style = saved.pen
     pen.attrs = (pen.attrs & ~LINK) | (t.pen.attrs & LINK)
     t->change_pen(pen)

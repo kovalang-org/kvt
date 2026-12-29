@@ -113,6 +113,9 @@ fn (t: mut Terminal)->change_modes(is_on: bool, is_private: bool) {
     for i in 0..<min(t.parser.count, MAX_PARAMETERS) {
         let number: usize = t.parser.number(i, 0)
         let bit: u32 = mode_bit(number, is_private)
+        if t.options.xterm_js && t->change_as_xterm_js(number, is_on, is_private) {
+            continue
+        }
         if (bit & MOUSE) != 0 {
             t.modes &= ~MOUSE
         } else if (bit & MOUSE_FORMAT) != 0 {
@@ -185,6 +188,9 @@ fn (t: mut Terminal)->show_screen(is_alternate: bool) {
     mem::swap(mut t.screen, mut t.other)
     t.screen->move_to(t.other.y, t.other.x)
     t.screen.is_wrapping = t.other.is_wrapping
+    if t.options.xterm_js {
+        t->swap_margins(is_alternate)
+    }
 }
 
 // DECSTBM.
@@ -272,11 +278,13 @@ fn (t: mut Terminal)->reset_softly() {
         t.modes &= ~((1 << 15) | (1 << 19) | SYNCHRONIZED)
     }
     t->reset_margins()
-    t.charsets = Charsets{ .. }
+    t.charsets = t.options.charsets()
     t->change_pen(Style{ .. })
     t.screen.saved = SavedCursor{ .. }
     if t.options.xterm_js {
         t.screen.saved.y = t.screen.history
+        // xterm.js also turns off focus reports, bracketed paste and synchronized output.
+        t.modes &= MOUSE | MOUSE_FORMAT | CURSOR_BLINK | WHEEL_KEYS | ON_AFTER_RESET
         t->set_mode(NEWLINE, t.js.convert_eol)
     }
     t.key_level = 0
@@ -302,6 +310,8 @@ pub fn (t: mut Terminal)->reset() {
     t->erase_rows(0, t.screen.height, false)
     t.screen.cleared = min(t.screen.cleared, t.screen.head)
     t->erase_display(3, false)
+    // `reset_softly` counted the scrollback too.
+    t.screen.saved.y = 0
     t.screen->move_to(0, 0)
     t->reset_tabs()
     t.cursor_shape = 0
@@ -315,4 +325,57 @@ pub fn (t: mut Terminal)->reset() {
     t.palette->clear()
     t->note(Event.Colors)
     t.pending_events = 0
+}
+
+// The modes xterm.js doesn't know or takes otherwise; true if there is nothing left to do.
+fn (t: mut Terminal)->change_as_xterm_js(number: usize, is_on: bool, is_private: bool) bool {
+    if !is_private {
+        if number == 20 {
+            // It is the host's option `convertEol`, which no reset changes.
+            t.js.convert_eol = is_on
+        }
+        return false
+    }
+    match number {
+        2 => {
+            if is_on {
+                for number_of_set in 0..<4 {
+                    t.charsets->designate_level(u8(number_of_set), ASCII)
+                }
+            }
+            return true
+        }
+        5, 67, 69, 1001, 1005, 1007, 1015, 1035, 2031 => return true
+        1047 => {
+            t->show_screen(is_on)
+            return true
+        }
+        1049 => {
+            if is_on {
+                t->save_cursor()
+            }
+            t->show_screen(is_on)
+            if !is_on {
+                t->restore_cursor()
+            }
+            return true
+        }
+        _ => return false
+    }
+}
+
+// The alternate screen of xterm.js is new each time it is shown, in the colour behind the text.
+fn (t: mut Terminal)->swap_margins(is_alternate: bool) {
+    if is_alternate {
+        t.main_top = t.top
+        t.main_bottom = t.bottom
+        t.main_tabs = mem::replace(mut t.tabs, List<bool>.filled(t.screen.columns, false))
+        t->reset_tabs()
+        t->reset_margins()
+        t.screen->blank_rows(0, t.screen.height, t->erased())
+        return
+    }
+    t.top = t.main_top
+    t.bottom = t.main_bottom
+    t.tabs = mem::replace(mut t.main_tabs, List<bool>.new())
 }

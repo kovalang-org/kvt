@@ -41,10 +41,12 @@ const DRAWN: [31]u32 = [
 
 // G0 to G3. As the text is UTF-8, they only change what ASCII bytes print.
 struct Charsets {
-    sets: [4]u8 = [ASCII, ASCII, ASCII, ASCII],
+    sets: [5]u8 = [ASCII, ASCII, ASCII, ASCII, ASCII],
     active: u8 = 0,
     // The set for the next character alone, 2 or 3, or 0.
     single: u8 = 0,
+    // The place last shifted to, only with `Options.xterm_js`: see `IN_USE`.
+    level: u8 = 0,
 }
 
 fn (c: mut Charsets)->designate(set: u8, name: u8) {
@@ -73,14 +75,236 @@ fn (c: mut Charsets)->translate(code_point: u32) u32 {
             }
         }
         GRAPHICS => {
-            if code_point == u32('_') {
+            if code_point == u32('_') && c.active != IN_USE {
                 return u32(' ')
             }
-            if code_point >= 0x60 {
+            if code_point >= 0x60 && code_point < 0x7F {
                 return DRAWN[usize(code_point - 0x60)]
             }
         }
-        _ => {}
+        ASCII => {}
+        _ => {
+            let place: ?usize = CHANGED.bytes().index_of(u8(code_point))
+            if place != null {
+                return NATIONAL_SETS[usize(c.sets[usize(set)] - NATIONAL)][place]
+            }
+        }
     }
     return code_point
+}
+
+// The national sets of xterm.js 6.0.0 (src/common/data/Charsets.ts, MIT, see LICENSE), for
+// `Options.xterm_js`: what each has for the bytes of `CHANGED`.
+const CHANGED: String = "#@[\\]^_`{|}~"
+
+// The numbers of these sets start here.
+const NATIONAL: u8 = 3
+
+const NATIONAL_SETS: [10][12]u32 = [
+    [
+        0x00A3,
+        0x00BE,
+        0x0069,
+        0x00BD,
+        0x007C,
+        0x005E,
+        0x005F,
+        0x0060,
+        0x00A8,
+        0x0066,
+        0x00BC,
+        0x00B4,
+    ],
+    [
+        0x0023,
+        0x0040,
+        0x00C4,
+        0x00D6,
+        0x00C5,
+        0x00DC,
+        0x005F,
+        0x00E9,
+        0x00E4,
+        0x00F6,
+        0x00E5,
+        0x00FC,
+    ],
+    [
+        0x00A3,
+        0x00E0,
+        0x00B0,
+        0x00E7,
+        0x00A7,
+        0x005E,
+        0x005F,
+        0x0060,
+        0x00E9,
+        0x00F9,
+        0x00E8,
+        0x00A8,
+    ],
+    [
+        0x0023,
+        0x00E0,
+        0x00E2,
+        0x00E7,
+        0x00EA,
+        0x00EE,
+        0x005F,
+        0x00F4,
+        0x00E9,
+        0x00F9,
+        0x00E8,
+        0x00FB,
+    ],
+    [
+        0x0023,
+        0x00A7,
+        0x00C4,
+        0x00D6,
+        0x00DC,
+        0x005E,
+        0x005F,
+        0x0060,
+        0x00E4,
+        0x00F6,
+        0x00FC,
+        0x00DF,
+    ],
+    [
+        0x00A3,
+        0x00A7,
+        0x00B0,
+        0x00E7,
+        0x00E9,
+        0x005E,
+        0x005F,
+        0x00F9,
+        0x00E0,
+        0x00F2,
+        0x00E8,
+        0x00EC,
+    ],
+    [
+        0x0023,
+        0x00C4,
+        0x00C6,
+        0x00D8,
+        0x00C5,
+        0x00DC,
+        0x005F,
+        0x00E4,
+        0x00E6,
+        0x00F8,
+        0x00E5,
+        0x00FC,
+    ],
+    [
+        0x00A3,
+        0x00A7,
+        0x00A1,
+        0x00D1,
+        0x00BF,
+        0x005E,
+        0x005F,
+        0x0060,
+        0x00B0,
+        0x00F1,
+        0x00E7,
+        0x007E,
+    ],
+    [
+        0x0023,
+        0x00C9,
+        0x00C4,
+        0x00D6,
+        0x00C5,
+        0x00DC,
+        0x005F,
+        0x00E9,
+        0x00E4,
+        0x00F6,
+        0x00E5,
+        0x00FC,
+    ],
+    [
+        0x00F9,
+        0x00E0,
+        0x00E9,
+        0x00E7,
+        0x00EA,
+        0x00EE,
+        0x00E8,
+        0x00F4,
+        0x00E4,
+        0x00F6,
+        0x00FC,
+        0x00FB,
+    ],
+]
+
+// The set a final byte names in xterm.js, or null if it isn't one.
+fn set_named(name: u8) ?u8 {
+    match name {
+        'B' => return ASCII
+        'A' => return BRITISH
+        '0' => return GRAPHICS
+        '4' => return NATIONAL + 0
+        'C', '5' => return NATIONAL + 1
+        'R' => return NATIONAL + 2
+        'Q' => return NATIONAL + 3
+        'K' => return NATIONAL + 4
+        'Y' => return NATIONAL + 5
+        'E', '6' => return NATIONAL + 6
+        'Z' => return NATIONAL + 7
+        'H', '7' => return NATIONAL + 8
+        '=' => return NATIONAL + 9
+        _ => return null
+    }
+}
+
+// In xterm.js the set in use is one of its own: shifts and designations copy into it, and DECRC
+// brings back that one alone. It is in place `IN_USE`, to which `active` points then.
+const IN_USE: u8 = 4
+
+fn (c: mut Charsets)->use_level(number: u8) {
+    c.level = number
+    c.sets[usize(IN_USE)] = c.sets[usize(number)]
+}
+
+fn (c: mut Charsets)->designate_level(number: u8, set: u8) {
+    c.sets[usize(number)] = set
+    if c.level == number {
+        c.sets[usize(IN_USE)] = set
+    }
+}
+
+// The charsets after a reset.
+fn (o: Options).charsets() Charsets {
+    if o.xterm_js {
+        return Charsets{ active: IN_USE, .. }
+    }
+    return Charsets{ .. }
+}
+
+// `ESC`, an intermediate byte and the name of a set, or a shift, in xterm.js.
+fn (t: mut Terminal)->designate_as_xterm_js(intermediate: u8, name: u8) {
+    if intermediate == '%' {
+        if name == '@' || name == 'G' {
+            t.charsets->use_level(0)
+            t.charsets->designate_level(0, ASCII)
+        }
+        return
+    }
+    let set: ?u8 = set_named(name)
+    if set == null {
+        return
+    }
+    match intermediate {
+        '(' => t.charsets->designate_level(0, set)
+        ')', '-' => t.charsets->designate_level(1, set)
+        '*', '.' => t.charsets->designate_level(2, set)
+        '+' => t.charsets->designate_level(3, set)
+        _ => {}
+    }
 }

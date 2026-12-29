@@ -32,6 +32,11 @@ pub struct Terminal {
     js: ScreenOptions = ScreenOptions{ .. },
     titles: List<String> = List<String>.new(),
     changes: List<i32> = List<i32>.new(),
+    // With `Options.xterm_js`, the margins and tab stops of the main screen while the alternate one
+    // is shown: there each has its own.
+    main_top: usize = 0,
+    main_bottom: usize = 0,
+    main_tabs: List<bool> = List<bool>.new(),
     // The one in use.
     screen: Screen,
     // The one not in use, null before the first switch to the alternate screen.
@@ -98,6 +103,7 @@ pub fn Terminal.new(options: Options) Terminal {
         options: options,
         screen: Screen.new(wide, high, options.scrollback(wide, high), 0),
         modes: options.modes_after_reset(),
+        charsets: options.charsets(),
         styles: Styles.new(),
         clusters: Clusters.new(),
         parser: Parser.new(options.sequence_bytes),

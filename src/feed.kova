@@ -72,7 +72,11 @@ fn (t: mut Terminal)->step_c0(byte: u8) {
         '\n', 0x0B, 0x0C => t->new_line()
         '\r' => t->carriage_return()
         0x0E, 0x0F => {
-            t.charsets.active = 0x0F - byte
+            if t.options.xterm_js {
+                t.charsets->use_level(0x0F - byte)
+            } else {
+                t.charsets.active = 0x0F - byte
+            }
             t->update_plain()
         }
         _ => {}
@@ -85,6 +89,10 @@ fn (t: mut Terminal)->step_escape(byte: u8) {
         return
     }
     t.parser.state = State.Ground
+    if t.options.xterm_js && t.parser.intermediate != 0 && t.parser.intermediate != '#' {
+        t->designate_as_xterm_js(t.parser.intermediate, byte)
+        return
+    }
     match t.parser.intermediate {
         0 => {}
         '#' => {
@@ -113,19 +121,11 @@ fn (t: mut Terminal)->step_escape(byte: u8) {
         }
         'H' => t.tabs[t.screen.x] = true
         'M' => t->reverse_line_feed()
-        'N' => t.charsets.single = 2
-        'O' => t.charsets.single = 3
-        'Z' => {
-            if !t.options.xterm_js {
-                t->reply(ATTRIBUTES)
-            }
-        }
+        'N', 'O', 'Z', 'n', 'o', '|', '}', '~' => t->shift_or_identify(byte)
         'c' => {
             t->reset()
             t.pending_events = t.watched & (WATCH_SCROLL | WATCH_BUFFER | WATCH_RESET)
         }
-        'n' => t.charsets.active = 2
-        'o' => t.charsets.active = 3
         _ => {}
     }
 }
@@ -314,5 +314,25 @@ fn (p: mut Parser)->c1(code: u8) {
         0x9B => p->start_control()
         0x9D => p->start_text(State.Command)
         _ => p.state = State.Ground
+    }
+}
+
+fn (t: mut Terminal)->shift_or_identify(byte: u8) {
+    if t.options.xterm_js {
+        match byte {
+            'n', '}' => t.charsets->use_level(2)
+            'o', '|' => t.charsets->use_level(3)
+            '~' => t.charsets->use_level(1)
+            _ => {}
+        }
+        return
+    }
+    match byte {
+        'N' => t.charsets.single = 2
+        'O' => t.charsets.single = 3
+        'Z' => t->reply(ATTRIBUTES)
+        'n' => t.charsets.active = 2
+        'o' => t.charsets.active = 3
+        _ => {}
     }
 }
