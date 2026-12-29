@@ -72,7 +72,7 @@ function run(round) {
                 }
                 break
             }
-            case 3: case 4: lib.feed(t, Uint8Array.from({ length: pick(512) }, () => pick(256))); break
+            case 3: case 4: lib.feed(t, Uint8Array.from({ length: pick(512) }, () => pick(256)), false); break
             default: lib.feed_text(t, Array.from({ length: 1 + pick(32) }, sequence).join(''))
         }
         calls++

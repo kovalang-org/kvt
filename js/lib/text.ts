@@ -63,15 +63,6 @@ export class InputText {
             this.tail = new Uint8Array(data.subarray(i))
             data = data.subarray(0, i)
         }
-        // Only strings can contain surrogate code points. Make a surrogate in byte input
-        // malformed like any other invalid UTF-8 sequence, without changing the caller's data.
-        let copied = false
-        for (let j = data.indexOf(0xed); j !== -1; j = data.indexOf(0xed, j + 1)) {
-            if ((data[j + 1] & 0xe0) !== 0xa0) continue
-            if (!copied) data = new Uint8Array(data)
-            copied = true
-            data[j] = 0xff
-        }
         return data
     }
 }

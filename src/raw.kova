@@ -2,6 +2,12 @@
 // wasm module: it is told where the cells are and reads them there, in the bits `Cell` describes.
 import std::ptr
 
+// Only a JS string encoded as WTF-8 may contain lone surrogates. Keep the choice through handler
+// stops and subsequent resumes of the same input.
+pub fn (t: mut Terminal)->raw_allow_surrogates(allow: bool) {
+    t.parser.allow_surrogates = allow && t.parser.xterm_js
+}
+
 // For each line from `first` on, as many as `out` has two numbers for: the address of its cells,
 // and how many there are. The columns after them are empty, in the default style. All of it holds
 // until the terminal changes.

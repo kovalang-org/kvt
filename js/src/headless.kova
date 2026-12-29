@@ -40,12 +40,13 @@ export js fn seen(t: Term) usize {
     return kvt::raw_address(t.seen)
 }
 
-export js fn feed(t: mut Term, bytes: []u8) {
+export js fn feed(t: mut Term, bytes: []u8, allow_surrogates: bool) {
+    t.inner->raw_allow_surrogates(allow_surrogates)
     t.inner->feed(bytes)
 }
 
 export js fn feed_text(t: mut Term, text: String) {
-    t.inner->feed(text.bytes())
+    feed(mut t, text.bytes(), false)
 }
 
 export js fn resize(t: mut Term, columns: usize, rows: usize) {

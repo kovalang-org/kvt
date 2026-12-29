@@ -245,7 +245,7 @@ fn (t: mut Terminal)->decode(byte: u8) bool {
                 p.code_point = u32(byte & 0x0F)
                 if byte == 0xE0 {
                     p.lowest = 0xA0
-                } else if byte == 0xED && !p.xterm_js {
+                } else if byte == 0xED && !p.allow_surrogates {
                     p.highest = 0x9F
                 }
             }

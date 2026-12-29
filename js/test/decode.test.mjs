@@ -26,3 +26,22 @@ test('a high surrogate at the end of a slice waits for the next write', async ()
     assert.equal(term.buffer.active.getLine(0).translateToString(true), text)
     term.dispose()
 })
+
+test('only strings can carry lone surrogates, including after a parser stop', async () => {
+    for (const watched of [false, true]) {
+        const term = new Terminal({ allowProposedApi: true })
+        if (watched) term.parser.registerCsiHandler({ final: 'm' }, async () => true)
+        const write = data => new Promise(done => term.write(data, done))
+        await write(Uint8Array.of(0xed))
+        await write('\x1b[m\udc00')
+        await write(Uint8Array.of(0xa0, 0x80, 0xed, 0x9f))
+        await write('\ud800')
+        await write(Uint8Array.of(0xbf))
+        await write('X')
+        const bytes = new Uint8Array(65539).fill(0)
+        bytes.set([0xed, 0xbf, 0xbf, 65], 65535)
+        await write(bytes)
+        assert.equal(term.buffer.active.getLine(0).translateToString(true), '\udc00\ud7ff\ud800XA')
+        term.dispose()
+    }
+})

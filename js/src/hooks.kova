@@ -16,7 +16,8 @@ export js fn watch_hook(q: mut Input, kind: u32, id: u32, enabled: bool) {
     q.hooks->watch(kind, id, enabled)
 }
 
-export js fn watched(t: mut Term, q: mut Input, bytes: []u8) u32 {
+export js fn watched(t: mut Term, q: mut Input, bytes: []u8, allow_surrogates: bool) u32 {
+    t.inner->raw_allow_surrogates(allow_surrogates)
     let n: usize = t.inner->feed_to_hook(bytes, mut q.hooks)
     if q.hooks.kind != 0 {
         q.rest->clear()
@@ -27,7 +28,7 @@ export js fn watched(t: mut Term, q: mut Input, bytes: []u8) u32 {
 }
 
 export js fn watched_text(t: mut Term, q: mut Input, text: String) u32 {
-    return watched(mut t, mut q, text.bytes())
+    return watched(mut t, mut q, text.bytes(), false)
 }
 
 export js fn resume(t: mut Term, q: mut Input, handled: bool) u32 {
