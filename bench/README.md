@@ -2,7 +2,7 @@
 
 How fast terminal cores read output, and how much memory that takes. Nothing is drawn. There are two races, never to be mixed in one table:
 
-- **Native:** kvt, [libghostty-vt](https://github.com/ghostty-org/ghostty) 1.1.0 (Zig), [Blood's vt](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/vt) 0.0.19, [foot](https://codeberg.org/dnkl/foot) 1.29.0 (C), [alacritty_terminal](https://github.com/alacritty/alacritty) 0.26.0 (Rust) and [cvt](https://github.com/charmbracelet/cvt) 1.1.0 (Go).
+- **Native:** kvt, [libghostty-vt](https://github.com/ghostty-org/ghostty) 1.1.0 (Zig), [Blood's vt](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/vt) 0.0.26, [foot](https://codeberg.org/dnkl/foot) 1.29.0 (C), [alacritty_terminal](https://github.com/alacritty/alacritty) 0.26.0 (Rust) and [cvt](https://github.com/charmbracelet/cvt) 1.1.0 (Go).
 - **Node.js:** [@kovalang/kvt-headless](../js), `@xterm/headless` and the other headless terminals on npm that we know of. The versions are in [js/bench/race.mjs](../js/bench/race.mjs).
 
 ## Run
@@ -15,7 +15,7 @@ bench/native.py run      # prints the tables; `report` prints them again
 bench/node.py run
 ```
 
-The native rivals also need zig 0.17, cargo, go and blood 0.0.19 on the `PATH`, and foot needs meson, ninja, wayland-scanner, pixman, wayland, xkbcommon, fontconfig and harfbuzz. One that can't be built is reported and left out. Everything fetched is pinned by commit or SHA-256 and goes to `bench/work`, or to `BENCH_DIR`. The measurements are written to `bench/results`.
+The native rivals also need zig 0.17, cargo, go and blood 0.0.26 on the `PATH`, and foot needs meson, ninja, wayland-scanner, pixman, wayland, xkbcommon, fontconfig and harfbuzz. One that can't be built is reported and left out. Everything fetched is pinned by commit or SHA-256 and goes to `bench/work`, or to `BENCH_DIR`. The measurements are written to `bench/results`.
 
 Restart the machine, close everything else and don't touch it during a run.
 

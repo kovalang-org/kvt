@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetches everything the benchmarks read or run against, each pinned, into the work directory (bench/work, or BENCH_DIR).
    setup.py inputs    the inputs
-   setup.py native    kvt and the native rivals: needs zig 0.17, cargo, go, gcc and blood 0.0.19; for foot also meson, ninja and its libraries
+   setup.py native    kvt and the native rivals: needs zig 0.17, cargo, go, gcc and blood 0.0.26; for foot also meson, ninja and its libraries
    setup.py node      this package and the npm rivals
 A rival that can't be built is reported and left out of the race."""
 import hashlib, os, shutil, subprocess, sys, tarfile, urllib.request
@@ -19,7 +19,7 @@ REPOS = {
     'vtebench': ('https://github.com/alacritty/vtebench', 'ead80032e57dee2e75f0b51f2ea67528647d9944'),
     'alacritty': ('https://github.com/alacritty/alacritty', 'alacritty_terminal_v0.26.0'),
     'progit': ('https://github.com/progit/progit', '61833a527c6ac0c44cc40793c034b81599c25efc'),
-    'blood': ('https://github.com/anomalyco/blood', 'v0.0.19'),
+    'blood': ('https://github.com/anomalyco/blood', 'v0.0.26'),
     'foot': ('https://codeberg.org/dnkl/foot', '1.29.0'),
     'fcft': ('https://codeberg.org/dnkl/fcft', '4f62c34b029383358d3b68058c1000113704037e'),
     'tllist': ('https://codeberg.org/dnkl/tllist', '16aed7d90b74777c9e20c4eb5c675dfd2b52455c'),
