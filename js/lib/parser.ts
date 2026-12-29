@@ -11,12 +11,6 @@ type Result = boolean | Promise<boolean>
 type Params = (number | number[])[]
 type Handler = (header: Uint32Array, data: string) => Result
 
-// xterm.js's OSC and DCS handlers release their payload in a promise
-// continuation. ESC and CSI return the user's promise directly.
-function payloadResult(result: Result): Result {
-    return result instanceof Promise ? result.then(done => done) : result
-}
-
 function identifier(id: IFunctionIdentifier, min = 64): number {
     let n = 0
     if (id.prefix) {
@@ -85,10 +79,10 @@ export class Parser implements IParser {
         return this.register(ESC, identifier(id, 48), () => callback())
     }
     registerDcsHandler(id: IFunctionIdentifier, callback: (data: string, params: Params) => Result): IDisposable {
-        return this.register(DCS, identifier(id), (header, data) => payloadResult(callback(data, params(header))))
+        return this.register(DCS, identifier(id), (header, data) => callback(data, params(header)))
     }
     registerOscHandler(id: number, callback: (data: string) => Result): IDisposable {
-        return this.register(OSC, id, (_, data) => payloadResult(callback(data)))
+        return this.register(OSC, id, (_, data) => callback(data))
     }
 
     addCsiHandler = this.registerCsiHandler
@@ -156,7 +150,7 @@ export class Parser implements IParser {
         if (data.length > LIMIT) return true
         const list = this.handlers.get(kind * 0x100000000 + header[0])
         if (!list) return false
-        return this.call(list, list.length - 1, header, data)
+        return this.call(list, list.length - 1, header, data, kind === OSC || kind === DCS)
     }
 
     private fallback?: () => Result
@@ -166,7 +160,7 @@ export class Parser implements IParser {
         return done || (next?.() ?? false)
     }
 
-    private call(list: Handler[], i: number, header: Uint32Array, data: string): Result {
+    private call(list: Handler[], i: number, header: Uint32Array, data: string, payload: boolean): Result {
         for (; i >= 0; i--) {
             const result = list[i](header, data)
             if (result === true) return true
@@ -174,10 +168,12 @@ export class Parser implements IParser {
                 const timer = this.core.warnSlowHandlers
                     ? setTimeout(() => console.warn('async parser handler taking longer than 5000 ms'), 5000)
                     : undefined
-                // Return to the write scheduler before even trying the next handler.
-                if (i) this.fallback = () => this.call(list, i - 1, header, data)
-                // Report a rejection on a separate microtask and still run older handlers.
-                return result.then(done => {
+                // Disposal clears the active OSC/DCS list. ESC and CSI resume
+                // from a saved reference to their list even after disposal.
+                if (i) this.fallback = () => (payload && this.core.isDisposed) || this.call(list, i - 1, header, data, payload)
+                // Only OSC and DCS release their payload in a promise continuation.
+                const waiting = payload ? result.then(done => done) : result
+                return waiting.then(done => {
                     clearTimeout(timer)
                     return done !== false
                 }, error => {

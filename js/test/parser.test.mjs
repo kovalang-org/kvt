@@ -247,6 +247,20 @@ for (const Term of [xterm.Terminal, Terminal]) {
         }
     })
 
+    test(`${name}: disposal while paused drops only the payload handler list`, async () => {
+        for (const [kind, id, sequence] of sequences) {
+            const t = new Term({ allowProposedApi: true, logLevel: 'off' }), calls = []
+            const add = f => t.parser[`register${kind}Handler`](id, f)
+            add(() => { calls.push('older'); return true })
+            add(async () => { calls.push('first'); return false })
+            t.input('a')
+            const pending = write(t, sequence)
+            t.dispose()
+            await pending
+            assert.deepEqual(calls, kind === 'Osc' || kind === 'Dcs' ? ['first'] : ['first', 'older'], kind)
+        }
+    })
+
     test(`${name}: async handlers resume writes after input on the same microtask as xterm.js`, async ctx => {
         // Keep the scheduler inside its 12 ms slice even on a busy machine.
         ctx.mock.method(performance, 'now', () => 1)
