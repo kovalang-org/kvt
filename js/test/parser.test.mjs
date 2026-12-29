@@ -203,3 +203,19 @@ test('a throw stops input; rejection reports once, falls through and clears the 
     assert.deepEqual(run('throw'), ['uncaughtException', 'broken', 'A'])
     assert.deepEqual(run('reject'), ['uncaughtException', 'broken', 'fallback', 'done', 'AB'])
 })
+
+test('OSC keeps DEL, DCS retains embedded controls, ST starts a new ESC sequence', async () => {
+    const t = make(), seen = []
+    t.parser.registerEscHandler({ final: '\\' }, () => { seen.push('ST'); return false })
+    t.parser.registerOscHandler(7, data => { seen.push(data); return true })
+    t.parser.registerDcsHandler({ final: 'z' }, (data, p) => { seen.push(data, p); return true })
+    await write(t, '\x1bP0:1z\x7fabc\x7f\x00\x07\r\n\x1b\\\x1b]7;a\x7f\x00b\x07\x1bP1+qignore\x1b\\')
+    assert.deepEqual(seen, ['abc\x7f\x00\x07\r\n', [0], 'ST', 'a\x7fb', 'ST'])
+})
+
+test('C1 after a nonmatching CSI starts fresh parameters', async () => {
+    const t = make(), seen = []
+    t.parser.registerCsiHandler({ final: 'z' }, params => { seen.push(params); return true })
+    await write(t, '\x1b[?45;1h\x9b12z\x1b[45m\x9b3z')
+    assert.deepEqual(seen, [[12], [3]])
+})

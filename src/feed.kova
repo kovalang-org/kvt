@@ -190,6 +190,13 @@ fn (p: mut Parser)->read_text(byte: u8) bool {
             p.pending_c2 = true
             return false
         }
+        // OSC retains DEL; DCS passes even C0 controls (including BEL) through as data.
+        if (
+            byte == 0x7F || (p.state == State.Device && byte != ESC && byte != 0x18 && byte != 0x1A)
+        ) {
+            p->add_text([byte])
+            return false
+        }
     }
     match byte {
         ESC => {

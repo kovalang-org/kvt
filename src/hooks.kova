@@ -126,6 +126,10 @@ fn (h: mut Hooks)->text(state: State, text: String) bool {
         }
         if byte >= '@' {
             h.offset = i + 1
+            // DEL is ignored until the first DCS_PUT, then part of the run of data.
+            for h.offset < text.len() && text[h.offset] == 0x7F {
+                h.offset += 1
+            }
             return byte < 0x7F && h->matches(DCS_HOOK, (h.collect << 8) | u32(byte))
         }
         if byte < '0' {
@@ -180,6 +184,7 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
         let end: usize = i + min(PIECE, bytes.len() - i)
         for i < end && t.pending_events == 0 {
             if t.parser.state == State.Ground && t.parser.needed == 0 {
+                h->start()
                 i = t->feed_ground(bytes[..<end], i, h.short != 0, t.watched != 0)
             } else if t.parser.is_in_text() {
                 i = t.parser->feed_text(bytes[..<end], i)
@@ -192,11 +197,11 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
             i += 1
             if t.parser.is_in_text() {
                 if t.parser->read_text(byte) {
-                    h->start()
                     if !t.parser.is_too_long && h->text(state, t.sequence()) {
                         return i
                     }
                     t->finish_text(state)
+                    h->start()
                 }
             } else {
                 if h.short != 0 && h->short_sequence(state, byte) {
