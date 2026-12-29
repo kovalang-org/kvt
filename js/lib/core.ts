@@ -163,6 +163,7 @@ export class Core {
     }
     get resetSize(): number { return this.lib.reset_size(this.term) }
     takeOptionModes(): number { return this.lib.option_modes(this.term) }
+    get cursorShape(): number { return this.lib.cursor_shape(this.term) }
     get modes(): number { return this.lib.modes(this.term) }
     clear(): void { this.lib.clear(this.term); this.changed() }
     reset(): void { this.lib.reset(this.term); this.changed() }

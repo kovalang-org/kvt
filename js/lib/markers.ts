@@ -32,17 +32,32 @@ export class Markers {
     private core: Core
     private first: number
     private alternate: boolean
-    constructor(core: Core) {
+    private changed: () => void
+    private trimmed: Emitter<number>
+    readonly lines
+    get active(): boolean { return this.list.length > 0 || this.trimmed.active }
+    constructor(core: Core, changed: () => void) {
+        this.changed = changed
+        this.trimmed = new Emitter<number>(active => {
+            if (active && !this.list.length) this.rebase()
+            changed()
+        })
+        // Paseo tracks absolute rows from trims; VS Code corrects ConPTY markers after reprints.
+        this.lines = {
+            onTrim: this.trimmed.event,
+            onDeleteEmitter: { fire: ({ index, amount }: { index: number, amount: number }) => this.change(index, -amount) }
+        }
         this.alternate = core.isAlternate
         this.core = core
         this.first = core.oldest
     }
-    add(offset: number, empty: () => void): Marker {
+    add(offset: number): Marker {
+        if (!this.active) this.rebase()
         const m = new Marker(this.core.top - this.first + this.core.cursorY + offset)
-        this.list.push(m)
+        if (this.list.push(m) === 1) this.changed()
         m.onDispose(() => {
             this.list.splice(this.list.indexOf(m), 1)
-            if (!this.list.length) empty()
+            if (!this.list.length) this.changed()
         })
         return m
     }
@@ -50,10 +65,7 @@ export class Markers {
     trim(): void {
         const first = this.first
         this.rebase()
-        if (this.first !== first) for (const m of this.list.slice()) {
-            m.line -= this.first - first
-            if (m.line < 0) m.dispose()
-        }
+        if (this.first !== first) this.change(-1, this.first - first)
     }
     splice(): void {
         const [from, end, shift] = this.core.markerSplice()
@@ -72,6 +84,7 @@ export class Markers {
         for (let i = 0; i < changes.length; i += 2) this.change(changes[i], changes[i + 1])
     }
     change(at: number, count: number): void {
+        if (at < 0 && count > 0) this.trimmed.fire(count)
         for (const m of this.list.slice()) {
             if (at < 0) {
                 m.line -= count

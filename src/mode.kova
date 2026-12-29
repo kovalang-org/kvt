@@ -302,6 +302,7 @@ fn (t: mut Terminal)->reset_softly() {
     t->change_pen(Style{ .. })
     t.screen.saved = SavedCursor{ .. }
     if t.options.xterm_js {
+        t.cursor_shape = 0
         t.screen.saved.y = t.screen.history
         // xterm.js also turns off focus reports, bracketed paste and synchronized output.
         t.modes &= MOUSE | MOUSE_FORMAT | CURSOR_BLINK | WHEEL_KEYS | ON_AFTER_RESET
@@ -313,6 +314,8 @@ fn (t: mut Terminal)->reset_softly() {
 
 // RIS.
 pub fn (t: mut Terminal)->reset() {
+    // CoreService.reset replaces decPrivateModes, but not isCursorHidden.
+    let visible: bool = (t.modes & CURSOR_VISIBLE) != 0
     t->show_screen(false)
     t->reset_softly()
     // The alternate screen stays, emptied, so that its lines are still counted on.
@@ -338,6 +341,7 @@ pub fn (t: mut Terminal)->reset() {
     t->reset_tabs()
     t.cursor_shape = 0
     if t.options.xterm_js {
+        t->set_mode(CURSOR_VISIBLE, visible)
         t.reset_size = u32(t.columns()) | (u32(t.rows()) << 16)
         t->set_mode(NEWLINE, t.js.convert_eol)
         t->set_mode(CURSOR_BLINK, t.js.cursor_blink)

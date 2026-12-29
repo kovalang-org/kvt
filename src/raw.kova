@@ -100,6 +100,10 @@ pub fn (t: mut Terminal)->raw_pen() u32 {
     return t->base().style()
 }
 
+pub fn (t: Terminal).raw_cursor_shape() u32 {
+    return u32(t.cursor_shape)
+}
+
 pub fn (t: Terminal).raw_modes() u32 {
     return t.modes
 }

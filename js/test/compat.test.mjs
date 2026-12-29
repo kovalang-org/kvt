@@ -312,3 +312,23 @@ test('the deferred link list grows with retained history', async () => {
     assert.equal(t.markers[0].line, 0)
     assert.equal(t.markers.at(-1).line, 99999)
 })
+
+test('terminal replay reads private cursor, input and mouse modes while tracking buffer trims', () => {
+    function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true, rows: 2, scrollback: 1 })
+        const c = t._core, state = c.coreService, trims = [], seen = []
+        const lines = c._bufferService.buffer.lines
+        const sub = lines.onTrim(n => trims.push(n))
+        for (const text of ['\r\n'.repeat(5), '\x1b[?25l\x1b[?1006h\x1b[3 q', '\x1b[?1;2004;1016h\x1b[6 q',
+            '\x1b[?1049h\n\n\n', '\x1b[?1049l', '\x1bc', '\x1b[!p']) {
+            c._writeBuffer.writeSync(text)
+            const m = state.decPrivateModes
+            seen.push([state.isCursorHidden, c._inputHandler._coreService === state, c.coreMouseService.activeEncoding,
+                m.cursorStyle, m.cursorBlink, m.applicationCursorKeys, m.bracketedPasteMode,
+                lines === c._bufferService.buffer.lines, c.optionsService.rawOptions.scrollback])
+        }
+        sub.dispose()
+        return [trims, seen]
+    }
+    assert.deepEqual(probe(Local), probe(xterm.Terminal))
+})

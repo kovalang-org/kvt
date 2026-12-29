@@ -39,8 +39,8 @@ export class Terminal implements ITerminal {
     #core: Core
     #internal?: ReturnType<typeof internals>
     get _core() {
-        return this.#internal ??= internals(this.#core, this.#events.data, (data, limit) => this.#writeSync(data, limit),
-            (index, amount) => { if (!this.#core.isAlternate) this.#marks?.change(index, -amount) })
+        return this.#internal ??= internals(this.#core, this.#events.data, this.#settings,
+            (data, limit, warn) => this.#writeSync(data, limit, warn), () => this.#activeMarks.lines)
     }
     #settings: Options
     #publicOptions: () => Options
@@ -179,9 +179,9 @@ export class Terminal implements ITerminal {
     #run = () => this.#drain()
     #draining = false
     #syncCalls = 0
-    #writeSync(data: string | Uint8Array, limit?: number): void {
+    #writeSync(data: string | Uint8Array, limit?: number, warn = true): void {
         if (this.#core.failure) throw this.#core.failure
-        if (!warnedSync && this.#core.warnSlowHandlers) {
+        if (warn && !warnedSync && this.#core.warnSlowHandlers) {
             warnedSync = true
             const message = 'writeSync is unreliable and will be removed soon.'
             if (this.#settings.logger) this.#settings.logger.warn(message)
@@ -284,7 +284,7 @@ export class Terminal implements ITerminal {
     #altMarks?: Markers
     #marks?: Markers
     get #activeMarks() {
-        return this.#core.isAlternate ? this.#altMarks ??= new Markers(this.#core) : this.#marks ??= new Markers(this.#core)
+        return this.#core.isAlternate ? this.#altMarks ??= new Markers(this.#core, () => this.#watchMarkers()) : this.#marks ??= new Markers(this.#core, () => this.#watchMarkers())
     }
     get markers(): readonly IMarker[] {
         this.#checkProposedApi()
@@ -318,16 +318,10 @@ export class Terminal implements ITerminal {
         }
         links.finish()
     }
-    #addMarker(offset: number) {
-        const marks = this.#activeMarks
-        if (!marks.list.length) {
-            marks.rebase()
-            this.#watch(128, true)
-        }
-        return marks.add(offset, () => {
-            if (!this.#marks?.list.length && !this.#altMarks?.list.length) this.#watch(128, false)
-        })
+    #watchMarkers(): void {
+        this.#watch(128, !!(this.#marks?.active || this.#altMarks?.active))
     }
+    #addMarker(offset: number) { return this.#activeMarks.add(offset) }
     addMarker(offset: number): IMarker | undefined { return this.registerMarker(offset) }
     scrollLines(amount: number): void { this.#scrollLines(amount) }
     #scrollLines(amount: number): void {
