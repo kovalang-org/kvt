@@ -11,7 +11,7 @@ const [directory, child, kind] = process.argv.slice(2)
 const { NATIVE, COUNTS, MODE = 'fresh', ONLY = '.', RUNS = 5, WARM = 2 } = process.env
 const inputs = 'agent cat ls gitlog build vim nvim htop less tmux cjk emoji unicode dense_cells medium_cells scrolling cursor_motion'.split(' ')
 const sustained = !NATIVE && MODE === 'sustained'
-const js = ['xterm', 'vtjs', 'wongtty', 'wterm', 'coder', 'kvt']
+const js = process.env.ENGINES?.split(',') ?? ['xterm', 'vtjs', 'wongtty', 'wterm', 'coder', 'kitty', 'wtghost', 'opentui', 'kvt']
 const names = NATIVE ? ['ghostty', 'wongtty', 'rio', 'blood', 'kvt'] : js
 const now = () => performance.now()
 const line = Buffer.from('\x1b[Hstep 1234')
@@ -21,7 +21,8 @@ const append = Buffer.from('done\r\n')
 const clean = s => s.replace(/ +$/gm, '').replace(/\n+$/, '')
 const historyText = log.toString().replaceAll('\r', '')
 const frameText = frame.toString().replace(/\x1b\[\d+;1H/g, '\n').replace(/\x1b\[\d*m/g, '').slice(1)
-const packages = ['@xterm/headless@6.0.0', '@gkoreli/ghostty-vt-js@1.19.0', 'wongtty@0.0.5', '@wterm/core@0.6.2', '@coder/libghostty-vt-node@0.1.0-beta.0']
+const packages = ['@xterm/headless@6.0.0', '@gkoreli/ghostty-vt-js@1.19.0', 'wongtty@0.0.5', '@wterm/core@0.6.2', '@coder/libghostty-vt-node@0.1.0-beta.0',
+    'kitty-vt-wasm@0.2.0', '@wterm/ghostty@0.6.2', 'ghostty-opentui@1.5.0']
 
 function chunks(data) {
     const list = []

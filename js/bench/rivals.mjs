@@ -1,5 +1,8 @@
 // Copied into the temporary npm project so bare imports resolve there.
-const cols = 80, rows = 24, scrollback = 10000
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+
+const cols = 80, rows = 24, scrollback = Number(process.env.SCROLLBACK ?? 10000)
 
 export async function load(name, ours) {
     if (name === 'xterm' || name === 'kvt') {
@@ -42,18 +45,45 @@ export async function load(name, ours) {
         const { createTerminal, getNativeInfo } = await import('@coder/libghostty-vt-node')
         getNativeInfo() // Force lazy addon loading here so an unavailable prebuild can be reported.
         return () => {
-            // Bytes, not rows. Enough for 10k rows; the addon has no line limit.
-            const t = createTerminal({ cols, rows, scrollbackLimit: 16 << 20 })
+            // Bytes, not rows: enough for them, 16 MiB for 10,000. The addon has no line limit.
+            const t = createTerminal({ cols, rows, scrollbackLimit: Math.ceil(scrollback / 10000 * (16 << 20)) })
             return { write: b => t.feed(b), line: () => t.formatPlain().split('\n', 1)[0], screen: () => t.getVisibleText(),
                 // No history in a redraw. The native formatter can do the whole job here.
                 redraw: () => t.formatPlain(), history: () => t.formatPlain(), resize: n => t.resize(n, rows), close: () => t.dispose() }
         }
     }
-    const { WasmBridge } = await import('@wterm/core')
+    if (name === 'kitty') {
+        const { KittyTerminal } = await import('kitty-vt-wasm')
+        await KittyTerminal.create()
+        return async () => {
+            const t = await KittyTerminal.create({ columns: cols, rows, scrollback })
+            return { write: b => t.write(b), line: () => t.line(0), screen: () => t.text(),
+                history: () => t.dump({ scrollback: true }), resize: n => t.resize(n, rows), close: () => t.dispose() }
+        }
+    }
+    if (name === 'opentui') {
+        // The scrollback can't be set. Read a screen from the end.
+        const { PersistentTerminal } = await import('ghostty-opentui')
+        return () => {
+            const t = new PersistentTerminal({ cols, rows })
+            const text = lines => lines.map(l => l.spans.map(s => s.text).join('')).join('\n')
+            const screen = () => text(t.getJson({ offset: Math.max(0, t.getJson({ limit: 1 }).totalLines - rows), limit: rows }).lines)
+            return { write: b => t.feed(b), line: () => screen().split('\n', 1)[0], screen,
+                history: () => t.getText(), resize: n => t.resize(n, rows), close: () => t.destroy() }
+        }
+    }
+    async function ghosttyCore() {
+        // It fetches its module, and Node's fetch takes no file: URL.
+        const wasm = readFileSync(createRequire(import.meta.url).resolve('@wterm/ghostty/ghostty-vt.wasm'))
+        const wasmPath = 'data:application/wasm;base64,' + wasm.toString('base64')
+        const { GhosttyCore } = await import('@wterm/ghostty')
+        return { load: () => GhosttyCore.load({ wasmPath, scrollbackLines: scrollback }) }
+    }
+    const WasmBridge = name === 'wterm' ? (await import('@wterm/core')).WasmBridge : await ghosttyCore()
     return async () => {
         const t = await WasmBridge.load()
         t.init(cols, rows)
-        t.setScrollbackLines(scrollback)
+        if (name === 'wterm') t.setScrollbackLines(scrollback)
         function row(y) {
             let s = ''
             const end = y < 0 ? t.getScrollbackLineLen(-y - 1) : cols
