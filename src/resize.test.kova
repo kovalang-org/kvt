@@ -424,6 +424,7 @@ test "random resizes between random input" {
                 columns: 2 + rng->below(usize(24)),
                 rows: 1 + rng->below(usize(9)),
                 scrollback_lines: rng->below(usize(3)) * 300,
+                unicode: any_unicode(round),
                 ..
             },
         )

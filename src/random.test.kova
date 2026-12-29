@@ -29,6 +29,7 @@ const PIECES: [_]String = [
     "\u{1F1E9}\u{1F1EA}",
     "\u{2764}\u{FE0F}",
     "\u{200D}",
+    "\u{301}",
     "\u{85}",
     "\xE4\xB8",
     "\xF0",
@@ -297,6 +298,15 @@ fn (t: mut Terminal)->litter(rng: mut random::PredictableGenerator) {
 
 const ROUNDS: usize = 20_000
 
+// The widths of xterm.js join marks by rules of their own, also without Options.xterm_js.
+fn any_unicode(round: usize) Unicode {
+    match round % 4 {
+        2 => return Unicode.V6
+        3 => return Unicode.V11
+        _ => return Unicode.Kvt
+    }
+}
+
 test "random mixes leave the same whole, cut anywhere, and byte by byte with no fast path" {
     var rng = random::PredictableGenerator.new(1)
     for round in 0..<ROUNDS {
@@ -309,6 +319,7 @@ test "random mixes leave the same whole, cut anywhere, and byte by byte with no 
             rows: height,
             scrollback_lines: scrollback,
             sequence_bytes: 2 + (rng->below(usize(40)) << (rng->below(usize(5)) * 4)),
+            unicode: any_unicode(round),
             ..
         }
         var input = ""

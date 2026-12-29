@@ -176,3 +176,14 @@ test('a mark whose character was cropped or dropped lands on a blank as wide as 
     await same({}, '\u754ca', ['resize', 2, 2], '\u0301', 'x')
     await same({ cols: 13 }, 'xy0123456789\x1b[?7l\u1100\u1161', '\rab\x1b[12Gz')
 })
+
+test('an unpaired wide cell survives edits and resizes', async () => {
+    for (const windowsMode of [false, true]) for (const before of ['', 'abcdefg', '\u6f22\u6f22\u6f22\u6f22']) {
+        for (const edit of ['', '\x1b[K', '\x1b[1K', '\x1b[D\x1b[X', '\x1b[3G\x1b[P', '\x1b[3G\x1b[@', '\n', '\x1b[M']) {
+            for (const width of [4, 7, 12]) {
+                await same({ cols: 8, rows: 4, scrollback: 50, windowsMode },
+                    `${before}\x1b[?7l\x1b[8G\u1100\u1161${edit}`, ['resize', width, 4], ['resize', 9, 4], '\x1b[2;1Hy')
+            }
+        }
+    }
+})
