@@ -120,7 +120,7 @@ function native(name, file, bytes, measure) {
         values: counts ? counters(p.stderr, bytes) : [bytes / elapsed * 1000 / 1048576] }
 }
 
-async function operation(make, row) {
+async function operation(make, row, measuring) {
     if (row === 'new') {
         const start = now()
         const t = await make()
@@ -132,7 +132,8 @@ async function operation(make, row) {
     const long = row === 'history' || row === 'resize'
     if (long) {
         await feed(t, chunks(log))
-        if (clean(t.history()) !== clean(historyText)) throw Error('incomplete history')
+        // Only while warming up: the garbage of this check would be collected in the timed part.
+        if (!measuring && clean(t.history()) !== clean(historyText)) throw Error('incomplete history')
     }
     const data = [row === 'line' ? line : long ? append : frame]
     const n = long ? 1 : 500
@@ -176,7 +177,7 @@ async function worker(load) {
     let previous, parts, terminal
     for await (const [{ row, bytes, measuring }] of on(process, 'message', { close: ['disconnect'] })) {
         if (!bytes) {
-            process.send({ values: [await operation(make, row)] })
+            process.send({ values: [await operation(make, row, measuring)] })
             continue
         }
         if (row !== previous) {
