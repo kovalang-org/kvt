@@ -58,19 +58,78 @@ function run(round) {
     }
     t.free()
 }
+// Unlike the raw binding, Terminal can suspend input at callbacks. Exercise both
+// synchronous and promise continuations with pending input and more writes queued.
+const { Terminal } = await import(process.env.KVT_TERMINAL ?? '../../dist/headless.mjs')
+let callbacks = 0
+async function watched(round) {
+    const t = new Terminal({ allowProposedApi: true, cols: 2 + pick(100), rows: 1 + pick(20), scrollback: pick(128) })
+    const read = () => {
+        const b = t.buffer.active
+        b.getLine(b.baseY + b.cursorY)?.translateToString(true)
+    }
+    function change() {
+        callbacks++
+        switch (pick(14)) {
+            case 0: t.write('queued'); break
+            case 1: t.resize(2 + pick(80), 1 + pick(24)); break
+            case 2: t.reset(); break
+            case 3: t.clear(); break
+            case 4: t.registerMarker(); break
+            case 5: t.options.scrollback = pick(64); break
+            case 6: t.dispose(); break
+            default: read()
+        }
+        return pick(2) !== 0
+    }
+    const stop = () => pick(2) ? change() : Promise.resolve().then(change)
+    t.parser.registerEscHandler({ final: 'M' }, stop)
+    t.parser.registerCsiHandler({ final: 'm' }, stop)
+    t.parser.registerDcsHandler({ final: 'q' }, stop)
+    t.parser.registerOscHandler(2, stop)
+    t.onLineFeed(change)
+    t.onBell(change)
+    t.onData(change)
+    t.onTitleChange(change)
+    t.onScroll(read)
+    t.onCursorMove(read)
+    t.buffer.onBufferChange(read)
+    t.registerMarker()
+    const sample = '\x1b[99999999999999;:9m\x1bM\x1bP1;2qabc\x1b\\\x1b]2;title\x07\n\x1b[6n\x07'
+    // User input asks xterm to drain immediately, without a timer for every write.
+    t.input('')
+    await new Promise(done => {
+        t.write(sample + Array.from({ length: 64 }, sequence).join(''))
+        t.write(Uint8Array.from({ length: 256 }, () => pick(256)))
+        t.write(sample, done)
+    })
+    read()
+    t.dispose()
+    if (round % 32 === 0) {
+        const broken = new Terminal({ allowProposedApi: true })
+        const error = new Error('handler threw')
+        broken.parser.registerCsiHandler({ final: 'z' }, () => { throw error })
+        broken.input('')
+        assert.throws(() => broken.write('\x1b[z'), e => e === error)
+        broken.dispose()
+    }
+}
 const start = Date.now()
 let rounds = 0
 let report = 0
 do {
     const initial = seed >>> 0
-    try { run(rounds) } catch (e) {
+    try {
+        run(rounds)
+        await watched(rounds)
+    } catch (e) {
         console.error({ rounds, initial, calls })
         throw e
     }
     rounds++
     if (Date.now() > report) {
-        console.log({ rounds, calls, seconds: (Date.now() - start) / 1000 })
+        console.log({ rounds, calls, callbacks, seconds: (Date.now() - start) / 1000 })
         report = Date.now() + 60000
     }
 } while (Date.now() - start < seconds * 1000)
-console.log({ rounds, calls, seconds: (Date.now() - start) / 1000 })
+console.log({ rounds, calls, callbacks, seconds: (Date.now() - start) / 1000 })
