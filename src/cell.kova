@@ -14,6 +14,8 @@ const SECOND_HALF: u64 = 2 << 29
 // In the last column, left empty because the wide character that came next didn't fit.
 const SKIPPED: u64 = 3 << 29
 
+const LEADING_MARK: u64 = 1 << 31
+
 const WIDTH: u64 = 3 << 29
 
 // One column of a line, in 8 bytes. Its style, text and link are the terminal's to tell, until the
@@ -22,7 +24,7 @@ pub struct Cell implements std::Equality {
     // `Cell{ bits: 0 }` is an empty one in the default style. Bits 0 to 27 are the code point, 0
     // for none, or with bit 28 the index of a cluster in the terminal's `Clusters`: more than
     // memory holds. Bits 29 and 30 say what part of a character this is, bits 32 to 63 are the
-    // number of its style. Bit 31 is 0.
+    // number of its style. Bit 31 marks a leading zero-width character.
     bits: u64,
 }
 

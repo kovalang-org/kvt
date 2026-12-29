@@ -23,6 +23,7 @@ pub struct Options {
     pub wheel_sends_arrows: bool = true,
     // Use xterm.js screen semantics instead of xterm's.
     pub xterm_js: bool = false,
+    pub unicode: Unicode = Unicode.Kvt,
 }
 
 pub struct Terminal {
@@ -71,6 +72,7 @@ pub struct Terminal {
     is_fill_known: bool = true,
     fill: Cell = Cell{ bits: 0 },
     parser: Parser,
+    preceding: u32 = 0,
     // Whether a printed character only has to be stored: no insert mode, side margins, rows of
     // double width or other character set, and text wraps. Whatever changes one of these calls
     // `update_plain`.
@@ -102,6 +104,7 @@ pub fn Terminal.new(options: Options) Terminal {
         ..
     }
     terminal.parser.xterm_js = options.xterm_js
+    terminal->update_plain()
     terminal->reset_tabs()
     return terminal
 }
@@ -182,6 +185,7 @@ fn (t: mut Terminal)->update_plain() {
         && t.charsets.is_plain()
         && !t.has_side_margins()
         && !t.has_double_rows
+        && !t.options.unicode.has_provider()
     )
 }
 

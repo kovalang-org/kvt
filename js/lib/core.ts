@@ -8,6 +8,7 @@ import { emptyExtended } from './cell.ts'
 import { InputText } from './text.ts'
 import { Parser } from './parser.ts'
 import { instantiate, type Input, type Term, type Library } from '#kvt'
+import { Unicode } from './unicode.ts'
 
 // Lines copied at once: about a screen.
 const BLOCK = 32
@@ -29,7 +30,8 @@ interface State {
 
 export class Core {
     // A module of its own: a panic ends no other terminal, and the memory goes with this object.
-    readonly lib: Library = instantiate()
+    readonly unicode = new Unicode(this)
+    readonly lib: Library = instantiate((code, preceding) => this.unicode.charProperties(code, preceding))
     readonly term: Term
     cols: number
     rows: number
@@ -59,6 +61,9 @@ export class Core {
     watchHook(kind: number, id: number, enabled: boolean): void {
         this.lib.watch_hook(this.input, kind, id, enabled)
     }
+    selectUnicode(version: number): void { this.lib.unicode(this.term, version) }
+    wcwidth(code: number): number { return this.lib.wcwidth6(code) }
+    kvtWidth(text: string): number { return this.lib.kvt_width(text) }
 
     // Flush pending events before control passes to a registered parser handler.
     beforeHandler?: () => void

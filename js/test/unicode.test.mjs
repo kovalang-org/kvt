@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { Terminal } from 'headless'
+import unicode11 from '@xterm/addon-unicode11'
+
+const write = (t, data) => new Promise(resolve => t.write(data, resolve))
+
+test('the Unicode 11 addon registers but does not select its version', async () => {
+    const t = new Terminal({ allowProposedApi: true })
+    assert.deepEqual(t.unicode.versions, ['6'])
+    assert.throws(() => t.unicode.activeVersion = '11', /unknown Unicode version "11"/)
+    t.loadAddon(new unicode11.Unicode11Addon())
+    assert.deepEqual(t.unicode.versions, ['6', '11'])
+    assert.equal(t.unicode.activeVersion, '6')
+    await write(t, '😀')
+    assert.equal(t.buffer.active.cursorX, 1)
+    t.unicode.activeVersion = '11'
+    await write(t, '😀')
+    assert.equal(t.buffer.active.cursorX, 3)
+    t.unicode.activeVersion = 'kvt'
+    await write(t, '👩‍💻')
+    assert.equal(t.buffer.active.cursorX, 5)
+    t.dispose()
+})
+
+test('a leading mark occupies a zero-width cell; controls break joins but writes do not', async () => {
+    const t = new Terminal({ allowProposedApi: true })
+    await write(t, '\u0301漢')
+    await write(t, '\u0301\x1b[0m\u0301')
+    const line = t.buffer.active.getLine(0)
+    assert.deepEqual([0, 1, 2, 3].map(x => line.getCell(x).getWidth()), [0, 2, 0, 0])
+    assert.equal(t.buffer.active.cursorX, 4)
+    t.dispose()
+})
+
+test('a JavaScript provider sees translated print data and the preceding state, even for ASCII', async () => {
+    const t = new Terminal({ allowProposedApi: true })
+    const calls = []
+    t.unicode.register({ version: 'custom', wcwidth: () => 2, charProperties(code, preceding) {
+        calls.push([code, preceding])
+        return preceding ? 5 : 12
+    } })
+    t.unicode.activeVersion = 'custom'
+    await write(t, 'a')
+    await write(t, 'b\x1b[0m漢')
+    assert.deepEqual(calls, [[97, 0], [98, 12], [0x6f22, 0]])
+    assert.equal(t.buffer.active.cursorX, 4)
+    t.dispose()
+})

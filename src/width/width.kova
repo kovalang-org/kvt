@@ -109,3 +109,13 @@ pub fn makes_wide(code_point: u32, kind: u8) bool {
 pub fn cluster_columns(text: String) usize {
     return unicode::width(text)
 }
+
+// The two built-in xterm.js providers agree above plane 1, also with `above`.
+pub fn xterm(code_point: u32, version11: bool) usize {
+    if code_point >= 0x20000 {
+        return columns(above(code_point))
+    }
+    let block: usize = usize(XTERM_INDEX[usize(version11) * 1024 + usize(code_point >> 7)])
+    let pp: u8 = XTERM_BLOCKS[(block << 5) | usize((code_point >> 2) & 31)]
+    return usize((pp >> u8((code_point & 3) * 2)) & 3)
+}

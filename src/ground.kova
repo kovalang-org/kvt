@@ -18,10 +18,12 @@ fn (t: mut Terminal)->feed_ground(bytes: []u8, from: usize, stop_at_escape: bool
         }
         match byte {
             '\n' => {
+                t.preceding = 0
                 t->new_line()
                 i += 1
             }
             '\r' => {
+                t.preceding = 0
                 t->carriage_return()
                 i += 1
             }
@@ -36,11 +38,13 @@ fn (t: mut Terminal)->feed_ground(bytes: []u8, from: usize, stop_at_escape: bool
                     if i + 2 >= bytes.len() || bytes[i + 1] != '(' || (bytes[i + 2] -% '0') >= 79 {
                         return i
                     }
+                    t.preceding = 0
                     t.charsets->designate(0, bytes[i + 2])
                     t->update_plain()
                     i += 3
                     continue
                 }
+                t.preceding = 0
                 i = next
             }
             _ => {
@@ -105,6 +109,7 @@ fn (t: mut Terminal)->print_run(bytes: []u8, from: usize) usize {
     } else {
         s.x = end
     }
+    t.preceding = 2
     return from + count
 }
 

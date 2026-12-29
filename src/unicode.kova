@@ -1,0 +1,73 @@
+import kvt::width
+
+// Width and joining rules. A provider gets the code point and its previous result (0 after a
+// control), and returns xterm.js charProperties: join in bit 0, columns in 1 and 2, state above.
+pub enum Unicode {
+    Kvt,
+    V6,
+    V11,
+    Provider {
+        properties: fn(u32, u32) u32,
+    },
+}
+
+pub fn (t: mut Terminal)->set_unicode(rule: Unicode) {
+    t.options.unicode = rule
+    t->update_plain()
+}
+
+fn (rule: Unicode).has_provider() bool {
+    match rule {
+        Unicode.Provider => return true
+        _ => return false
+    }
+}
+
+fn (t: mut Terminal)->print_unicode(code: u32) {
+    let rule: Unicode = t.options.unicode
+    let previous: u32 = t.preceding
+    let info: u32
+    match rule {
+        Unicode.Provider => {
+            let properties: fn(u32, u32) u32 = rule.properties
+            info = properties(code, previous)
+        }
+        Unicode.Kvt => {
+            let kind: u8 = width::properties(code)
+            if width::may_join(kind) && t->join(code, kind, 0) {
+                return
+            }
+            let columns: usize = width::columns(kind)
+            if columns != 0 {
+                t->put(code, columns)
+            }
+            return
+        }
+        _ => {
+            let columns: usize = width::xterm(code, rule.is_v11())
+            if columns == 0 && (previous & 6) != 0 {
+                info = (previous & 6) | 1
+            } else {
+                info = u32(columns) << 1
+            }
+        }
+    }
+    t.preceding = info
+    let columns: usize = min(2, usize((info >> 1) & 3))
+    if (info & 1) != 0 && t->join(code, 0, 1 + u32(columns)) {
+        return
+    }
+    // A leading mark has width zero but still occupies a cell and advances the cursor.
+    if columns == 0 {
+        t->put(code | u32(LEADING_MARK), 1)
+    } else {
+        t->put(code, columns)
+    }
+}
+
+fn (rule: Unicode).is_v11() bool {
+    match rule {
+        Unicode.V11 => return true
+        _ => return false
+    }
+}

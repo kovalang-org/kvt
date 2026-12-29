@@ -1,5 +1,7 @@
 // What lib/ calls of kvt. A line is a number of kvt's: `kova doc` of `kvt::Terminal.top_line`.
+import js
 import kvt
+import kvt::width
 
 pub struct Term {
     inner: kvt::Terminal,
@@ -15,6 +17,7 @@ export js fn open(columns: usize, rows: usize, scrollback: usize) Term {
                 // A hook accepts 10 million UTF-16 units, plus the OSC or DCS header.
                 sequence_bytes: 30_001_024,
                 xterm_js: true,
+                unicode: kvt::Unicode.V6,
                 ..
             },
         ),
@@ -136,4 +139,25 @@ export js fn notifications(t: mut Term) String {
 
 export js fn modes(t: Term) u32 {
     return t.inner.raw_modes()
+}
+
+export js fn unicode(t: mut Term, version: u32) {
+    match version {
+        0 => t.inner->set_unicode(kvt::Unicode.Kvt)
+        6 => t.inner->set_unicode(kvt::Unicode.V6)
+        11 => t.inner->set_unicode(kvt::Unicode.V11)
+        _ => t.inner->set_unicode(kvt::Unicode.Provider{ properties: properties })
+    }
+}
+
+fn properties(code: u32, preceding: u32) u32 {
+    return u32(js::properties(f64(code), f64(preceding)))
+}
+
+export js fn wcwidth6(code: u32) usize {
+    return width::xterm(code, false)
+}
+
+export js fn kvt_width(text: String) usize {
+    return width::cluster_columns(text)
 }

@@ -22,7 +22,7 @@ pub fn (t: Terminal).copy_raw(first: usize, out: mut []u32) {
             if cell.is_cluster() {
                 shown = RAW_CLUSTER
             }
-            if !cell.is_second_half() {
+            if !cell.is_second_half() && (cell.bits & LEADING_MARK) == 0 {
                 shown |= (1 + u32(cell.is_wide())) << RAW_WIDTH_SHIFT
             }
             row[2 * x] = shown

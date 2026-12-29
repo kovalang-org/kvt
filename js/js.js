@@ -1,0 +1,7 @@
+// tools/module.mjs binds this import to each terminal, not to a process-wide provider.
+/**
+ * @param {number} code
+ * @param {number} preceding
+ * @returns {number}
+ */
+export function properties(code, preceding) { throw new Error('unbound width provider') }

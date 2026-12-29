@@ -56,6 +56,7 @@ fn (t: mut Terminal)->print_characters(bytes: []u8, from: usize) usize {
             mut s.pages[line.page][(line.start + x)..<(line.start + s.columns)],
             bytes[from..],
             base,
+            t.options.unicode,
         )
         if written.length != 0 {
             let end: usize = x + written.columns
@@ -67,6 +68,7 @@ fn (t: mut Terminal)->print_characters(bytes: []u8, from: usize) usize {
             }
             s.is_wrapping = end == s.columns
             s.x = min(end, s.columns - 1)
+            t.preceding = 2 + 2 * u32(s.pages[line.page][line.start + end - 1].is_second_half())
             return from + written.length
         }
     }
@@ -90,7 +92,7 @@ fn (s: mut Screen)->cut_before(at: Place, x: usize) {
 
 // Writes the characters `text` starts with, as far as there are cells and none joins the one
 // before.
-fn write_characters(cells: mut []Cell, text: []u8, base: u64) Written {
+fn write_characters(cells: mut []Cell, text: []u8, base: u64, rule: Unicode) Written {
     var i: usize = 0
     var n: usize = 0
     var has_wide: bool = false
@@ -99,11 +101,18 @@ fn write_characters(cells: mut []Cell, text: []u8, base: u64) Written {
         if one.length == 0 {
             break
         }
-        let kind: u8 = width::properties(one.code_point)
-        if width::may_join(kind) && (i == 0 || !width::joins_only_joined(kind)) {
-            break
+        let columns: usize
+        match rule {
+            Unicode.Kvt => {
+                let kind: u8 = width::properties(one.code_point)
+                if width::may_join(kind) && (i == 0 || !width::joins_only_joined(kind)) {
+                    break
+                }
+                columns = width::columns(kind)
+            }
+            _ => columns = width::xterm(one.code_point, rule.is_v11())
         }
-        if width::columns(kind) == 2 {
+        if columns == 2 {
             if n + 2 > cells.len() {
                 break
             }
@@ -111,7 +120,7 @@ fn write_characters(cells: mut []Cell, text: []u8, base: u64) Written {
             cells[n + 1].bits = SECOND_HALF | base
             has_wide = true
             n += 2
-        } else if width::columns(kind) == 1 {
+        } else if columns == 1 {
             cells[n].bits = u64(one.code_point) | base
             n += 1
         } else {

@@ -48,6 +48,9 @@ fn (t: mut Terminal)->step(byte: u8) {
     match t.parser.state {
         State.Escape, State.ApplicationEnd => {
             t->step_escape(byte)
+            if t.parser.state != State.Control {
+                t.preceding = 0
+            }
             t->update_plain()
         }
         State.Control, State.ControlEnd, State.ControlIgnored => t->step_control(byte)
@@ -56,6 +59,9 @@ fn (t: mut Terminal)->step(byte: u8) {
 }
 
 fn (t: mut Terminal)->step_c0(byte: u8) {
+    if byte != ESC {
+        t.preceding = 0
+    }
     match byte {
         ESC => t.parser->start_escape()
         // CAN and SUB
@@ -123,6 +129,7 @@ fn (t: mut Terminal)->step_control(byte: u8) {
         t.parser.state = State.Ground
         if is_whole {
             t->control(byte)
+            t.preceding = 0
         }
         return
     }
@@ -270,6 +277,9 @@ fn (t: mut Terminal)->take_character(code_point: u32) {
         }
         if code_point < 0xA0 {
             t.parser->c1(u8(code_point))
+            if code_point != 0x9B {
+                t.preceding = 0
+            }
             match code_point {
                 0x84 => t->line_feed()
                 0x85 => {

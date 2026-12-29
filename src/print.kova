@@ -1,24 +1,18 @@
-import kvt::width
-
 // Prints one character of any kind, in any mode.
 fn (t: mut Terminal)->print(code_point: u32) {
-    if code_point < 0x80 {
-        if t.charsets.is_plain() {
-            t->put(code_point, 1)
-        } else {
-            t->put(t.charsets->translate(code_point), 1)
+    var code: u32 = code_point
+    if code < 0x80 {
+        if !t.charsets.is_plain() {
+            code = t.charsets->translate(code)
             t->update_plain()
         }
-        return
+        if !t.options.unicode.has_provider() && (code < 0x80 || !t.options.xterm_js) {
+            t.preceding = 2
+            t->put(code, 1)
+            return
+        }
     }
-    let kind: u8 = width::properties(code_point)
-    if width::may_join(kind) && t->join(code_point, kind) {
-        return
-    }
-    let columns: usize = width::columns(kind)
-    if columns != 0 {
-        t->put(code_point, columns)
-    }
+    t->print_unicode(code)
 }
 
 // Writes a character of one or two columns at the cursor and moves it. `content` is bits 0 to 28 of
