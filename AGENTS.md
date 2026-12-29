@@ -20,7 +20,7 @@ The core of a terminal emulator in Kova, a library and a command: it reads what 
 - The fast paths give the screen the slow parser gives, wherever the input is cut. Tests feed each case whole and byte by byte.
 - No input may panic, overflow the stack, or make memory grow past the scrollback, the size of the screen and the bytes allowed for images.
 - No special case for a benchmark's or a test's input.
-- `std` only: no dependencies, no `import c`, and `ptr` in `src/c_api/` alone. Checks stay on in release.
+- `std` only: no dependencies, no `import c`, and `ptr` in `src/c_api/` and `src/raw.kova` alone. Checks stay on in release.
 
 ## Comments
 

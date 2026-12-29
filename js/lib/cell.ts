@@ -1,9 +1,22 @@
 // A cell as xterm.js keeps it: the same fields with the same bits, which addons read past the API.
 import type { IBufferCell } from '@xterm/headless'
 
-const CODE_POINT = 0x1f_ffff
-const COMBINED = 0x20_0000
-const WIDTH_SHIFT = 22
+export const CODE_POINT = 0x1f_ffff
+export const COMBINED = 0x20_0000
+export const SHOWN = COMBINED | CODE_POINT
+export const WIDTH_SHIFT = 22
+// The `content` of an empty cell.
+export const EMPTY = 1 << WIDTH_SHIFT
+
+// The `content` of a cell from the lower half of kvt's: `Cell` in ../../src/cell.kova. Nearly all are one narrow
+// character, for which the bits above it are 0.
+export function content(kvt: number): number {
+    if ((kvt & 0xf000_0000) === 0) return kvt | EMPTY
+    // Bits 29 and 30, and bit 31 for a mark with nothing before it, which has no width.
+    const part = kvt >>> 29
+    const width = part === 1 ? 2 : part === 0 || part === 3 ? 1 : 0
+    return width << WIDTH_SHIFT | (kvt & 0x1000_0000 ? COMBINED : kvt & CODE_POINT)
+}
 
 export const emptyExtended = { ext: 0, urlId: 0, underlineStyle: 0, underlineColor: 0, underlineVariantOffset: 0 }
 

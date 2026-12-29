@@ -5,7 +5,16 @@ import kvt::width
 
 pub struct Term {
     inner: kvt::Terminal,
+    // What `look` finds, which JavaScript reads where it lies: a call that returns a list costs
+    // more than all else here. Never made longer.
+    seen: List<usize>,
 }
+
+// The numbers in `Term.seen` before those of the lines.
+const STATE: usize = 9
+
+// The lines looked at by one call: about a screen.
+const LINES: usize = 32
 
 export js fn open(columns: usize, rows: usize, scrollback: usize) Term {
     return Term{
@@ -23,7 +32,12 @@ export js fn open(columns: usize, rows: usize, scrollback: usize) Term {
                 ..
             },
         ),
+        seen: List<usize>.filled(STATE + 2 * LINES, 0),
     }
+}
+
+export js fn seen(t: Term) usize {
+    return kvt::raw_address(t.seen)
 }
 
 export js fn feed(t: mut Term, bytes: []u8) {
@@ -38,27 +52,26 @@ export js fn resize(t: mut Term, columns: usize, rows: usize) {
     t.inner->resize(columns, rows)
 }
 
-// The oldest line, the screen's top line, the cursor's row and column, whether the alternate screen
-// is on, the number of styles, of sweeps, and of line shifts on each screen.
-export js fn state(t: Term) List<u32> {
+// Writes to `Term.seen` the oldest line, the screen's top line, the cursor's row and column,
+// whether the alternate screen is on, the number of styles, of sweeps, and of line shifts on each
+// screen.
+export js fn look(t: mut Term) {
     let cursor: kvt::Cursor = t.inner.cursor()
-    return List<u32>.from([
-        u32(t.inner.oldest_line()),
-        u32(t.inner.top_line()),
-        u32(cursor.at.line - t.inner.top_line()),
-        u32(t.inner.raw_cursor_x()),
-        u32(t.inner.top_line() >= kvt::ALTERNATE),
-        u32(t.inner.raw_styles()),
-        t.inner.raw_sweeps(),
-        t.inner.line_shifts(false),
-        t.inner.line_shifts(true),
-    ])
+    let top: usize = t.inner.top_line()
+    t.seen[0] = t.inner.oldest_line()
+    t.seen[1] = top
+    t.seen[2] = cursor.at.line - top
+    t.seen[3] = t.inner.raw_cursor_x()
+    t.seen[4] = usize(top >= kvt::ALTERNATE)
+    t.seen[5] = t.inner.raw_styles()
+    t.seen[6] = usize(t.inner.raw_sweeps())
+    t.seen[7] = usize(t.inner.line_shifts(false))
+    t.seen[8] = usize(t.inner.line_shifts(true))
 }
 
-export js fn cells(t: Term, first: usize, count: usize) List<u32> {
-    var out = List<u32>.filled(count * t.inner.columns() * 2, 0)
-    t.inner.copy_raw(first, mut out)
-    return out
+// Then, for the lines from `first` on, where their cells are and how many: `Terminal.raw_lines`.
+export js fn look_at_lines(t: mut Term, first: usize) {
+    t.inner->raw_lines(first, mut t.seen[STATE..])
 }
 
 export js fn scroll_region(t: Term) List<u32> {

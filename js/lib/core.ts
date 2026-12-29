@@ -1,8 +1,8 @@
-// One kvt terminal, and copies of what was read of it.
+// One kvt terminal, and where what is read of it lies.
 //
-// A call into the wasm costs far more than reading an array, so cells are copied a block of lines at a time, and
-// kept until the terminal changes. `version` counts its changes: whatever holds a copy compares it. Lines have
-// kvt's numbers here, which a line keeps while it is kept, not places in the buffer.
+// A call into the wasm costs far more than reading an array, so cells are read where they are in its memory. `version`
+// counts the terminal's changes: whatever knows a place there compares it, and asks again. A line keeps its number here
+// while it is kept: it is not a place in the buffer.
 import { windowFlags, type Options } from './options.ts'
 import { emptyExtended } from './cell.ts'
 import { InputText } from './text.ts'
@@ -10,8 +10,9 @@ import { Parser } from './parser.ts'
 import { instantiate, type Input, type Term, type Library } from '#kvt'
 import { Unicode } from './unicode.ts'
 
-// Lines copied at once: about a screen.
-const BLOCK = 32
+// `STATE` and `LINES` of src/headless.kova.
+const STATE = 9
+const LINES = 32
 // Use the 64-bit line space here; wasm periodically subtracts LINE_SHIFT from a screen.
 const ALTERNATE = 2 ** 48
 const RAW_ALTERNATE = 2 ** 30
@@ -46,7 +47,12 @@ export class Core {
 
     private decoder = new InputText()
     private state: State = { version: -1, oldest: 0, top: 0, cursorY: 0, cursorX: 0, isAlternate: false }
-    private blocks = new Map<number, Uint32Array>()
+    // All of the wasm's memory: another one after a call that made it larger, which leaves the one before empty.
+    // Signed, as engines keep numbers from 2**31 on as doubles: `>>> 0` where one can be so large.
+    memory!: Int32Array
+    // Where in it `Term.seen` starts, and the first of the lines that it tells of.
+    private seen: number
+    private firstSeen = -1
     private styleCount = 0
     private sweeps = 0
     private normalOffset = 0
@@ -60,10 +66,11 @@ export class Core {
             this.failure = error
             this.version++ // invalidate held BufferLines as well as state
             cancel()
-        })
+        }, memory => { this.memory = memory })
         this.cols = cols
         this.rows = rows
         this.term = this.lib.open(cols, rows, scrollback)
+        this.seen = this.lib.seen(this.term) >>> 2
     }
 
     private handlers?: Parser
@@ -155,16 +162,18 @@ export class Core {
     private current(): State {
         const state = this.state
         if (state.version !== this.version) {
-            const [oldest, top, y, x, alternate, styles, sweeps, normal, alt] = this.lib.state(this.term)
+            this.lib.look(this.term)
+            const { memory, seen } = this
             state.version = this.version
-            this.normalOffset = normal * LINE_SHIFT
-            this.alternateOffset = ALTERNATE - RAW_ALTERNATE + alt * LINE_SHIFT
-            state.oldest = this.line(oldest)
-            state.top = this.line(top)
-            state.cursorY = y
-            state.cursorX = x
-            state.isAlternate = alternate !== 0
-            this.blocks.clear()
+            this.normalOffset = memory[seen + 7] * LINE_SHIFT
+            this.alternateOffset = ALTERNATE - RAW_ALTERNATE + memory[seen + 8] * LINE_SHIFT
+            state.oldest = this.line(memory[seen] >>> 0)
+            state.top = this.line(memory[seen + 1] >>> 0)
+            state.cursorY = memory[seen + 2]
+            state.cursorX = memory[seen + 3]
+            state.isAlternate = memory[seen + 4] !== 0
+            const styles = memory[seen + 5], sweeps = memory[seen + 6]
+            this.firstSeen = -1
             if (sweeps !== this.sweeps) {
                 this.sweeps = sweeps
                 this.styleCount = 0
@@ -244,20 +253,15 @@ export class Core {
         this.styleCount = count
     }
 
-    // The block of copied cells that has `line`, whose own start at `offset(line)`: two numbers a cell, what it shows
-    // as in `Cell.content`, and its style's number.
-    block(line: number): Uint32Array {
-        this.current()
-        const first = line - line % BLOCK
-        let cells = this.blocks.get(first)
-        if (cells === undefined) {
-            cells = this.lib.cells(this.term, this.rawLine(first), BLOCK)
-            this.blocks.set(first, cells)
+    // Where in `memory` the place of the cells of `line` is, and after it their number, until the next call.
+    find(line: number): number {
+        const raw = this.rawLine(line)
+        if (this.firstSeen < 0 || raw < this.firstSeen || raw >= this.firstSeen + LINES) {
+            this.firstSeen = raw - raw % LINES
+            this.lib.look_at_lines(this.term, this.firstSeen)
         }
-        return cells
+        return this.seen + STATE + 2 * (raw - this.firstSeen)
     }
-
-    offset(line: number): number { return (line % BLOCK) * this.cols * 2 }
 }
 
 // kvt's RGB and P256 tags are the reverse of xterm.js's.

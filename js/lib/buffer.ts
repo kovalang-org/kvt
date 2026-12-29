@@ -1,11 +1,12 @@
 import type { IBuffer, IBufferCell, IBufferLine } from '@xterm/headless'
-import { Cell } from './cell.ts'
+import { Cell, content, CODE_POINT, COMBINED, EMPTY, emptyExtended, SHOWN, WIDTH_SHIFT } from './cell.ts'
 import type { Core } from './core.ts'
 
 export class BufferLine implements IBufferLine {
     private version = -1
-    private cells!: Uint32Array
+    // The first cell in `core.memory`, and how many there are: the columns after them are empty.
     private at = 0
+    private used = 0
     private core: Core
     private line: number
 
@@ -22,44 +23,56 @@ export class BufferLine implements IBufferLine {
         if (x < 0 || x >= core.cols) return undefined
         if (this.version !== core.version) this.read()
         const into = (cell as Cell | undefined) ?? new Cell()
+        if (x >= this.used) {
+            into.content = EMPTY
+            into.fg = into.bg = 0
+            into.extended = emptyExtended
+            return into
+        }
         const at = this.at + 2 * x
-        const style = this.cells[at + 1] * 2
-        into.content = this.cells[at]
-        if (into.content & 0x20_0000) into.combinedData = core.cluster(this.line, x)
+        // Before `cluster`, which may move the memory.
+        const style = core.memory[at + 1] * 2
+        into.content = content(core.memory[at])
         into.fg = core.styles[style]
         into.bg = core.styles[style + 1]
         into.extended = core.extended[style / 2]
+        if (into.content & COMBINED) into.combinedData = core.cluster(this.line, x)
         return into
     }
 
     translateToString(trimRight = false, start = 0, end = this.core.cols): string {
-        if (this.version !== this.core.version) this.read()
-        const { cells, at } = this
-        end = Math.min(end, this.core.cols)
+        const core = this.core
+        if (this.version !== core.version) this.read()
+        const { at, used } = this
+        end = Math.min(end, core.cols)
         if (trimRight) {
             // xterm.js trims the whole line before slicing. Its last character contributes its
             // actual width, even for a leading mark (zero) or a wide character (two).
-            let x = this.core.cols, content = 0
+            let x = used, last = 0
             while (x > 0) {
-                content = cells[at + 2 * --x]
-                if (content & 0x3f_ffff) break
+                last = content(core.memory[at + 2 * --x])
+                if (last & SHOWN) break
             }
-            end = content & 0x3f_ffff ? Math.min(end, x + (content >> 22)) : 0
+            end = last & SHOWN ? Math.min(end, x + (last >> WIDTH_SHIFT)) : 0
         }
-        let text = ''
-        for (let x = start; x < end;) {
-            const content = cells[at + 2 * x]
-            const code = content & 0x1f_ffff
-            text += content & 0x20_0000 ? this.core.cluster(this.line, x) : code === 0 ? ' ' : String.fromCodePoint(code)
-            x += (content >> 22) || 1
+        // xterm.js shows columns before the first as blanks; here other lines lie there.
+        let text = start < 0 ? ' '.repeat(Math.max(0, Math.min(0, end) - start)) : ''
+        for (let x = Math.max(0, start); x < end;) {
+            if (x >= used) return text + ' '.repeat(end - x)
+            const shown = content(core.memory[at + 2 * x])
+            const code = shown & CODE_POINT
+            text += shown & COMBINED ? core.cluster(this.line, x) : code === 0 ? ' ' : String.fromCodePoint(code)
+            x += (shown >> WIDTH_SHIFT) || 1
         }
         return text
     }
 
     private read(): void {
-        this.cells = this.core.block(this.line)
-        this.at = this.core.offset(this.line)
-        this.version = this.core.version
+        const core = this.core
+        const found = core.find(this.line)
+        this.at = core.memory[found] >>> 2
+        this.used = core.memory[found + 1]
+        this.version = core.version
     }
 }
 

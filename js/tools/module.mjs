@@ -13,7 +13,7 @@ export function syncModule(folder) {
         if (start < 0 || end < start) throw new Error(`app.js isn't as this Kova wrote it: ${from}`)
         text = text.slice(0, start) + text.slice(end)
     }
-    swap('export async function instantiate() {\n    const $ = await $instance.start();', 'export function instantiate(properties, onPanic) {\n    const $ = $instance.start();\n    $.page.properties = properties;\n    $.onPanic = onPanic;')
+    swap('export async function instantiate() {\n    const $ = await $instance.start();', 'export function instantiate(properties, onPanic, onMemory) {\n    const $ = $instance.start();\n    $.page.properties = properties;\n    $.onPanic = onPanic;\n    if (onMemory) $.onMemory = onMemory;\n    $.remember();')
     swap('$js2.properties(', '$.properties(')
     swap('const $file = new URL("./app.wasm", import.meta.url);\n', '')
     cut('// The compiled module, for all that this page', '// One program: a module')
@@ -26,7 +26,19 @@ export function syncModule(folder) {
         'this.ended = this.failed(error);\n            this.onPanic?.(this.ended);\n            throw this.ended;')
     cut('if (this.ended) throw new Error(', '// What it holds just now')
     swap('if (this.running)', 'if (this.ended) throw this.ended;\n        if (this.running)')
-    const wasm = fs.readFileSync(`${folder}/app.wasm`).toString('base64')
+    // The cells are read where they are (lib/core.ts), so there is always a view of all the memory. The one before is
+    // empty once a call has made the memory larger.
+    swap('        try {\n            return call();', '        try {\n            const result = call();\n            if (this.memory.length === 0) this.remember();\n            return result;')
+    swap('    view(Type, at, count) {', `    memory = new Int32Array(0);
+    onMemory = () => {};
+
+    remember() {
+        this.memory = new Int32Array(this.wasm.memory.buffer);
+        this.onMemory(this.memory);
+    }
+
+    view(Type, at, count) {`)
+    const wasm = withRoom(fs.readFileSync(`${folder}/app.wasm`)).toString('base64')
     return `${text}
 const $wasm = "${wasm}";
 
@@ -35,4 +47,35 @@ function $compile() {
         globalThis.Buffer ? Buffer.from($wasm, "base64") : Uint8Array.from(atob($wasm), (c) => c.charCodeAt(0)));
 }
 `
+}
+
+// Lets a memory start with the megabyte that Kova's heap adds at its first use. Growing costs a system call in one
+// engine; in JavaScriptCore it is a copy into another memory, after which the machine has to back all of it, with the
+// four megabytes for the stack that are hardly ever touched.
+function withRoom(wasm) {
+    const MEMORY = 5, ROOM = 16
+    for (let at = 8; at < wasm.length;) {
+        const id = wasm[at]
+        const [size, start] = number(wasm, at + 1)
+        if (id === MEMORY) {
+            // One memory, with no maximum: 1, 0, then the pages it starts with.
+            const [pages, end] = number(wasm, start + 2)
+            if (wasm[start] !== 1 || wasm[start + 1] !== 0 || end !== start + size || pages + ROOM > 0x3fff) break
+            const more = pages + ROOM
+            const section = [MEMORY, 4, 1, 0, more & 0x7f | 0x80, more >> 7]
+            return Buffer.concat([wasm.subarray(0, at), Buffer.from(section), wasm.subarray(end)])
+        }
+        at = start + size
+    }
+    throw new Error("app.wasm's memory isn't as this Kova wrote it")
+}
+
+// The number at `at`, in LEB128, and where it ends.
+function number(bytes, at) {
+    let value = 0
+    for (let shift = 0; ; shift += 7) {
+        const byte = bytes[at++]
+        value |= (byte & 0x7f) << shift
+        if (byte < 0x80) return [value, at]
+    }
 }

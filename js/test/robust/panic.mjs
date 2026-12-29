@@ -16,9 +16,9 @@ WebAssembly.Module = class extends WebAssembly.Module {
             }
             at += size
         }
-        // One memory, with a one-byte minimum and no maximum. Give it 8 MiB.
-        assert.deepEqual([...bytes.slice(at, at + 8)], [5, 131, 128, 128, 128, 0, 1, 0])
-        super(Buffer.concat([bytes.slice(0, at), Buffer.from([5, 5, 1, 1, bytes[at + 8], 128, 1]), bytes.slice(at + 9)]))
+        // One memory, with a two-byte minimum and no maximum. Give it 8 MiB.
+        assert.deepEqual([...bytes.slice(at, at + 4)], [5, 4, 1, 0])
+        super(Buffer.concat([bytes.slice(0, at), Buffer.from([5, 6, 1, 1, bytes[at + 4], bytes[at + 5], 128, 1]), bytes.slice(at + 6)]))
     }
 }
 const open = () => new Terminal({ allowProposedApi: true })

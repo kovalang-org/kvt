@@ -235,7 +235,7 @@ test "any size" {
 
 // The rows that ever had cells.
 fn (s: Screen).slots() usize {
-    return ((s.pages.len() - 1) * s.page_cells + s.free) / s.columns
+    return (s.made - s.pages[s.pages.len() - 1].len() + s.free) / s.columns
 }
 
 test "the scrollback is full" {

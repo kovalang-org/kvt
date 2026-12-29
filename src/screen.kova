@@ -10,8 +10,8 @@ const MIN_RING: usize = 1024
 // Pages have at most this many cells, 256 KiB.
 const PAGE_CELLS: usize = 32_768
 
-// `Row.slot` has 16 bits for the page.
-const MAX_PAGES: usize = 65_536
+// `Row.slot` has 16 bits for the page. The pages before the first full one are fewer than 16.
+const MAX_PAGES: usize = 65_536 - 16
 
 // The rows of one screen and those that scrolled off its top, and the cursor.
 //
@@ -34,8 +34,11 @@ struct Screen {
     history: usize = 0,
     scrollback: usize,
     pages: List<List<Cell>>,
-    // The cells of a page, a whole number of rows.
+    // The most cells of a page, a whole number of rows, and those of all pages so far. The first
+    // page has the rows of the screen, as many terminals never scroll, and each later one as many
+    // as all before it.
     page_cells: usize,
+    made: usize = 0,
     // Where the last page's cells that no row has yet start.
     free: usize = 0,
     saved: SavedCursor = SavedCursor{ .. },
@@ -85,8 +88,10 @@ fn Screen.empty(columns: usize, height: usize, scrollback: usize) Screen {
 }
 
 fn (s: mut Screen)->new_slot() u32 {
-    if s.pages.len() == 0 || s.free == s.page_cells {
-        s.pages->push(List<Cell>.filled(s.page_cells, Cell{ bits: 0 }))
+    if s.pages.len() == 0 || s.free == s.pages[s.pages.len() - 1].len() {
+        let cells: usize = min(s.page_cells, max(s.made, s.columns * s.height))
+        s.pages->push(List<Cell>.filled(cells, Cell{ bits: 0 }))
+        s.made += cells
         s.free = 0
     }
     let slot: usize = ((s.pages.len() - 1) << 16) | s.free

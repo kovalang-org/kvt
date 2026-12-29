@@ -23,7 +23,8 @@ function sequence() {
 }
 let calls = 0
 function run(round) {
-    const lib = instantiate()
+    let memory
+    const lib = instantiate(undefined, undefined, (now) => { memory = now })
     const t = lib.open(1, 1, one([0, 1, 100, 10000, 0xffffffff]))
     if (round % 32 === 0) {
         const large = 'z'.repeat(1 << 21)
@@ -46,9 +47,17 @@ function run(round) {
             case 0: lib.resize(t, 1 + pick(150), 1 + pick(48)); break
             case 1: lib.resize(t, 1 + pick(3), 1 + pick(3)); break
             case 2: {
-                const [oldest, top] = lib.state(t)
+                // As lib/core.ts reads: nine numbers, then a place and a count of cells for 32 lines.
+                lib.look(t)
+                const seen = lib.seen(t) >>> 2
+                const oldest = memory[seen] >>> 0, top = memory[seen + 1] >>> 0, styles = memory[seen + 5]
                 assert.ok(oldest <= top)
-                lib.cells(t, one([oldest, top]), 4)
+                lib.look_at_lines(t, one([oldest, top]))
+                for (let at = seen + 9; at < seen + 9 + 64; at += 2) {
+                    const cells = memory[at] >>> 2, count = memory[at + 1]
+                    assert.ok(count >= 0 && count <= 32767 && (count === 0 || cells + 2 * count <= memory.length))
+                    for (let x = 0; x < count; x++) assert.ok(memory[cells + 2 * x + 1] >>> 0 < styles)
+                }
                 break
             }
             case 3: case 4: lib.feed(t, Uint8Array.from({ length: pick(512) }, () => pick(256))); break
