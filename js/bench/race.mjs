@@ -1,0 +1,245 @@
+// node bench/race.mjs INPUTS (80x24 directory). See bench/README.md.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { agentLog } from './log.mjs'
+
+const ours = new URL('../dist/headless.cjs', import.meta.url).href
+const [directory, child, kind] = process.argv.slice(2)
+const { NATIVE, COUNTS, MODE = 'fresh', ONLY = '.', RUNS = 5, WARM = 2 } = process.env
+const inputs = 'agent cat ls gitlog build vim nvim htop less tmux cjk emoji unicode dense_cells medium_cells scrolling cursor_motion'.split(' ')
+const sustained = !NATIVE && MODE === 'sustained'
+const js = ['xterm', 'vtjs', 'wongtty', 'wterm', 'coder', 'kvt']
+const names = NATIVE ? ['ghostty', 'wongtty', 'rio', 'blood', 'kvt'] : js
+const now = () => performance.now()
+const line = Buffer.from('\x1b[Hstep 1234')
+const frame = Buffer.from(Array.from({ length: 24 }, (_, i) => `\x1b[${i + 1};1H\x1b[32mrow ${i}\x1b[m ${'abcdefgh'.repeat(8)}`).join(''))
+const log = Buffer.from(Array.from({ length: 10000 }, (_, i) => `step ${i} ${'abcdefgh'.repeat(7)}\r\n`).join(''))
+const append = Buffer.from('done\r\n')
+const clean = s => s.replace(/ +$/gm, '').replace(/\n+$/, '')
+const historyText = log.toString().replaceAll('\r', '')
+const frameText = frame.toString().replace(/\x1b\[\d+;1H/g, '\n').replace(/\x1b\[\d*m/g, '').slice(1)
+const packages = ['@xterm/headless@6.0.0', '@gkoreli/ghostty-vt-js@1.19.0', 'wongtty@0.0.5', '@wterm/core@0.6.2', '@coder/libghostty-vt-node@0.1.0-beta.0']
+
+function chunks(data) {
+    const list = []
+    for (let i = 0; i < data.length; i += 65536) list.push(new Uint8Array(data.subarray(i, i + 65536)))
+    return list
+}
+function feed(t, parts) {
+    for (let i = 0; i < parts.length - 1; i++) t.write(parts[i])
+    return (t.last ?? t.write)(parts.at(-1))
+}
+
+// Fresh process per cold start or RSS sample. Keep the instances live through GC.
+async function isolated(load) {
+    const start = now()
+    const make = await load(child, ours)
+    if (kind === 'first') {
+        const t = await make()
+        await feed(t, [line])
+        if (t.line() !== 'step 1234') throw Error(child)
+        console.log(now() - start)
+        t.close()
+        return
+    }
+    const keep = [], idle = kind === 'idle', n = idle ? 100 : 8
+    const parts = chunks(idle ? line : log)
+    async function rss(count) {
+        for (let i = 0; i < count; i++) {
+            const t = await make()
+            await feed(t, parts)
+            keep.push(t)
+        }
+        for (let i = 0; i < 4; i++) {
+            global.gc()
+            await new Promise(resolve => setImmediate(resolve))
+        }
+        return process.memoryUsage.rss()
+    }
+    const baseline = await rss(3)
+    console.log((await rss(n) - baseline) / n / 1024)
+    for (const t of keep) t.close()
+}
+
+const events = ['-x,', '-e', 'instructions:u,cycles:u']
+function counters(output, bytes) {
+    return ['instructions', 'cycles'].map(name => {
+        const value = output.split('\n').find(s => s.includes(`,,${name}:u,`))?.split(',')[0]
+        if (!Number(value)) throw Error(output)
+        return Number(value) / bytes
+    })
+}
+// Attach only around the measured write + screen read, not module loading, setup or validation.
+async function count(bytes, run) {
+    const p = spawn('perf', ['stat', ...events, '-p', String(process.pid), '--delay=-1', '--control=fd:0,1'])
+    let output = ''
+    p.stderr.on('data', s => output += s)
+    async function command(s) {
+        p.stdin.write(s + '\n')
+        const [reply] = await once(p.stdout, 'data')
+        if (!reply.toString().startsWith('ack')) throw Error(output)
+    }
+    await command('enable')
+    await run()
+    await command('disable')
+    p.kill('SIGINT')
+    await once(p, 'close')
+    return counters(output, bytes)
+}
+
+async function throughput(t, parts, bytes, measure) {
+    let screen, start, parsed
+    async function run() {
+        start = now()
+        await feed(t, parts)
+        parsed = now()
+        screen = t.screen()
+    }
+    let values
+    if (COUNTS && measure) values = await count(bytes, run)
+    else {
+        await run()
+        values = [now(), parsed].map(end => bytes / (end - start) * 1000 / 1048576)
+    }
+    return { screen, values }
+}
+
+function native(name, file, bytes, measure) {
+    const command = [path.join(NATIVE, name), '80', '24', file]
+    const start = now()
+    const counts = COUNTS && measure
+    if (counts) command.unshift('perf', 'stat', ...events)
+    const p = spawnSync(command[0], command.slice(1), { encoding: 'utf8' })
+    const elapsed = now() - start
+    if (p.status !== 0) throw Error(p.stderr || p.error || p.signal)
+    return { screen: p.stdout.split('\n').slice(0, 24).join('\n'),
+        values: counts ? counters(p.stderr, bytes) : [bytes / elapsed * 1000 / 1048576] }
+}
+
+async function operation(make, row) {
+    if (row === 'new') {
+        const start = now()
+        const t = await make()
+        const elapsed = now() - start
+        t.close()
+        return elapsed * 1000
+    }
+    const t = await make()
+    const long = row === 'history' || row === 'resize'
+    if (long) {
+        await feed(t, chunks(log))
+        if (clean(t.history()) !== clean(historyText)) throw Error('incomplete history')
+    }
+    const data = [row === 'line' ? line : long ? append : frame]
+    const n = long ? 1 : 500
+    let result
+    const times = []
+    for (let i = 0; i < n; i++) {
+        const start = now()
+        if (row === 'resize') t.resize(60)
+        else {
+            await feed(t, data)
+            result = t[row]()
+        }
+        times.push((now() - start) * 1000)
+    }
+    if (row === 'line' && result !== 'step 1234' || row === 'screen' && clean(result) !== frameText ||
+        row === 'history' && clean(result) !== historyText + 'done') throw Error(row)
+    t.close()
+    return median(times)
+}
+
+function median(values) {
+    return values.sort((a, b) => a - b)[values.length >> 1]
+}
+function summary(values) {
+    values.sort((a, b) => a - b)
+    const f = v => +v.toPrecision(3)
+    return `${f(values[values.length >> 1])}[${f(values[0])}-${f(values.at(-1))}]`
+}
+async function race(dir) {
+    const factories = {}
+    if (!NATIVE) {
+        fs.copyFileSync(new URL('rivals.mjs', import.meta.url), `${dir}/rivals.mjs`)
+        if (!fs.existsSync(`${dir}/node_modules`)) execFileSync('npm', ['install', '--prefix', dir, '--no-audit', '--no-fund', ...packages])
+        const { load } = await import(`${dir}/rivals.mjs`)
+        for (const name of js) {
+            try { factories[name] = await load(name, ours) }
+            catch (e) {
+                if (name !== 'coder') throw e
+                console.error('coder unavailable:', e.message)
+            }
+        }
+    }
+    const order = names.filter(name => NATIVE || factories[name])
+    const rows = NATIVE || COUNTS || sustained ? inputs : ['line', 'screen', 'history', 'resize', 'new', 'first', 'idle', 'full', ...inputs]
+    console.log(NATIVE ? 'native' : MODE, ...order)
+    for (const row of rows.filter(k => new RegExp(ONLY).test(k))) {
+        const values = {}, terminals = {}, warm = {}, differences = new Set()
+        let bytes, parts
+        const file = `${dir}/input.bin`
+        if (inputs.includes(row)) {
+            let data = agentLog
+            if (row !== 'agent') {
+                const fd = fs.openSync(path.join(directory, row + '.bin'))
+                const head = Buffer.allocUnsafe(4 << 20)
+                data = head.subarray(0, fs.readSync(fd, head))
+                fs.closeSync(fd)
+            }
+            bytes = data.length
+            if (NATIVE) fs.writeFileSync(file, data)
+            else parts = chunks(data)
+        }
+        const separate = ['first', 'idle', 'full'].includes(row)
+        if (sustained) for (const name of order) terminals[name] = await factories[name]()
+        const minWarm = separate ? 0 : sustained ? Math.max(+WARM, 6, Math.ceil((12 << 20) / bytes)) : +WARM
+        let warmed = 0, measured = 0
+        while (measured < RUNS) {
+            const measuring = warmed >= minWarm && (!sustained || steady(warm) || warmed >= minWarm + 10)
+            const screens = {}
+            const turn = (warmed + measured) % order.length
+            for (const name of [...order.slice(turn), ...order.slice(0, turn)]) {
+                let sample
+                if (separate) sample = [Number(execFileSync(process.execPath, ['--expose-gc', process.argv[1], dir, name, row]))]
+                else if (!bytes) sample = [await operation(factories[name], row)]
+                else {
+                    const t = NATIVE ? null : terminals[name] ?? await factories[name]()
+                    const result = NATIVE ? native(name, file, bytes, measuring) : await throughput(t, parts, bytes, measuring)
+                    if (!sustained) t?.close()
+                    screens[name] = clean(result.screen)
+                    sample = result.values
+                }
+                if (measuring) (values[name] ??= []).push(sample)
+                else (warm[name] ??= []).push(sample[0])
+            }
+            const ref = screens[NATIVE ? 'kvt' : 'xterm']
+            for (const [name, text] of Object.entries(screens)) if (text !== ref && !differences.has(name)) {
+                differences.add(name)
+                const a = ref.split('\n'), b = text.split('\n')
+                let y = 0
+                while (a[y] === b[y]) y++
+                console.error(row, name, 'pass', warmed + measured + 1, 'row', y, JSON.stringify([a[y], b[y]]))
+            }
+            if (measuring) measured++
+            else warmed++
+        }
+        for (const t of Object.values(terminals)) t.close()
+        if (sustained && !steady(warm)) console.error(row, 'still noisy after', warmed, 'warmups')
+        console.log(row, ...order.map(name => values[name][0].map((_, j) => summary(values[name].map(v => v[j]))).join('/')))
+    }
+}
+
+// Warm every terminal for the same number of passes. Compare two windows, not single outliers.
+function steady(warm) {
+    return Object.values(warm).every(v => Math.abs(median(v.slice(-3)) / median(v.slice(-6, -3)) - 1) < 0.15)
+}
+
+if (child) await isolated((await import(`${directory}/rivals.mjs`)).load)
+else {
+    const dir = process.env.RACE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'vt-race-'))
+    try { await race(dir) }
+    finally { if (!process.env.RACE_DIR) fs.rmSync(dir, { recursive: true, force: true }) }
+}
