@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { agentLog as logBytes } from './log.mjs'
+import { agentLog as logBytes, shellLog } from './log.mjs'
 
 const [name, rows = '', folder] = process.argv.slice(2)
 const wanted = new RegExp(rows)
@@ -36,8 +36,8 @@ await row('load, first write (ms)', () => loaded)
 
 const wait = (t, data) => new Promise((done) => t.write(data, done))
 
-const shell = 'agent log with shell integration'
-const inputs = { 'agent log': logBytes, [shell]: logBytes, 'agent log with onLineFeed': logBytes }
+const registered = 'agent log with OSC handlers registered', shell = 'agent log with shell integration'
+const inputs = { 'agent log': logBytes, [registered]: logBytes, [shell]: shellLog, 'agent log with onLineFeed': logBytes }
 if (folder) for (const file of fs.readdirSync(folder).filter((f) => f.endsWith('.bin')).sort()) {
     const fd = fs.openSync(path.join(folder, file)), head = Buffer.alloc(4 << 20)
     inputs[path.basename(file, '.bin')] = new Uint8Array(head.subarray(0, fs.readSync(fd, head)))
@@ -48,11 +48,19 @@ for (const [input, data] of Object.entries(inputs)) {
         const pieces = []
         for (let i = 0; i < data.length; i += 65536) pieces.push(data.subarray(i, i + 65536))
         const list = []
-        for (let i = 0; i < 7; i++) {
+        let calls = 0, characters = 0
+        // The first passes, by which either engine's code is compiled, don't count.
+        for (let i = 0; i < 14; i++) {
             const t = make()
             if (input === 'agent log with onLineFeed') t.onLineFeed(() => {})
-            if (input === shell) {
-                for (const id of [133, 633, 1337, 7, 9]) t.parser.registerOscHandler(id, () => false)
+            if (input === registered || input === shell) {
+                for (const id of [133, 633, 1337, 7, 9]) {
+                    t.parser.registerOscHandler(id, (data) => {
+                        calls++
+                        characters += data.length
+                        return id === 633
+                    })
+                }
             }
             start = performance.now()
             for (const piece of pieces) t.write(piece)
@@ -60,7 +68,9 @@ for (const [input, data] of Object.entries(inputs)) {
             list.push(performance.now() - start)
             t.dispose()
         }
-        return median(list) * 1e6 / data.length
+        // Not a time: bench/run.mjs checks that it is the same for all.
+        if (calls > 0) results[`= calls and characters, ${input}`] = `${calls} ${characters}`
+        return median(list.slice(7)) * 1e6 / data.length
     })
 }
 

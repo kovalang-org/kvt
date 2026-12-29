@@ -28,12 +28,16 @@ for (const [kind, what] of Object.entries(MEMORY)) if (wanted.test(what)) script
 
 const names = Object.keys(engines)
 const table = {}
+// What has to be the same in all: how often handlers were called, and with how much.
+const same = {}
 for (const [script, ...rest] of scripts) {
     for (let round = 0; round < Number(process.env.ROUNDS ?? 4); round++) {
         for (const engine of round % 2 ? names.toReversed() : names) {
             const out = execFileSync(runtime, ['--expose-gc', `${root}bench/${script}`, engines[engine], ...rest], { cwd: root, encoding: 'utf8' })
             for (const [what, value] of Object.entries(JSON.parse(out.trim().split('\n').pop()))) {
-                ((table[what] ??= {})[engine] ??= []).push(value)
+                if (what.startsWith('= ')) {
+                    if ((same[what] ??= value) !== value) throw new Error(`${what}: ${value} in ${engine}, ${same[what]} in another`)
+                } else ((table[what] ??= {})[engine] ??= []).push(value)
             }
         }
     }
@@ -75,5 +79,6 @@ if (wanted.test(counted)) {
     const counts = names.map(instructions)
     if (counts.every((n) => n > 0)) console.log([counted, ...counts.map(show), ...counts.slice(1).map(compared(counts[0]))].join(' | '))
 }
+for (const [what, value] of Object.entries(same)) console.log(`${what.slice(2)}: ${value} in each`)
 console.log(`\n${runtime.split('/').pop()}, ${os.cpus().length} threads; load average ${load.toFixed(1)} before, ${os.loadavg()[0].toFixed(1)} after`
     + (load > 1.5 ? ': the machine had other work' : ''))

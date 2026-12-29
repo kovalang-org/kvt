@@ -8,5 +8,18 @@ for (let i = 0; i < 4000; i++) {
 }
 export const agentLog = new TextEncoder().encode(log)
 
+// The same as the output of commands in a shell with the integration scripts of VS Code: a prompt, a command and its
+// result every 25 lines, marked by OSC 633 and, as other terminals' scripts do, by OSC 133.
+const mark = (text) => `\x1b]633;${text}\x07`
+let shell = mark('P;HasRichCommandDetection=True')
+log.split('\r\n').forEach((line, i) => {
+    shell += `${line}\r\n`
+    if (i % 25 === 24) {
+        shell += `${mark(`D;${i % 3 && 1}`)}\x1b]133;D;0\x07${mark('P;Cwd=/home/user/src')}${mark('A')}\x1b]133;A\x07\x1b[32muser@host\x1b[0m:~/src$ `
+            + `${mark('B')}\x1b]133;B\x07cargo build -p package-${i}\r\n${mark(`E;cargo build -p package-${i};b1946ac9`)}${mark('C')}\x1b]133;C\x07`
+    }
+})
+export const shellLog = new TextEncoder().encode(shell)
+
 // The rows of bench/memory.mjs, by what it is asked for.
 export const MEMORY = { idle: 'memory, idle terminal (KB)', long: 'memory, 10,000 lines (KB)' }
