@@ -22,3 +22,184 @@ for (const [kind, id, sequence, args] of sequences) {
         assert.deepEqual(calls, ['C', 'B', 'A'].map(name => [name, ...args]))
     })
 }
+
+// The public cases of EscapeSequenceParser.test.ts and InputHandler.test.ts (xterm.js, MIT).
+const line = (t, y = 0) => t.buffer.active.getLine(y).translateToString(true)
+
+for (const [kind, id, sequence, args] of sequences) {
+    test(`${kind}: handled sequences stop bubbling; dispose is idempotent and live`, async () => {
+        const t = make(), calls = []
+        const add = f => t.parser[`register${kind}Handler`](id, f)
+        const a = add((...data) => { calls.push(['A', ...data]); return false })
+        const b = add(async (...data) => { b.dispose(); calls.push(['B', ...data]); return true })
+        const c = add((...data) => { calls.push(['C', ...data]); return false })
+        await write(t, sequence.repeat(2))
+        b.dispose()
+        c.dispose()
+        c.dispose()
+        await write(t, sequence)
+        a.dispose()
+        await write(t, sequence)
+        assert.deepEqual(calls, ['C', 'B', 'C', 'A', 'A'].map(name => [name, ...args]))
+    })
+}
+
+test('CSI uses JS arrays, separating subparameters and preserving missing numbers', async () => {
+    const t = make(), calls = []
+    t.parser.registerCsiHandler({ final: 'm' }, p => { calls.push(p); return false })
+    t.parser.registerCsiHandler({ final: 'm' }, p => { p.length = 0; return false })
+    await write(t, '\x1b[38;5;123mparams\x1b[38:2::50:100:150msubparams\x1b[m')
+    assert.deepEqual(calls, [[38, 5, 123], [38, [2, -1, 50, 100, 150]], [0]])
+    calls.length = 0
+    await write(t, `\x1b[${'1;'.repeat(33)}m\x1b[9${':5'.repeat(33)};2147483648;65536m`)
+    assert.deepEqual(calls, [Array(32).fill(1), [9, Array(32).fill(5), 2147483647, 65536]])
+})
+
+test('async CUP with CPR check, and suppress the built-in on true', async () => {
+    const t = make(), cup = [], cpr = []
+    t.parser.registerCsiHandler({ final: 'H' }, async p => { cup.push(p); return false })
+    t.onData(data => cpr.push(data.slice(2, -1).split(';').map(Number)))
+    await write(t, 'aaa\x1b[3;4H\x1b[6nbbb\x1b[6;8H\x1b[6n')
+    assert.deepEqual(cup, [[3, 4], [6, 8]])
+    assert.deepEqual(cpr, cup)
+    t.parser.registerCsiHandler({ final: 'H' }, async () => true)
+    await write(t, '\x1b[H!')
+    assert.equal(line(t, 5), '       !')
+})
+
+test('async OSC and DCS see the screen before the suffix', async () => {
+    const t = make(), seen = []
+    const during = async (...args) => {
+        await Promise.resolve()
+        seen.push([line(t), line(t, 1), ...args])
+        return true
+    }
+    t.parser.registerOscHandler(1000, during)
+    t.parser.registerDcsHandler({ final: 'a' }, during)
+    await write(t, 'hello world!\r\n\x1b]1000;some data\x07\x1bP1;2asome data\x1b\\second line')
+    assert.deepEqual(seen, [['hello world!', '', 'some data'], ['hello world!', '', 'some data', [1, 2]]])
+    assert.equal(line(t, 1), 'second line')
+})
+
+test('a pending handler holds up the write, its callback, later writes and recursive writes', async () => {
+    const t = make(), seen = []
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(), drained = Promise.withResolvers()
+    t.parser.registerEscHandler({ final: 'E' }, () => {
+        t.write('D', () => { seen.push(line(t)); drained.resolve() })
+        entered.resolve()
+        return release.promise
+    })
+    t.write('A\x1bEB', () => seen.push(line(t)))
+    t.write('C', () => seen.push(line(t)))
+    await entered.promise
+    assert.equal(line(t), 'A')
+    assert.deepEqual(seen, [])
+    release.resolve(true)
+    await drained.promise
+    assert.deepEqual(seen, ['AB', 'ABC', 'ABCD'])
+})
+
+test('ESC, CSI and DCS identifiers include up to two intermediates and one prefix', async () => {
+    const t = make(), expected = [], seen = [], all = []
+    let text = ''
+    for (const kind of ['Esc', 'Csi', 'Dcs']) {
+        for (const prefix of kind === 'Esc' ? [''] : ['', '?']) {
+            for (const intermediates of ['', '!', '!!']) {
+                const id = { prefix, intermediates, final: 'z' }
+                all.push(t.parser[`register${kind}Handler`](id, (...args) => {
+                    seen.push([kind, id, ...args]); return true
+                }))
+                text += { Esc: '\x1b', Csi: '\x1b[', Dcs: '\x1bP' }[kind] + prefix +
+                    (kind === 'Esc' ? '' : '1;') + intermediates + 'z' + (kind === 'Dcs' ? 'AB\x1b\\' : '')
+                expected.push([kind, id, ...{ Esc: [], Csi: [[1, 0]], Dcs: ['AB', [1, 0]] }[kind]])
+            }
+        }
+    }
+    await write(t, text)
+    for (const handle of all) handle.dispose()
+    await write(t, text)
+    assert.deepEqual(seen, expected)
+})
+
+test('function identifier byte ranges', () => {
+    const p = make().parser
+    for (const kind of ['Csi', 'Dcs', 'Esc']) {
+        const add = id => p[`register${kind}Handler`](id, () => true).dispose()
+        const low = kind === 'Esc' ? 48 : 64
+        for (let i = low; i <= 126; i++) add({ final: String.fromCharCode(i) })
+        for (const final of [String.fromCharCode(low - 1), '\x7f']) {
+            assert.throws(() => add({ final }), { message: `final must be in range ${low} .. 126` })
+        }
+        for (let i = 32; i <= 47; i++) add({ final: 'z', intermediates: String.fromCharCode(i).repeat(2) })
+        for (const prefix of '<=>?') add({ final: 'z', prefix })
+        for (const prefix of [';', '@', '??']) assert.throws(() => add({ final: 'z', prefix }), /prefix/)
+        for (const intermediates of ['\x1f', '0', '!!!']) assert.throws(() => add({ final: 'z', intermediates }), /intermediate/)
+        assert.throws(() => add({ final: 'zz' }), /single byte/)
+    }
+})
+
+for (const split of [false, true]) {
+    test(`mixed hooks, C1, CAN and SUB, ${split ? 'byte by byte' : 'whole'}`, async () => {
+        const t = make(), seen = []
+        const hook = name => async (...args) => { seen.push([name, ...args]); return true }
+        t.parser.registerCsiHandler({ final: 'm' }, hook('SGR'))
+        t.parser.registerEscHandler({ intermediates: '%', final: 'G' }, hook('ESC %G'))
+        t.parser.registerEscHandler({ final: 'E' }, hook('ESC E'))
+        t.parser.registerDcsHandler({ intermediates: '+$', final: 'a' }, hook('DCS'))
+        t.parser.registerOscHandler(1, hook('OSC'))
+        const text = '\x1b[1;31mhello \x1b%Gwor\x1bEld!\x9bm\r\n$>' +
+            '\x901;2::55;3+$aäbc;däe\x9c\x9d1;foo=bar🦊\x9cFIN' +
+            '\x1bP+$aabort\x18\x1b]1;abort\x1a\x901+$aabort\x1a\x9d1;abort\x18'
+        if (split) for (const byte of new TextEncoder().encode(text)) t.write(Uint8Array.of(byte))
+        await write(t, split ? '' : text)
+        assert.deepEqual(seen, [['SGR', [1, 31]], ['ESC %G'], ['ESC E'], ['SGR', [0]],
+            ['DCS', 'äbc;däe', [1, 2, [-1, 55], 3]], ['OSC', 'foo=bar🦊']])
+        assert.equal(line(t), 'hello world!')
+        assert.equal(line(t, 1), '$>FIN')
+    })
+}
+
+test('window manipulation permissions apply before custom CSI t callbacks', async () => {
+    const t = make(), seen = []
+    t.parser.registerCsiHandler({ final: 't' }, p => { seen.push(p); return true })
+    await write(t, '\x1b[8;10;20t')
+    t.options.windowOptions = { setWinSizeChars: true, setWinLines: true }
+    await write(t, '\x1b[8;10;20t\x1b[1t\x1b[25t')
+    assert.deepEqual(seen, [[8, 10, 20], [25]])
+})
+
+test('payload limits count UTF-16 units, not UTF-8 bytes or code points', async () => {
+    const t = make(), seen = []
+    t.parser.registerOscHandler(7, data => { seen.push(data.length); return true })
+    t.parser.registerDcsHandler({ final: 'z' }, data => { seen.push(data.length); return true })
+    const chunk = 'x'.repeat(999_999)
+    for (const start of ['\x1b]7;', '\x1bPz']) {
+        for (const extra of ['', '!']) {
+            t.write(start)
+            for (let i = 0; i < 10; i++) t.write(chunk)
+            await write(t, '🦊'.repeat(5) + extra + '\x1b\\')
+        }
+    }
+    assert.deepEqual(seen, [10_000_000, 10_000_000])
+})
+
+test('a throw stops input; rejection reports once, falls through and clears the watchdog', async () => {
+    // Exercise actual uncaught exceptions in a child, not the test runner process.
+    const { execFileSync } = await import('node:child_process')
+    const run = mode => JSON.parse(execFileSync(process.execPath, ['-e', `
+        const { Terminal } = require(${JSON.stringify(new URL('../dist/headless.cjs', import.meta.url).pathname)})
+        const t = new Terminal({ allowProposedApi: true }), calls = []
+        process.on('uncaughtException', (err, origin) => calls.push(origin, err.message))
+        process.on('unhandledRejection', () => calls.push('duplicate'))
+        t.parser.registerCsiHandler({ final: 'z' }, () => { calls.push('fallback'); return true })
+        t.parser.registerCsiHandler({ final: 'z' }, () => {
+            const error = new Error('broken')
+            if (process.argv[1] === 'throw') throw error
+            return Promise.reject(error)
+        })
+        t.write('A\\x1b[zB', () => calls.push('done'))
+        process.on('beforeExit', () => console.log(JSON.stringify([...calls, t.buffer.active.getLine(0).translateToString(true)])))
+    `, mode], { encoding: 'utf8', timeout: 4000 }))
+    assert.deepEqual(run('throw'), ['uncaughtException', 'broken', 'A'])
+    assert.deepEqual(run('reject'), ['uncaughtException', 'broken', 'fallback', 'done', 'AB'])
+})

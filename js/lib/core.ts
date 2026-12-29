@@ -93,8 +93,14 @@ export class Core {
         this.changed()
     }
 
+    private options?: Options
+    get warnSlowHandlers(): boolean {
+        const level = this.options?.logLevel
+        return level !== 'off' && level !== 'error'
+    }
     windowFlags = 0
     configure(o: Options): void {
+        this.options = o
         const { backend, buildNumber } = o.windowsPty
         const conpty = backend === 'conpty'
         this.windowFlags = windowFlags(o)

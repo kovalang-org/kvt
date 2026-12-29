@@ -69,6 +69,11 @@ export class Parser implements IParser {
         return this.register(OSC, id, (_, data) => callback(data))
     }
 
+    addCsiHandler = this.registerCsiHandler
+    addDcsHandler = this.registerDcsHandler
+    addEscHandler = this.registerEscHandler
+    addOscHandler = this.registerOscHandler
+
     private register(kind: number, id: number, callback: Handler): IDisposable {
         if (id !== (id >>> 0)) return { dispose() {} }
         const key = kind * 0x100000000 + id
@@ -93,21 +98,27 @@ export class Parser implements IParser {
         if (data.length > LIMIT) return true
         const list = this.handlers.get(kind * 0x100000000 + header[0])
         if (!list) return false
-        return call(list, list.length - 1, header, data)
+        return this.call(list, list.length - 1, header, data)
     }
-}
 
-function call(list: Handler[], i: number, header: Uint32Array, data: string): Result {
-    for (; i >= 0; i--) {
-        const result = list[i](header, data)
-        if (result === true) return true
-        if (result instanceof Promise) {
-            // xterm reports a rejection on a separate microtask and still runs older handlers.
-            return result.catch(error => {
-                queueMicrotask(() => { throw error })
-                return false
-            }).then(done => done !== false || call(list, i - 1, header, data))
+    private call(list: Handler[], i: number, header: Uint32Array, data: string): Result {
+        for (; i >= 0; i--) {
+            const result = list[i](header, data)
+            if (result === true) return true
+            if (result instanceof Promise) {
+                const timer = this.core.warnSlowHandlers
+                    ? setTimeout(() => console.warn('async parser handler taking longer than 5000 ms'), 5000)
+                    : undefined
+                // Report a rejection on a separate microtask and still run older handlers.
+                return result.catch(error => {
+                    queueMicrotask(() => { throw error })
+                    return false
+                }).then(done => {
+                    clearTimeout(timer)
+                    return done !== false || this.call(list, i - 1, header, data)
+                })
+            }
         }
+        return false
     }
-    return false
 }

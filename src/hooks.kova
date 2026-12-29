@@ -56,7 +56,9 @@ fn (h: mut Hooks)->start() {
 pub fn (h: Hooks).header() List<u32> {
     var out = List<u32>.from([h.id])
     if h.kind == CSI_HOOK || h.kind == DCS_HOOK {
-        if h.params.len() == 0 {
+        // xterm.js's DcsHandler uses its shared [0] when the only parameter is zero, even if that
+        // parameter has subparameters.
+        if h.params.len() == 0 || (h.kind == DCS_HOOK && h.main == 1 && h.params[0] == 0) {
             out->push(0)
         } else {
             out->append(h.params)
@@ -225,6 +227,7 @@ pub fn (t: mut Terminal)->resume_hook(h: mut Hooks, handled: bool) {
     match h.kind {
         ESC_HOOK, CSI_HOOK => {
             if handled {
+                t.preceding = 0
                 t.parser.state = State.Ground
             } else {
                 t->step(h.final_byte)
