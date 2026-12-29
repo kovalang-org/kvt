@@ -169,7 +169,7 @@ export class Core {
         this.watchEvents = !!mask
         this.lib.watch(this.term, mask)
     }
-    notification(): string { return this.lib.notification(this.term) }
+    notification(): string { return payloadText(this.lib.notification(this.term)) }
     resume(done: boolean): void | Promise<boolean> {
         const handled = this.parser.resume(done)
         if (handled instanceof Promise) return handled

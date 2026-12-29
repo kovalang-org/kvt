@@ -310,8 +310,26 @@ fn (t: mut Terminal)->feed_control(bytes: []u8, from: usize) usize {
 }
 
 // Takes the text of an OSC, DCS or like sequence, up to the first byte that `step` has to read.
-fn (p: mut Parser)->feed_text(bytes: []u8, from: usize) usize {
-    if p.xterm_js {
+fn (t: mut Terminal)->feed_text(bytes: []u8, from: usize) usize {
+    if t.parser.xterm_js {
+        // xterm.js has no transition for a printable non-ASCII character in SOS, PM or APC. The
+        // character ends the string; the following text prints.
+        if t.parser.state == State.Skipped {
+            var i: usize = from
+            for i < bytes.len() && t.parser.state == State.Skipped {
+                let byte: u8 = bytes[i]
+                if byte >= 0x80 || t.parser.needed != 0 {
+                    if !t->decode(byte) {
+                        break
+                    }
+                } else if byte < 0x20 {
+                    break
+                }
+                i += 1
+            }
+            return i
+        }
+        let p: mut Parser = mut t.parser
         if p.pending_c2 {
             return from
         }
@@ -322,6 +340,7 @@ fn (p: mut Parser)->feed_text(bytes: []u8, from: usize) usize {
         p->add_text(bytes[from..<i])
         return i
     }
+    let p: mut Parser = mut t.parser
     var end: usize = from
     for end < bytes.len() && bytes[end] >= 0x20 && bytes[end] != 0x7F {
         end += 1

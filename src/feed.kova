@@ -16,7 +16,7 @@ fn (t: mut Terminal)->feed_piece(bytes: []u8) {
         if t.parser.state == State.Ground && t.parser.needed == 0 {
             i = t->feed_ground(bytes, i, false, false)
         } else if t.parser.is_in_text() {
-            i = t.parser->feed_text(bytes, i)
+            i = t->feed_text(bytes, i)
         }
         if i < bytes.len() {
             t->step(bytes[i])

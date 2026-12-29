@@ -327,3 +327,40 @@ for (const Term of [xterm.Terminal, Terminal]) {
         t.dispose()
     })
 }
+
+for (const Term of [xterm.Terminal, Terminal]) {
+    const name = Term === Terminal ? 'kvt' : 'xterm.js'
+    test(`${name}: a non-ASCII printable ends SOS, PM or APC without swallowing the suffix`, async () => {
+        for (const watched of [false, true]) {
+            const t = new Term({ allowProposedApi: true, logLevel: 'off' })
+            if (watched) t.parser.registerOscHandler(77, () => true)
+            t.write('\x1b_abcédef\x1b\\\x1b^abc🦊xyz\x1bX')
+            for (const byte of new TextEncoder().encode('abc你ABC')) t.write(Uint8Array.of(byte))
+            await write(t, '\x1b_abc\ufeffskip\x1b\\!')
+            assert.equal(line(t), 'defxyzABC!')
+            t.dispose()
+        }
+    })
+    test(`${name}: title notifications and parser payloads use the same decoder`, async () => {
+        const t = new Term({ allowProposedApi: true }), titles = []
+        t.onTitleChange(s => titles.push(s))
+        t.write(Uint8Array.of(27, 93, 50, 59, 255, 7))
+        await write(t, '\x1b]2;\ud800a\x07')
+        assert.deepEqual(titles, ['', '\ud800a'])
+        t.dispose()
+    })
+}
+
+for (const Term of [xterm.Terminal, Terminal]) {
+    const name = Term === Terminal ? 'kvt' : 'xterm.js'
+    test(`${name}: after disposal input no longer makes the next write synchronous`, async () => {
+        const t = new Term({ allowProposedApi: true }), calls = []
+        t.dispose()
+        t.parser.registerCsiHandler({ prefix: '?', final: 'h' }, p => { calls.push(p); return true })
+        t.input('a')
+        const pending = write(t, '\x1b[?2004h')
+        assert.deepEqual(calls, [])
+        await pending
+        assert.deepEqual(calls, [[2004]])
+    })
+}

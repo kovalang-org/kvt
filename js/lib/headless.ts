@@ -207,7 +207,7 @@ export class Terminal implements ITerminal {
     input(data: string, wasUserInput = true): void { this.#input(data, wasUserInput) }
     #input(data: string, wasUserInput = true): void {
         if (this.#settings.disableStdin) return
-        if (wasUserInput) {
+        if (wasUserInput && !this.#core.isDisposed) {
             if (this.#settings.scrollOnUserInput && this.#buffers) {
                 const b = this.#buffers.active
                 if (b.viewportY !== b.baseY) this.#scrollToBottom()
