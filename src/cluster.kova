@@ -104,7 +104,14 @@ fn (t: mut Terminal)->join(code_point: u32, kind: u8, forced: u32) bool {
     let changed: mut Cell = mut t.screen.pages[place.page][place.start + x]
     changed.bits = (changed.bits & ~CONTENT) | (u64(made) & CONTENT)
     if !cell.is_wide() && (u64(made) & WIDE) != 0 {
-        t->widen(x)
+        if forced != 0 && (t.preceding & 6) == 4 {
+            // After resize the preceding character may no longer be here. xterm.js sets the width
+            // but adds a cell only when the width actually grows.
+            changed.bits = (changed.bits & ~WIDTH) | WIDE
+            t.screen->row(y).flags |= HAS_WIDE
+        } else {
+            t->widen(x)
+        }
     }
     return true
 }
