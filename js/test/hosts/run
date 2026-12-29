@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Run from a checkout with js/dist built. Use a fresh directory, then reuse it for reruns.
+set -euo pipefail
+here=$(realpath "$(dirname "$0")")
+package=$(realpath "$here/../..")
+cd "${1:?usage: run EMPTY_DIRECTORY [pinned|six|candidate]}"
+root=$PWD
+export npm_config_audit=false npm_config_fund=false
+
+checkout() {
+    git init -q "$1"
+    git -C "$1" fetch -q --depth 1 "https://github.com/$2.git" "$3"
+    git -C "$1" checkout -q --detach FETCH_HEAD
+}
+
+install() {
+    echo '{"private":true}' > package.json
+    npm install --ignore-scripts "$@"
+}
+
+if [[ ! -f .prepared ]]; then
+    [[ -z $(ls -A) ]] || { echo 'Use a new empty directory' >&2; exit 1; }
+    install esbuild@0.27.7 mocha@10.8.2 @xterm/headless@6.0.0
+    checkout addons/xt xtermjs/xterm.js 6.0.0
+    (cd addons; install @xterm/headless@6.0.0 @xterm/addon-serialize@0.14.0 @xterm/addon-unicode11@0.9.0)
+    checkout vscode/repo microsoft/vscode 1.151.1
+    (cd vscode; install @xterm/headless@6.1.0-beta.335 @xterm/addon-serialize@0.15.0-beta.331 \
+        @xterm/addon-unicode11@0.10.0-beta.331 minimist@1.2.8 sinon@21.1.2 node-pty@1.1.0
+        npm rebuild node-pty)
+    checkout gemini google-gemini/gemini-cli v0.74.1
+    (cd gemini; npm ci --ignore-scripts; npm run generate; node_modules/.bin/tsc -p packages/core --noCheck)
+    checkout terminalcp badlogic/terminalcp 30ffedad3de286b95dcb25402922a2e34c33aa39
+    (cd terminalcp; npm ci --ignore-scripts; npm rebuild node-pty)
+    checkout tui-use onesuper/tui-use 0170481831ca57974d3c7da306c654a815e57efa
+    (cd tui-use; npm install --ignore-scripts; npm rebuild node-pty)
+    checkout tasuku privatenumber/tasuku 09fd8a8440f6dfde8e7501c9958023fb4acb3667
+    (cd tasuku; npm install --ignore-scripts)
+    for host in addons gemini vscode terminalcp tui-use tasuku; do
+        mv "$host/node_modules/@xterm/headless" "$host/node_modules/@xterm/original"
+    done
+    touch .prepared
+fi
+
+cp "$here/addons.mjs" addons/
+cp "$here/"{vscode,fixture}.mjs vscode/
+cp "$here/tasuku.mjs" tasuku/
+(cd addons; node addons.mjs)
+(cd vscode; node vscode.mjs)
+
+run() (
+    cd "$1"
+    case $mode in
+        pinned) target=$PWD/node_modules/@xterm/original ;;
+        six) target=$root/node_modules/@xterm/headless ;;
+        candidate) target=$package ;;
+        *) exit 2 ;;
+    esac
+    ln -sfn "$target" node_modules/@xterm/headless
+    echo "=== $1 / $mode / $(node -p 'const p=require("./node_modules/@xterm/headless/package.json"); p.name+"@"+p.version') ==="
+    case $1 in
+        addons) ../node_modules/.bin/mocha --reporter dot html.cjs serialize.cjs unicode11.cjs ;;
+        vscode)
+            # Preserve the beta serializer failure on 6.0.0; compare individual outcomes, not just totals.
+            status=0
+            ../node_modules/.bin/mocha --ui tdd --timeout 5000 --reporter json tests.mjs > "$mode.json" || status=$?
+            node "$here/results.mjs" "$mode" "$status" ;;
+        gemini)
+            vitest=(../../node_modules/.bin/vitest run --coverage.enabled=false --reporter=default --maxWorkers=1)
+            (cd packages/core; "${vitest[@]}" shellExecutionService.test terminalSerializer.test)
+            (cd packages/cli; "${vitest[@]}" test-utils/render.test ambiguousWidthRendering.test) ;;
+        terminalcp)
+            ../node_modules/.bin/esbuild test/terminal-manager.test.ts --platform=node --bundle \
+                --format=esm --external:node-pty --outfile=test.mjs
+            # Its Vim test creates test.txt in the current directory.
+            cd "$(mktemp -d "$root/pty.XXXXXX")"
+            HOME=$PWD node --test ../terminalcp/test.mjs ;;
+        tui-use) node_modules/.bin/vitest run --maxWorkers=1 --no-file-parallelism src/session.test.ts ;;
+        tasuku) node --import tsx -C development tasuku.mjs ;;
+    esac
+)
+
+for mode in ${2:-pinned six candidate}; do
+    for host in addons vscode gemini terminalcp tui-use tasuku; do run "$host"; done
+done
