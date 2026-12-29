@@ -1,8 +1,8 @@
 // The fast paths: what a program writes most, read several bytes at a time in the ground state.
 // They leave the screen `step` leaves, and leave to it whatever they don't know.
 
-// A longer number could overflow: `step` reads it.
-const MAX_DIGITS: usize = 18
+// Nine digits and the delimiter. A longer number could overflow usize on wasm: `step` reads it.
+const MAX_DIGITS: usize = 10
 
 // Reads from `from` on, in the ground state, up to the first byte that has to go through `step`.
 fn (t: mut Terminal)->feed_ground(
@@ -157,9 +157,49 @@ fn write_text(cells: mut []Cell, text: []u8, base: u64) usize {
     let from: []u8 = text[..<count]
     let to: mut []Cell = mut cells[..<count]
     var n: usize = 0
-    // Eight at a time: there is no SIMD operation that widens bytes. Most text is in the default
-    // style, which takes a third less.
-    for n + 8 <= count {
+    // Sixteen, then eight: there is no SIMD operation that widens bytes. Most text is in the
+    // default style, which takes a third less.
+    for n + 16 <= count {
+        let b: []u8 = from[n..<(n + 16)]
+        let c: mut []Cell = mut to[n..<(n + 16)]
+        if base == 0 {
+            c[0].bits = u64(b[0])
+            c[1].bits = u64(b[1])
+            c[2].bits = u64(b[2])
+            c[3].bits = u64(b[3])
+            c[4].bits = u64(b[4])
+            c[5].bits = u64(b[5])
+            c[6].bits = u64(b[6])
+            c[7].bits = u64(b[7])
+            c[8].bits = u64(b[8])
+            c[9].bits = u64(b[9])
+            c[10].bits = u64(b[10])
+            c[11].bits = u64(b[11])
+            c[12].bits = u64(b[12])
+            c[13].bits = u64(b[13])
+            c[14].bits = u64(b[14])
+            c[15].bits = u64(b[15])
+        } else {
+            c[0].bits = u64(b[0]) | base
+            c[1].bits = u64(b[1]) | base
+            c[2].bits = u64(b[2]) | base
+            c[3].bits = u64(b[3]) | base
+            c[4].bits = u64(b[4]) | base
+            c[5].bits = u64(b[5]) | base
+            c[6].bits = u64(b[6]) | base
+            c[7].bits = u64(b[7]) | base
+            c[8].bits = u64(b[8]) | base
+            c[9].bits = u64(b[9]) | base
+            c[10].bits = u64(b[10]) | base
+            c[11].bits = u64(b[11]) | base
+            c[12].bits = u64(b[12]) | base
+            c[13].bits = u64(b[13]) | base
+            c[14].bits = u64(b[14]) | base
+            c[15].bits = u64(b[15]) | base
+        }
+        n += 16
+    }
+    if n + 8 <= count {
         let b: []u8 = from[n..<(n + 8)]
         let c: mut []Cell = mut to[n..<(n + 8)]
         if base == 0 {
@@ -235,12 +275,12 @@ fn (t: mut Terminal)->feed_control(bytes: []u8, from: usize) usize {
             number = number *% 10 +% usize(byte) -% usize('0')
             continue
         }
-        if i - first > MAX_DIGITS || count == MAX_PARAMETERS {
+        if i -% first > MAX_DIGITS || count == MAX_PARAMETERS {
             return from
         }
         p.parameters[count] = u16.wrap(min(number, usize(MAX_PARAMETER)))
         if byte >= '@' && byte < 0x7F {
-            if count != 0 || i - first > 1 {
+            if count != 0 || i -% first > 1 {
                 count += 1
             }
             p.count = count

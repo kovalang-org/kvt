@@ -219,3 +219,15 @@ test('C1 after a nonmatching CSI starts fresh parameters', async () => {
     await write(t, '\x1b[?45;1h\x9b12z\x1b[45m\x9b3z')
     assert.deepEqual(seen, [[12], [3]])
 })
+
+test('plain and observed SGR agree at number and parameter limits', async () => {
+    for (const observe of [false, true]) {
+        const t = make()
+        if (observe) t.parser.registerCsiHandler({ final: 'm' }, () => false)
+        const inputs = ['4294967297', ';', '0;', '4:3', '1;'.repeat(32) + '0']
+        await write(t, inputs.map(p => `\x1b[0m\x1b[${p}mX`).join(''))
+        const row = t.buffer.active.getLine(0)
+        assert.deepEqual(inputs.map((_, i) => !!row.getCell(i).isBold()), [false, false, false, false, true])
+        assert.ok(row.getCell(3).isUnderline())
+    }
+})

@@ -1,15 +1,25 @@
 // SGR: changes the style of what is printed next.
 fn (t: mut Terminal)->select_rendition() {
+    if t.parser.count <= 1 {
+        let code: u32 = u32(t.parser.number(0, 0))
+        if t.options.xterm_js && t.parser.count == 1 {
+            t.pen->select_js(code)
+        } else {
+            t.pen->select(code)
+        }
+        t.is_pen_known = code == 0 && t.pen.attrs == 0
+        if t.is_pen_known {
+            t.pen_number = 0
+        }
+        t.is_fill_known = false
+        return
+    }
     if t.options.xterm_js {
         t->select_as_xterm_js()
         return
     }
     if t.parser.colons == 0 {
-        if t.parser.count == 0 {
-            t.pen->select(0)
-        } else {
-            t.pen->select_all(t.parser.parameters[..<min(t.parser.count, MAX_PARAMETERS)])
-        }
+        t.pen->select_all(t.parser.parameters[..<min(t.parser.count, MAX_PARAMETERS)])
         t.is_pen_known = false
         t.is_fill_known = false
         return
@@ -46,9 +56,6 @@ fn (t: mut Terminal)->select_rendition() {
 fn (t: mut Terminal)->select_as_xterm_js() {
     var pen: Style = t.pen
     let count: usize = min(t.parser.count, MAX_PARAMETERS)
-    if count == 0 {
-        pen->select(0)
-    }
     var i: usize = 0
     for i < count {
         let code: u32 = u32(t.parser.parameters[i])
@@ -59,15 +66,7 @@ fn (t: mut Terminal)->select_as_xterm_js() {
             continue
         }
         i += 1
-        match code {
-            0 => {
-                pen.attrs &= ~PROTECTED
-                pen->select(0)
-            }
-            6 => {}
-            59 => pen.line = RGB | 0xFFFFFF
-            _ => pen->select(code)
-        }
+        pen->select_js(code)
         // Of the others only the underline takes a further number.
         if code == 4 && t.parser.is_after_colon(i) && t.parser.parameters[i] <= 5 {
             pen->underline_with(u32(t.parser.parameters[i]))
@@ -246,4 +245,16 @@ fn (p: Parser).js_color(i: usize, count: usize) Color {
         value |= RGB
     }
     return Color{ value: value, next: next }
+}
+
+fn (s: mut Style)->select_js(code: u32) {
+    match code {
+        0 => {
+            s.attrs &= ~PROTECTED
+            s->select(0)
+        }
+        6 => {}
+        59 => s.line = RGB | 0xFFFFFF
+        _ => s->select(code)
+    }
 }
