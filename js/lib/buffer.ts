@@ -36,7 +36,16 @@ export class BufferLine implements IBufferLine {
         if (this.version !== this.core.version) this.read()
         const { cells, at } = this
         end = Math.min(end, this.core.cols)
-        if (trimRight) while (end > start && (cells[at + 2 * end - 2] & 0x3f_ffff) === 0) end--
+        if (trimRight) {
+            // xterm.js trims the whole line before slicing. Its last character contributes its
+            // actual width, even for a leading mark (zero) or a wide character (two).
+            let x = this.core.cols, content = 0
+            while (x > 0) {
+                content = cells[at + 2 * --x]
+                if (content & 0x3f_ffff) break
+            }
+            end = content & 0x3f_ffff ? Math.min(end, x + (content >> 22)) : 0
+        }
         let text = ''
         for (let x = start; x < end;) {
             const content = cells[at + 2 * x]

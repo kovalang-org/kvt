@@ -47,3 +47,15 @@ test('a JavaScript provider sees translated print data and the preceding state, 
     assert.equal(t.buffer.active.cursorX, 4)
     t.dispose()
 })
+
+test('trim the whole line by the width of the last character before slicing', async () => {
+    const t = new Terminal({ allowProposedApi: true, cols: 6 })
+    await write(t, '\u0301\r\n漢\r\na  b\r\n\u0301\u0301')
+    const line = y => t.buffer.active.getLine(y)
+    assert.equal(line(0).translateToString(true), '')
+    assert.equal(line(0).translateToString(false, 0, 1), '\u0301')
+    assert.equal(line(1).translateToString(true, 1), ' ')
+    assert.equal(line(2).translateToString(true, 0, 3), 'a  ')
+    assert.equal(line(3).translateToString(true), '\u0301')
+    t.dispose()
+})
