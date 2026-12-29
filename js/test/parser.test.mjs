@@ -415,3 +415,18 @@ for (const Term of [xterm.Terminal, Terminal]) {
         assert.deepEqual(calls, [[2004]])
     })
 }
+
+test('large OSC numbers do not alias the low 32 bits or each other', async () => {
+    async function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true }), calls = []
+        const hooks = [2, 2 ** 32 + 2, 2 ** 33 + 2].map(id => t.parser.registerOscHandler(id, data => {
+            calls.push([id, data]); return true
+        }))
+        const text = '\x1b]4294967298;a;b\x07\x1b]2;c\x07\x1b]8589934594;d\x07'
+        await write(t, text)
+        hooks[1].dispose()
+        await write(t, text)
+        return calls
+    }
+    assert.deepEqual(await probe(Terminal), await probe(xterm.Terminal))
+})

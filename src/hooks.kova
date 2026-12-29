@@ -5,6 +5,8 @@ const CSI_HOOK: u32 = 2
 const DCS_HOOK: u32 = 3
 const OSC_HOOK: u32 = 4
 const EXECUTE_HOOK: u32 = 6
+// The host accumulates these digits with JavaScript number arithmetic.
+const LONG_OSC: u32 = 7
 
 pub struct Hooks {
     watched: Set<u64> = Set<u64>.new(),
@@ -167,8 +169,12 @@ fn (h: mut Hooks)->text(state: State, text: String) bool {
     if state == State.Command {
         let end: usize = text.index_of(";") ?? text.len()
         let id: ?u32 = u32.parse(text[..<end])
+        if id == null {
+            h.offset = 0
+            return h->matches(LONG_OSC, 0)
+        }
         h.offset = min(text.len(), end + 1)
-        return id != null && h->matches(OSC_HOOK, id)
+        return h->matches(OSC_HOOK, id)
     }
     if state != State.Device {
         return false
@@ -336,10 +342,10 @@ pub fn (t: mut Terminal)->resume_hook(h: mut Hooks, handled: bool) {
                 t->step(h.final_byte)
             }
         }
-        OSC_HOOK, DCS_HOOK => {
+        OSC_HOOK, LONG_OSC, DCS_HOOK => {
             h.joined = false
             if !handled {
-                if h.kind == OSC_HOOK {
+                if h.kind != DCS_HOOK {
                     t->finish_text(State.Command)
                 } else {
                     t->finish_text(State.Device)

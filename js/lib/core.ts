@@ -182,7 +182,7 @@ export class Core {
         while (kind) {
             if (kind >= 256) this.onEvents?.(kind >>> 8)
             const handled = kind >= 256 || this.parser.dispatch(kind, this.lib.header(this.input),
-                (kind === 3 || kind === 4) ? this.payload() : '')
+                (kind === 3 || kind === 4 || kind === 7) ? this.payload() : '')
             if (handled instanceof Promise) return handled
             kind = this.lib.resume(this.term, this.input, handled)
             this.changed()

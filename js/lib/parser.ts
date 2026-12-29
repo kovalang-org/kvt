@@ -2,7 +2,7 @@
 import type { IFunctionIdentifier, IParser, IDisposable } from '@xterm/headless'
 import type { Core } from './core.ts'
 
-const ESC = 1, CSI = 2, DCS = 3, OSC = 4
+const ESC = 1, CSI = 2, DCS = 3, OSC = 4, LONG_OSC = 7
 // InputHandler already owns lists for these identifiers before the first user hook.
 const builtins = new Set([0, 1, 2, 4, 8, 10, 11, 12, 104, 110, 111, 112])
 const LIMIT = 10_000_000 // UTF-16 code units, not bytes
@@ -56,6 +56,7 @@ export class Parser implements IParser {
     // still live after disposing its last handler, unlike an absent list.
     private joined?: { active: boolean }
     private watched = 0
+    private longOsc = 0
     get active(): boolean { return !!this.diagnostic || this.watched !== 0 || !!this.currentList() }
     private currentList() {
         if (this.joined && !this.core.joined) this.joined = undefined
@@ -102,11 +103,14 @@ export class Parser implements IParser {
     }
 
     private register(kind: number, id: number, callback: Handler): IDisposable {
-        if (id !== (id >>> 0)) return { dispose() {} }
-        const key = kind * 0x100000000 + id
+        const long = kind === OSC && id > 0xffffffff
+        if (!long && id !== (id >>> 0)) return { dispose() {} }
+        const key = long ? -id : kind * 0x100000000 + id
         let list = this.handlers.get(key)
         const current = this.currentList()
-        if (this.core.watchHook(kind, id, true)) {
+        if (long) {
+            if (!list?.length && !this.longOsc++) this.core.watchHook(LONG_OSC, 0, true)
+        } else if (this.core.watchHook(kind, id, true)) {
             const joined = this.joined = current ?? {
                 active: !!list || (kind === OSC ? builtins.has(id) : id === 0x2471) // DCS $q
             }
@@ -127,6 +131,10 @@ export class Parser implements IParser {
             if (!list.length && this.handlers.get(key) === list) {
                 this.watched--
                 if (kind === ESC || kind === CSI) this.handlers.delete(key)
+                if (long) {
+                    if (!--this.longOsc) this.core.watchHook(LONG_OSC, 0, false)
+                    return
+                }
                 const current = this.currentList()
                 if (this.core.watchHook(kind, id, false)) this.joined = current ?? { active: true }
             }
@@ -134,13 +142,25 @@ export class Parser implements IParser {
     }
 
     dispatch(kind: number, header: Uint32Array, data: string): Result {
+        let id = header[0]
+        if (kind === LONG_OSC) {
+            kind = OSC
+            id = -1
+            let i = 0
+            for (; i < data.length && data[i] !== ';'; i++) {
+                const code = data.charCodeAt(i)
+                if (code < 48 || code > 57) return true
+                id = Math.max(id, 0) * 10 + code - 48
+            }
+            data = data.slice(i + 1)
+        }
         if (data.length > LIMIT) return true
-        const list = this.handlers.get(kind * 0x100000000 + header[0])
+        const list = this.handlers.get(id > 0xffffffff ? -id : kind * 0x100000000 + id)
         const payload = kind === OSC || kind === DCS
         // OSC and DCS select their fallback at the header, not when a handler declines.
         if (this.diagnostic && (!payload || (!list?.length && !this.core.isDisposed &&
-            !(kind === OSC ? builtins.has(header[0]) : header[0] === 0x2471)))) {
-            const log = () => this.diagnostic?.(kind, header[0], params(header), data)
+            !(kind === OSC ? builtins.has(id) : id === 0x2471)))) {
+            const log = () => this.diagnostic?.(kind, id, params(header), data)
             if (list?.length) return this.call(list, list.length - 1, header, data, payload, this.core.isDisposed, log)
             log()
         }
