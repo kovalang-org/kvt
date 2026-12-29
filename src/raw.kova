@@ -1,0 +1,50 @@
+// Cells as numbers, for a host in another language that keeps copies of them and asks for many at a
+// time.
+
+// Bits 0 to 20 of a cell's first number are its code point, or with `RAW_CLUSTER` it has several:
+// `Terminal.cluster_text` gives those. 0 is an empty one.
+pub const RAW_CLUSTER: u32 = 1 << 21
+
+// From here on, its columns: 0 for the second half of a wide one.
+pub const RAW_WIDTH_SHIFT: u32 = 22
+
+// Writes two numbers for each cell of the lines from `first` on, all columns of them: what it
+// shows, and the number of its style, for `raw_style`. As many lines as `out` has room for.
+pub fn (t: Terminal).copy_raw(first: usize, out: mut []u32) {
+    let columns: usize = t.columns()
+    let count: usize = out.len() / (2 * columns)
+    for i in 0..<count {
+        let row: mut []u32 = mut out[(i * 2 * columns)..<((i + 1) * 2 * columns)]
+        let cells: []Cell = t.cells(first + i)
+        for x, cell in cells {
+            let low: u32 = u32(cell.bits & 0xFFFF_FFFF)
+            var shown: u32 = low & 0x1F_FFFF
+            if cell.is_cluster() {
+                shown = RAW_CLUSTER
+            }
+            if !cell.is_second_half() {
+                shown |= (1 + u32(cell.is_wide())) << RAW_WIDTH_SHIFT
+            }
+            row[2 * x] = shown
+            row[2 * x + 1] = cell.style()
+        }
+        for x in cells.len()..<columns {
+            row[2 * x] = 1 << RAW_WIDTH_SHIFT
+            row[2 * x + 1] = 0
+        }
+    }
+}
+
+// How many styles have a number. New ones come after them, until `raw_sweeps` changes: then all of
+// them have other numbers.
+pub fn (t: Terminal).raw_styles() usize {
+    return t.styles.list.len()
+}
+
+pub fn (t: Terminal).raw_style(number: usize) Style {
+    return t.styles.list[number]
+}
+
+pub fn (t: Terminal).raw_sweeps() u32 {
+    return t.sweeps
+}

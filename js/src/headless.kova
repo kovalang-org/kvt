@@ -1,0 +1,57 @@
+// What lib/ calls of kvt. A line is a number of kvt's: `kova doc` of `kvt::Terminal.top_line`.
+import kvt
+
+pub struct Term {
+    inner: kvt::Terminal,
+}
+
+export js fn open(columns: usize, rows: usize, scrollback: usize) Term {
+    return Term{
+        inner: kvt::Terminal.new(
+            kvt::Options{ columns: columns, rows: rows, scrollback_lines: scrollback, .. },
+        ),
+    }
+}
+
+export js fn feed(t: mut Term, bytes: []u8) {
+    t.inner->feed(bytes)
+}
+
+export js fn feed_text(t: mut Term, text: String) {
+    t.inner->feed(text.bytes())
+}
+
+export js fn resize(t: mut Term, columns: usize, rows: usize) {
+    t.inner->resize(columns, rows)
+}
+
+// The oldest line, the screen's top line, the cursor's row and column, whether the alternate screen
+// is on, the number of styles, and of sweeps.
+export js fn state(t: Term) List<u32> {
+    let cursor: kvt::Cursor = t.inner.cursor()
+    return List<u32>.from([
+        u32(t.inner.oldest_line()),
+        u32(t.inner.top_line()),
+        u32(cursor.at.line - t.inner.top_line()),
+        u32(cursor.at.column),
+        u32(t.inner.top_line() >= kvt::ALTERNATE),
+        u32(t.inner.raw_styles()),
+        t.inner.raw_sweeps(),
+    ])
+}
+
+export js fn cells(t: Term, first: usize, count: usize) List<u32> {
+    var out = List<u32>.filled(count * t.inner.columns() * 2, 0)
+    t.inner.copy_raw(first, mut out)
+    return out
+}
+
+// Four numbers for each style from number `first` on: those of `kvt::Style`.
+export js fn styles(t: Term, first: usize) List<u32> {
+    var out = List<u32>.new()
+    for number in first..<t.inner.raw_styles() {
+        let style: kvt::Style = t.inner.raw_style(number)
+        out->append([style.fg, style.bg, style.line, style.attrs])
+    }
+    return out
+}

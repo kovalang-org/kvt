@@ -38,8 +38,12 @@ const MOUSE: u32 = (0xF << 11) | (1 << 22)
 
 const MOUSE_FORMAT: u32 = (7 << 16) | (1 << 25)
 
-// The number of the alternate screen's first line: those of the main screen are all below.
-pub const ALTERNATE: usize = 1 << 48
+// The number of the alternate screen's first line: those of the main screen are all below. It is
+// 2^48, or 2^30 where a `usize` has 32 bits.
+pub const ALTERNATE: usize = (1 << 30) - ABOVE_32_BITS / 4 + ABOVE_32_BITS * 65_536
+
+// 2^32, or 0 where a `usize` has 32 bits.
+const ABOVE_32_BITS: usize = usize.MAX / 0xFFFF_FFFF - 1
 
 // The bit of a mode in `modes`, 0 for one that isn't known. The modes from bit 8 on change nothing
 // here: they are for whoever draws the screen and sends the keys.

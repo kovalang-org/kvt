@@ -55,6 +55,7 @@ pub struct Terminal {
     clusters: Clusters,
     // The `table_bytes` at which what no cell uses is forgotten.
     sweep_at: usize = MIN_SWEEP,
+    sweeps: u32 = 0,
     // The style of what is printed next. Its number is looked up when a character needs it;
     // `change_pen` clears `is_pen_known`.
     pen: Style = Style{ .. },

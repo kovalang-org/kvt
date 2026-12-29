@@ -1,0 +1,6 @@
+name = "headless"
+version = "0.1.0"
+targets = ["browser-wasm"]
+
+[deps]
+kvt = { path = ".." }

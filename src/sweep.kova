@@ -73,6 +73,7 @@ fn (t: mut Terminal)->sweep_when_due() {
     mem::swap(mut t.styles, mut sweep.styles)
     mem::swap(mut t.clusters, mut sweep.clusters)
     t.sweep_at = max(MIN_SWEEP, 2 * t.table_bytes())
+    t.sweeps +%= 1
 }
 
 // Cells that no row counts as its own keep numbers that mean nothing any more. What the last look
