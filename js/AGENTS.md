@@ -5,7 +5,7 @@ An npm package with the public API of `@xterm/headless` 6.0.0 (`typings/headless
 ## Build and test
 
 - `npm ci`, then `npm run build` (needs `../tools/kova`), `npm run check` for types (after a build, which writes the wasm module's), `npm test`.
-- `node bench/run.mjs [FOLDER]` compares speed and memory with `@xterm/headless`, `RUNTIME=bun` before it in Bun; a row under 1.00 is slower. No change may make a row slower without a reason in its commit.
+- `node bench/run.mjs [--rows REGEX] [FOLDER]` compares speed and memory with `@xterm/headless`, `RUNTIME=bun` before it in Bun; a ratio under 1.00 is slower. Times move with what else the machine does, so look at the range beside the ratio, and at instructions. No change may make a row slower without a reason in its commit.
 
 ## How it is made
 

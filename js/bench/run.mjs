@@ -1,31 +1,69 @@
 // Compares the package with @xterm/headless: `node bench/run.mjs [--rows REGEX] [FOLDER of .bin inputs]`, after
-// `npm run build`; REGEX says which rows to measure.
-// Each runs in processes of its own, three times by turns; shown is the best of each. `RUNTIME=bun` runs it in Bun.
-import { execFileSync } from 'node:child_process'
-import { MEMORY } from './log.mjs'
+// `npm run build`; REGEX says which rows to measure. `RUNTIME=bun` measures in Bun, `ROUNDS=8` for longer than 4.
+//
+// What else a machine does moves a time by a third, and by more than most rows differ. So each part of the rows runs in
+// short processes of its own, the engines right after each other and in turned order each round (A B, B A, ...). A
+// round's ratio is of two times taken seconds apart; shown are its median and its range over the rounds, and of the
+// times the medians. For parsing there are also the instructions a byte, where `perf` can count them: load doesn't
+// move those.
+import { execFileSync, spawnSync } from 'node:child_process'
+import os from 'node:os'
+import { agentLog, MEMORY } from './log.mjs'
 
 const root = new URL('..', import.meta.url).pathname
 const runtime = process.env.RUNTIME ?? process.execPath
 const engines = { xterm: '@xterm/headless', ours: `${root}dist/headless.cjs`, ...JSON.parse(process.env.ENGINES ?? '{}') }
 const args = process.argv.slice(2)
 const rows = args[0] === '--rows' ? args.splice(0, 2)[1] : ''
-const scripts = [['one.mjs', rows, ...args]]
-for (const [kind, what] of Object.entries(MEMORY)) if (new RegExp(rows).test(what)) scripts.push(['memory.mjs', kind])
-const best = {}
-for (let i = 0; i < Number(process.env.ROUNDS ?? 3); i++) {
-    for (const [engine, name] of Object.entries(engines)) {
-        for (const [script, ...rest] of scripts) {
-            const out = execFileSync(runtime, ['--expose-gc', `${root}bench/${script}`, name, ...rest], { cwd: root, encoding: 'utf8' })
+const wanted = new RegExp(rows)
+const load = os.loadavg()[0]
+
+// The rows that are measured in one process.
+const PARTS = ['^load', '^parse', '^write', '^cells', '^text', '^resize', '^new']
+const scripts = PARTS.map((part) => ['one.mjs', `(?=${part})(?=.*(?:${rows}))`, ...args])
+for (const [kind, what] of Object.entries(MEMORY)) if (wanted.test(what)) scripts.push(['memory.mjs', kind])
+
+const names = Object.keys(engines)
+const table = {}
+for (const [script, ...rest] of scripts) {
+    for (let round = 0; round < Number(process.env.ROUNDS ?? 4); round++) {
+        for (const engine of round % 2 ? names.toReversed() : names) {
+            const out = execFileSync(runtime, ['--expose-gc', `${root}bench/${script}`, engines[engine], ...rest], { cwd: root, encoding: 'utf8' })
             for (const [what, value] of Object.entries(JSON.parse(out.trim().split('\n').pop()))) {
-                const row = best[what] ??= {}
-                row[engine] = Math.min(row[engine] ?? Infinity, value)
+                ((table[what] ??= {})[engine] ??= []).push(value)
             }
         }
     }
 }
-const show = (n) => n < 10 ? n.toFixed(2) : n < 100 ? n.toFixed(1) : n.toFixed(0)
-console.log(['', ...Object.keys(engines), 'times faster'].join(' | '))
-for (const [what, row] of Object.entries(best)) {
-    const ratio = row.xterm / row.ours
-    console.log([what, ...Object.keys(engines).map((e) => show(row[e])), `${ratio.toFixed(2)}${ratio < 1 ? '  <-- slower' : ''}`].join(' | '))
+
+const median = (list) => {
+    const sorted = list.toSorted((a, b) => a - b), half = sorted.length >> 1
+    return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2
 }
+const show = (n) => n < 10 ? n.toFixed(2) : n < 100 ? n.toFixed(1) : n.toFixed(0)
+const others = names.slice(1)
+console.log(['', ...names, ...others.map((e) => `times faster, ${e}`)].join(' | '))
+for (const [what, row] of Object.entries(table)) {
+    console.log([what, ...names.map((e) => show(median(row[e]))), ...others.map((engine) => {
+        const ratios = row.xterm.map((value, round) => value / row[engine][round])
+        const ratio = median(ratios)
+        return `${ratio.toFixed(2)} (${Math.min(...ratios).toFixed(2)} to ${Math.max(...ratios).toFixed(2)})${ratio < 1 ? '  <-- slower' : ''}`
+    })].join(' | '))
+}
+
+// The passes after the first 20, by which the code is compiled.
+function instructions(engine) {
+    const count = (passes) => {
+        const { stderr } = spawnSync('perf', ['stat', '-x,', '-e', 'instructions:u', runtime, `${root}bench/passes.mjs`, engines[engine], passes],
+            { cwd: root, encoding: 'utf8' })
+        return Number(/^(\d+),/m.exec(stderr ?? '')?.[1])
+    }
+    return (count(60) - count(20)) / 40 / agentLog.length
+}
+const counted = 'parse agent log (instructions/byte)'
+if (wanted.test(counted)) {
+    const counts = names.map(instructions)
+    if (counts.every((n) => n > 0)) console.log([counted, ...counts.map(show), ...counts.slice(1).map((n) => (counts[0] / n).toFixed(2))].join(' | '))
+}
+console.log(`\n${runtime.split('/').pop()}, ${os.cpus().length} threads; load average ${load.toFixed(1)} before, ${os.loadavg()[0].toFixed(1)} after`
+    + (load > 1.5 ? ': the machine had other work' : ''))
