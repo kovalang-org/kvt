@@ -1,17 +1,7 @@
 // SGR: changes the style of what is printed next.
 fn (t: mut Terminal)->select_rendition() {
     if t.parser.count <= 1 {
-        let code: u32 = u32(t.parser.number(0, 0))
-        if t.options.xterm_js {
-            t->select_js(code)
-        } else {
-            t.pen->select(code)
-        }
-        t.is_pen_known = code == 0 && t.pen.attrs == 0
-        if t.is_pen_known {
-            t.pen_number = 0
-        }
-        t.is_fill_known = false
+        t->single_rendition(u32(t.parser.number(0, 0)))
         return
     }
     if t.options.xterm_js {
@@ -49,6 +39,19 @@ fn (t: mut Terminal)->select_rendition() {
         }
     }
     t->change_pen(pen)
+}
+
+fn (t: mut Terminal)->single_rendition(code: u32) {
+    if t.options.xterm_js {
+        t->select_js(code)
+    } else {
+        t.pen->select(code)
+    }
+    t.is_pen_known = code == 0 && t.pen.attrs == 0
+    if t.is_pen_known {
+        t.pen_number = 0
+    }
+    t.is_fill_known = false
 }
 
 // xterm.js knows no blinking by 6, takes a colour even if it isn't valid, and turns protection off

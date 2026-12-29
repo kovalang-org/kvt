@@ -74,6 +74,7 @@ pub struct Terminal {
     palette: List<u32> = List<u32>.new(),
     user_palette: List<u32> = List<u32>.new(),
     styles: Styles,
+    paint_cache: List<PaintCode> = List<PaintCode>.new(),
     clusters: Clusters,
     // The `table_bytes` at which what no cell uses is forgotten.
     sweep_at: usize = MIN_SWEEP,

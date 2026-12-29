@@ -1,0 +1,143 @@
+import std::random
+import std::testing
+
+// The same rendition applied to different pens, two encodings with the same first eight bytes,
+// colour components over 255, and a restore which in xterm.js can make the pen disagree with its
+// extended attributes.
+test "repeated renditions and cursor addresses leave what single steps do" {
+    let codes: [_]String = [
+        "38;5;12",
+        "38;5;123;1;48;5;256;4",
+        "38;5;123;1;48;5;256;24",
+        "38;2;12;34;56",
+        "38;2;12;34;56;0;3;59",
+        "48;2;0;1;255;58;5;6",
+        "58;5;123;21;4;0",
+        "38;5;3;6;4:3",
+        "38;5;2;24;1",
+        "48;5;;0;2",
+        "38;2;12;34;56;0;3;59;1;7;8;9",
+        "38;2;1;2;3;58;2;0;7;9",
+    ]
+    for js in [false, true] {
+        let options = Options{ columns: 18, rows: 5, xterm_js: js, .. }
+        var fast = Terminal.new(options)
+        var steps = Terminal.new(options)
+        for code in codes {
+            for prefix in [
+                "",
+                "\x1B[7;33m",
+                "\x1B[48;5;9;4m",
+                "\x1B[0m",
+                "\x1B]8;;http://test/\x07",
+                "\x1B7\x1B[58;5;7;24m\x1B8",
+            ] {
+                let input = "${prefix}\x1B[${code}ma\x1B[;2Hb\x1B[99;10Hc\x1B[0;1md\x1B[01;34me\x1B[2Kf\x1B[4mg\x1B[m"
+                fast->feed(input)
+                for b in input.bytes() {
+                    steps->step(b)
+                }
+                testing::expect(fast.state() == steps.state())
+            }
+        }
+    }
+}
+
+// Starting at an arbitrary style is stronger than warming and reusing the same pen. Include
+// uncacheable forms to exercise the handoff to the parser.
+test "rendition masks work for arbitrary input pens" {
+    var rng = random::PredictableGenerator.new(32)
+    let colors: [_]String = [
+        "38;2;10;20;30",
+        "48;5;123",
+        "58;5;256",
+        "38;2",
+        "48;5",
+        "38:2::1:2:3",
+        "48;2;0;255;255",
+        "58:5:5",
+        "38;5;42",
+    ]
+    let fields: [_]String = [
+        "",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "4:0",
+        "4:3",
+        "4:5",
+        "4:",
+        "21",
+        "22",
+        "24",
+        "25",
+        "27",
+        "6",
+        "30",
+        "38",
+        "48",
+        "58",
+        "59",
+        "97",
+        "110",
+        "65536",
+        "38;2",
+        "48;5;",
+        "58:2::1:2:3",
+    ]
+    for js in [false, true] {
+        var fast = Terminal.new(Options{ xterm_js: js, .. })
+        var plain = Terminal.new(Options{ xterm_js: js, .. })
+        var hits: usize = 0
+        for _ in 0..<5000 {
+            var params: String = colors[rng->below(colors.len())].clone()
+            for _ in 0..<rng->below(usize(6)) {
+                params->append(";${fields[rng->below(fields.len())]}")
+            }
+            let code = "\x1B[${params}m"
+            let bytes = "${code}${" ".repeat(26)}"
+            for i in 0..<4 {
+                let pen = Style{
+                    fg: u32.wrap(rng->next_u64()),
+                    bg: u32.wrap(rng->next_u64()),
+                    line: u32.wrap(rng->next_u64()),
+                    attrs: u32.wrap(rng->next_u64()) & 0x7FFFFFFF,
+                }
+                var extra: Style = pen
+                if i == 3 {
+                    extra.attrs ^= UNDERLINE
+                    extra.line = 0
+                }
+                fast.pen = pen
+                plain.pen = pen
+                fast.extended = extra
+                plain.extended = extra
+                for b in code.bytes() {
+                    plain->step(b)
+                }
+                // Every sequence here begins with an extended colour. Only a cache hit can consume
+                // it without recording parameters.
+                fast.parser.count = 0
+                let end: usize = fast->feed_control(bytes, 0)
+                if end != 0 && fast.parser.count == 0 {
+                    hits += 1
+                }
+                if end == 0 {
+                    for b in code.bytes() {
+                        fast->step(b)
+                    }
+                } else {
+                    testing::expect(end == code.len())
+                }
+                testing::expect(fast.pen == plain.pen)
+                testing::expect(fast.extended.line == plain.extended.line)
+                testing::expect(
+                    ((fast.extended.attrs ^ plain.extended.attrs) & (UNDERLINE | LINK)) == 0,
+                )
+            }
+        }
+        testing::expect(hits >= 2000)
+    }
+}

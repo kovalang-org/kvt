@@ -260,6 +260,19 @@ fn (t: mut Terminal)->feed_control(bytes: []u8, from: usize) usize {
     if from + 2 >= bytes.len() || bytes[from + 1] != '[' {
         return from
     }
+    if from + 25 < bytes.len() && bytes[from + 3] == '8' && bytes[from + 4] == ';' {
+        return t->paint_code(bytes, from)
+    }
+    if from + 9 < bytes.len() {
+        let short: usize = t->short_csi(bytes[(from + 2)..<(from + 10)])
+        if short != 0 {
+            return from + 2 + short
+        }
+    }
+    return t->long_csi(bytes, from)
+}
+
+fn (t: mut Terminal)->long_csi(bytes: []u8, from: usize) usize {
     let p: mut Parser = mut t.parser
     var i: usize = from + 2
     p.prefix = 0
@@ -349,5 +362,131 @@ fn (t: mut Terminal)->feed_text(bytes: []u8, from: usize) usize {
         end += 1
     }
     p->add_text(bytes[from..<end])
+    return end
+}
+
+// One rendition number or a cursor address. Three digits in each field cover most terminal sizes;
+// the general parser takes everything longer.
+fn (t: mut Terminal)->short_csi(b: []u8) usize {
+    var first: usize = 0
+    var i: usize = 0
+    for i < 3 && (b[i] -% '0') < 10 {
+        first = first *% 10 +% usize(b[i]) -% 48
+        i += 1
+    }
+    if b[i] == 'm' {
+        t->single_rendition(u32(first))
+        return i + 1
+    }
+    if b[i] == 'K' {
+        t->erase_line(first, false)
+        return i + 1
+    }
+    var second: usize = 0
+    if b[i] == ';' {
+        if first == 38 || first == 48 || first == 58 {
+            return 0
+        }
+        i += 1
+        for i < 7 && (b[i] -% '0') < 10 {
+            second = second *% 10 +% usize(b[i]) -% 48
+            i += 1
+        }
+        if b[i] == 'm' && second != 38 && second != 48 && second != 58 {
+            t->single_rendition(u32(first))
+            t->single_rendition(u32(second))
+            return i + 1
+        }
+    }
+    if b[i] != 'H' || (t.modes & ORIGIN) != 0 || t.has_double_rows || t.js.infer_wrap {
+        return 0
+    }
+    let y: usize = min(max(first, 1), t.screen.height) - 1
+    let x: usize = min(max(second, 1), t.screen.columns) - 1
+    t.screen->move_to(y, x)
+    return i + 1
+}
+
+// Each bit of a rendition either stays, is set or is cleared. Applying it to the all-zero and
+// all-one pens tells which, without a second decoder. The cache is local to the terminal and
+// compares through the final m. Wait for the same sequence twice before computing the masks:
+// successive RGB colours often have the same first eight bytes.
+struct PaintCode {
+    key: u64 = 0,
+    tail: u8x16,
+    len: usize = 0,
+    ready: bool = false,
+    keep: Style = Style{ .. },
+    set: Style = Style{ .. },
+}
+
+fn (t: mut Terminal)->paint_code(bytes: []u8, from: usize) usize {
+    // The extended attributes can disagree after a cursor restore. Only when they agree is the pen
+    // alone sufficient to compute both.
+    if (
+        t.options.xterm_js
+        && (
+            t.pen.line != t.extended.line
+            || ((t.pen.attrs ^ t.extended.attrs) & (UNDERLINE | LINK)) != 0
+        )
+    ) {
+        return t->long_csi(bytes, from)
+    }
+    let key = u64.from_little_endian(bytes[(from + 2)..<(from + 10)])
+    let pos: usize = usize((key *% 0x165667B19E3779F9) >> 56)
+    let tail = u8x16.load(bytes[(from + 10)..<(from + 26)])
+    if t.paint_cache.len() == 0 {
+        t.paint_cache = List<PaintCode>.filled(256, PaintCode{ tail: u8x16.filled(0), .. })
+    }
+    let entry: PaintCode = t.paint_cache[pos]
+    let matches: bool = (
+        entry.key == key
+        && entry.len != 0
+        && (u32((entry.tail != tail).to_bits()) & ((u32(1) << u32(entry.len - 8)) - 1)) == 0
+    )
+    if matches && entry.ready {
+        t.pen.fg = (t.pen.fg & entry.keep.fg) | entry.set.fg
+        t.pen.bg = (t.pen.bg & entry.keep.bg) | entry.set.bg
+        t.pen.line = (t.pen.line & entry.keep.line) | entry.set.line
+        t.pen.attrs = (t.pen.attrs & entry.keep.attrs) | entry.set.attrs
+        if t.options.xterm_js {
+            t.extended = t.pen
+        }
+        t.is_pen_known = false
+        t.is_fill_known = false
+        return from + 2 + entry.len
+    }
+    let end: usize = t->long_csi(bytes, from)
+    if !matches {
+        if (
+            end >= from + 10
+            && end <= from + 26
+            && bytes[end - 1] == 'm'
+            && bytes[from + 2] >= '0'
+            && bytes[from + 2] <= '9'
+        ) {
+            t.paint_cache[pos] = PaintCode{ key: key, tail: tail, len: end - from - 2, .. }
+        }
+    } else {
+        let pen: Style = t.pen
+        let extra: Style = t.extended
+        t.pen = Style{ .. }
+        t.extended = t.pen
+        t->select_rendition()
+        let set: Style = t.pen
+        t.pen = Style{ fg: u32.MAX, bg: u32.MAX, line: u32.MAX, attrs: u32.MAX }
+        t.extended = t.pen
+        t->select_rendition()
+        t.paint_cache[pos] = PaintCode{
+            key: key,
+            tail: tail,
+            len: end - from - 2,
+            ready: true,
+            keep: t.pen,
+            set: set,
+        }
+        t.pen = pen
+        t.extended = extra
+    }
     return end
 }
