@@ -2,8 +2,6 @@
 
 **The fastest terminal emulator core, for JavaScript and C. 48x faster than [@xterm/headless](https://www.npmjs.com/package/@xterm/headless) in Node.js, 7x faster than [libghostty-vt](https://github.com/ghostty-org/ghostty) natively.**
 
-A drop-in replacement for `@xterm/headless`, and a C library with no dependencies. Written in pure [Kova](https://github.com/kovalang-org/kova).
-
 <p align="center">
 <a href="https://github.com/kovalang-org/kvt/blob/main/js/bench/README.md">
 <picture>
@@ -44,14 +42,14 @@ The [JavaScript guide](https://github.com/kovalang-org/kvt/blob/main/docs/js.md)
 
 ### C
 
-**Download a [release](https://github.com/kovalang-org/kvt/releases)**, which has the header, static and shared libraries and a `pkg-config` file:
+Download a [release](https://github.com/kovalang-org/kvt/releases), which has the header, static and shared libraries and a `pkg-config` file:
 
 ```sh
 d=kvt-0.2.2-linux-x86_64   # or linux-arm64, macos-arm64
 curl -fL https://github.com/kovalang-org/kvt/releases/download/v0.2.2/$d.tar.gz | tar xz
 ```
 
-**Save this as `main.c`**:
+Save this as `main.c`:
 
 ```c
 #include <kvt.h>
@@ -73,7 +71,7 @@ int main(void) {
 }
 ```
 
-**Build and run it**:
+Build and run it:
 
 ```sh
 cc -I$d main.c $d/libkvt.a -lm -pthread -o app
@@ -84,11 +82,15 @@ The [C guide](https://github.com/kovalang-org/kvt/blob/main/docs/c.md) covers ce
 
 ### Kova
 
+Install:
+
 ```sh
 kova add https://github.com/kovalang-org/kvt@0.2.2
 ```
 
-```kova
+Use:
+
+```rust
 import kvt
 import std
 import std::stdout
@@ -124,7 +126,7 @@ For methodology, results per workload and reproduction steps, see [js/bench/READ
 
 ### Native
 
-Compile is a clean release build. Run is the geometric mean of the 12 workloads, each in a new process. `kvt (WASM)` is the npm package in Node.js; most of its compile time is `wasm-opt`.
+Compile is a clean release build. Run is the geometric mean of the 12 workloads, each in a new process.
 
 | Program | Language | Compile | Run |
 | --- | --- | --- | --- |
@@ -136,16 +138,7 @@ Compile is a clean release build. Run is the geometric mean of the 12 workloads,
 | [alacritty_terminal](https://github.com/alacritty/alacritty) | Rust | 7.12 s (90x) | 0.284 s (15x) |
 | [cvt](https://github.com/charmbracelet/cvt) | Go | 1.36 s (17x) | 1.01 s (53x) |
 
-<p align="center">
-<a href="https://github.com/kovalang-org/kvt/blob/main/js/bench/README.md">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-dark.svg">
-  <img src="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-light.svg" width="640" alt="Compile speed against run speed of terminal cores written in Kova, C, Rust, Zig, Go and Blood, relative to foot. kvt compiles 28x faster than foot and runs 13x faster. The times are in the table above.">
-</picture>
-</a>
-</p>
-
-Compile and run speed relative to `foot`, by wall time.
+`kvt (WASM)` is the npm package; most of its compile time is `wasm-opt`.
 
 ### JavaScript
 
