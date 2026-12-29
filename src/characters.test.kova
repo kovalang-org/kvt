@@ -1,0 +1,145 @@
+import kvt::width
+import std::random
+import std::testing
+import std::utf8
+
+// A change to any of the Unicode tables must not silently invalidate the shortcuts. Put the
+// candidate in the middle of a vector: the lead that admits a run needn't be its only lead.
+test "common widths agree with every built-in rule" {
+    for cp in u32(0x80)..<u32(0x10000) {
+        if cp >= 0xD800 && cp <= 0xDFFF {
+            continue
+        }
+        var text = "中文"
+        utf8::push(mut text, cp)
+        text->append("中文末")
+        for rule in [Unicode.Kvt, Unicode.V6, Unicode.V11] {
+            var cells: [12]Cell = [12]Cell.filled(Cell{ bits: 0 })
+            let written: Written = write_characters(mut cells, text, 0, rule)
+            var joins: bool = false
+            let columns: usize
+            match rule {
+                Unicode.Kvt => {
+                    let kind: u8 = width::properties(cp)
+                    joins = width::may_join(kind) && !width::joins_only_joined(kind)
+                    columns = width::columns(kind)
+                }
+                _ => columns = width::xterm(cp, rule.is_v11())
+            }
+            if columns == 0 || joins {
+                testing::expect(written.length == 6)
+            } else {
+                testing::expect(written.length == text.len() && written.columns == 10 + columns)
+                testing::expect(cells[4].code_point() == cp && cells[4].columns() == columns)
+            }
+        }
+    }
+}
+
+fn test_width(cp: u32, previous: u32) u32 {
+    if cp == 0x301 {
+        return previous | 1
+    }
+    return 2 + ((previous ^ cp) & 2)
+}
+
+test "Unicode runs and split writes leave the same cells as single steps" {
+    var rng = random::PredictableGenerator.new(128)
+    let pieces: [_]String = [
+        "中文測試漢字中文測試漢字中文測試漢字",
+        "한글로 출력합니다",
+        "カタカナとひらがな。",
+        "ελληνικά κόσμος",
+        "слово",
+        "éèß",
+        "e\u{301}",
+        "\u{200D}",
+        "\u{FE0F}",
+        "👨‍👩",
+        "🇩🇪",
+        "a",
+        "qqx",
+        "\r",
+        "\n",
+        "\x08",
+        "\x1B[2G",
+        "\x1B[999G",
+        "\x1B[3b",
+        "\x1B[4h",
+        "\x1B[4l",
+        "\x1B[?7l",
+        "\x1B[?7h",
+        "\x1B(0",
+        "\x1B(B",
+        "\x1B[31;44m",
+        "\x1B[m",
+        "\x80",
+        "\xE4\xB8",
+        "\xED\xA0\x80",
+        "\xF0\x80",
+        "\xFF",
+    ]
+    for js in [false, true] {
+        for rule in [
+            Unicode.Kvt,
+            Unicode.V6,
+            Unicode.V11,
+            Unicode.Provider{ properties: test_width },
+        ] {
+            for _ in 0..<128 {
+                let options = Options{
+                    columns: 1 + rng->below(42),
+                    rows: 3,
+                    scrollback_lines: 4,
+                    xterm_js: js,
+                    unicode: rule,
+                    ..
+                }
+                var fast = Terminal.new(options)
+                var steps = Terminal.new(options)
+                var input = "中文測試漢字中文測試漢字"
+                for _ in 0..<48 {
+                    input->append(pieces[rng->below(pieces.len())])
+                }
+                var i: usize = 0
+                for i < input.len() {
+                    let end: usize = min(input.len(), i + 1 + rng->below(64))
+                    let part: []u8 = input.bytes()[i..<end]
+                    fast->feed(part)
+                    for byte in part {
+                        steps->step(byte)
+                    }
+                    if (
+                        fast.preceding != steps.preceding
+                        || fast.screen.past_edge != steps.screen.past_edge
+                        || fast.state() != steps.state()
+                    ) {
+                        panic("${options.columns} ${js} ${input.bytes()[..<end]:?}\n${fast.state()}\n${steps.state()}")
+                    }
+                    i = end
+                }
+            }
+        }
+    }
+}
+
+// Make every lane in turn a bad continuation, another lead, a control, etc. Byte 15 belongs to the
+// next group. A truncated sequence there must stay pending until the next write.
+test "a bad byte anywhere in a wide run stops before that character" {
+    let text = "中文測試漢字"
+    var bytes = List<u8>.from(text)
+    for i in 0..<16 {
+        for byte in 0..<256 {
+            bytes[i] = u8(byte)
+            var fast = Terminal.sized(16, 2)
+            var steps = Terminal.sized(16, 2)
+            fast->feed(bytes[..<16])
+            fast->feed(bytes[16..])
+            for b in bytes {
+                steps->step(b)
+            }
+            testing::expect(fast.state() == steps.state() && fast.preceding == steps.preceding)
+        }
+        bytes[i] = text[i]
+    }
+}
