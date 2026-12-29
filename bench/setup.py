@@ -53,16 +53,18 @@ def foot():
             tests = ['-Dtests=false'] if name == 'wayland-protocols' else []
             run('meson', 'setup', '--buildtype=release', f'--prefix={deps}', *tests, WORK / f'build-{name}', SRC / name, env=env)
             run('ninja', '-C', WORK / f'build-{name}', 'install', env=env)
+    link = WORK / 'build/foot/foot'
+    if not link.exists(): link.symlink_to(SRC / 'foot')
     run('sh', 'build.sh', 'release', cwd=WORK / 'build/foot', env=env)
 
 # Release builds with each project's own flags: what it needs, how it is built, where the program is.
 RIVALS = {
-    'ghostty': (['libghostty-vt-1.1.0.tar.gz', 'libghostty-vt-1.1.0-deps.tar.gz'], 'libghostty-vt-1.1.0',
+    'ghostty': (['libghostty-vt-1.1.0.tar.gz', 'libghostty-vt-1.1.0-deps.tar.gz'],
         ['zig', 'build', '--system', SRC / 'libghostty-vt-1.1.0-deps', '-Doptimize=ReleaseFast'], 'zig-out/bin/vt'),
-    'blood': (['blood'], 'blood', None, 'vt'),
-    'foot': (['foot', 'fcft', 'tllist', 'wayland-protocols', 'utf8proc-2.12.0.tar.gz'], 'foot', foot, 'vt'),
-    'alacritty': (['alacritty'], 'alacritty', ['cargo', 'build', '-q', '--release', '--locked'], 'target/release/vt'),
-    'cvt': ([], None, ['go', 'build', '-buildvcs=false', '-o', 'vt', '.'], 'vt'),
+    'blood': (['blood'], None, 'vt'),
+    'foot': (['foot', 'fcft', 'tllist', 'wayland-protocols', 'utf8proc-2.12.0.tar.gz'], foot, 'vt'),
+    'alacritty': (['alacritty'], ['cargo', 'build', '-q', '--release', '--locked'], 'target/release/vt'),
+    'cvt': ([], ['go', 'build', '-buildvcs=false', '-o', 'vt', '.'], 'vt'),
 }
 
 def native(names):
@@ -72,7 +74,7 @@ def native(names):
     run(root / 'tools/kova', 'build', '--release', 'cmd/kvt', cwd=root)
     shutil.copy2(root / 'kova-out/release/kvt', WORK / 'bin/kvt')
     for name in names or RIVALS:
-        needs, source, command, program = RIVALS[name]
+        needs, command, program = RIVALS[name]
         build = WORK / 'build' / name
         (WORK / 'bin' / name).unlink(missing_ok=True)
         try:
@@ -82,9 +84,6 @@ def native(names):
                 shutil.copytree(build, SRC / 'blood/apps/vtdump', dirs_exist_ok=True)
                 run('blood', 'build', '--release', 'vtdump.main', '-o', build / 'vt', cwd=SRC / 'blood')
             else:
-                # The build files look for the source beside them.
-                link = build / 'foot' if name == 'foot' else build.parent / source if source and source != name else None
-                if link and not link.exists(): link.symlink_to(SRC / source)
                 command() if callable(command) else run(*command, cwd=build)
             shutil.copy2(build / program, WORK / 'bin' / name)
         except (OSError, subprocess.CalledProcessError) as error:

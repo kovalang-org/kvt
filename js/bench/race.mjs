@@ -195,9 +195,9 @@ async function worker(load) {
     terminal?.close()
 }
 
-// Some engines print to stdout too: the result is the last line.
+// Some engines print to stdout too, and a lot: the result is the last line.
 function fresh(dir, name, what) {
-    const output = execFileSync(process.execPath, ['--expose-gc', process.argv[1], dir, name, what], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const output = execFileSync(process.execPath, ['--expose-gc', process.argv[1], dir, name, what], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: Infinity })
     return Number(output.toString().trim().split('\n').at(-1))
 }
 
@@ -208,7 +208,7 @@ async function race(dir, children) {
     if (!fs.existsSync(`${dir}/node_modules`)) execFileSync('npm', ['install', '--prefix', dir, '--no-audit', '--no-fund', ...packages])
     if (directory === '--install') return
     if (!peak) for (const name of js) {
-        const proc = fork(process.argv[1], [dir, name, 'worker'])
+        const proc = fork(process.argv[1], [dir, name, 'worker'], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
         children.push(proc)
         const replies = on(proc, 'message', { close: ['exit'] })
         async function receive() {
