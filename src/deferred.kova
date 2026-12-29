@@ -25,7 +25,16 @@ struct Limits {
 }
 
 // The lines that are skipped get no numbers, so those after them have lower ones than if all had
-// been read. But numbers never go down, and none is given to another line.
+// been read. But numbers never go down, and none is given to another line. So what lies within its
+// line, as a match, a mark or an end of a selection does, is gone from the scrollback when its line
+// is. That is not so for what reaches some lines below its own: by its number it would still be
+// there after lines are skipped that pushed it out.
+//
+// Pictures do that. So for a terminal with `image::Images` use a plain `Terminal`, with which
+// nothing waits.
+//
+// The marks of links are kept up to a number (`record_link`). Beyond that, others may be the oldest
+// that are left than if all had been read.
 //
 // What is skipped adds no styles, links or characters to the terminal's tables. So where one is
 // full, another may be the first that finds no place than if all had been read. A link never gets
