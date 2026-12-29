@@ -61,8 +61,8 @@ export class Terminal implements ITerminal {
     get onTitleChange() { return this.#events.title.event }
     get onWriteParsed() { return this.#events.writeParsed.event }
 
-    constructor(initial: ITerminalOptions & ITerminalInitOnlyOptions = {}) {
-        const { publicOptions, values } = options(initial, key => {
+    constructor(initial?: ITerminalOptions & ITerminalInitOnlyOptions) {
+        const { publicOptions, values } = options(initial ?? {}, key => {
             if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
                 'scrollOnEraseInDisplay', 'tabStopWidth', 'cursorBlink', 'cursorStyle',
                 'termName'].includes(key)) this.#keepViewport(() => this.#core.configure(values))
@@ -380,13 +380,16 @@ export class Terminal implements ITerminal {
             const at = this.#addons.indexOf(addon)
             if (at < 0) return
             this.#addons.splice(at, 1)
-            dispose.call(addon)
+            dispose.apply(addon)
         }
+        if (typeof addon.activate !== 'function') throw new TypeError('t.activate is not a function')
         addon.activate(this)
     }
     dispose(): void {
         if (this.#core.isDisposed) return
         this.#core.dispose()
+        // xterm.js lets go of what could keep the host's objects alive.
+        Object.assign(this.#settings, { linkHandler: null, documentOverride: null })
         for (const emitter of Object.values(this.#events)) emitter.dispose()
         for (const addon of this.#addons.slice().reverse()) addon.dispose()
     }

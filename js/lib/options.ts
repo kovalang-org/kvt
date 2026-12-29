@@ -54,9 +54,9 @@ const defaults: Record<string, unknown> = {
 
 export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, changed: (key: string) => void, sync: (key?: string) => void) {
     const values = { ...defaults }
-    for (const [key, value] of Object.entries(initial)) {
+    for (const key in initial) {
         if (Object.hasOwn(values, key)) {
-            try { values[key] = validate(key, value) } catch (e) { console.error(e) }
+            try { values[key] = validate(key, initial[key as keyof typeof initial]) } catch (e) { console.error(e) }
         }
     }
     let settings: Options | undefined

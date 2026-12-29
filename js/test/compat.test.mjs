@@ -283,6 +283,12 @@ test('handlers installed after disposal still fall through on an async false', a
         const called = []
         for (const n of [1, 2]) t.parser.registerOscHandler(777, async () => { called.push(n); return false })
         await write(t, '\x1b]777;a;b\x07')
+        const id = { intermediates: '$', final: 'q' }
+        t.parser.registerDcsHandler(id, async () => { called.push('old'); return true })
+        t.parser.registerDcsHandler(id, () => new Promise(resolve => setTimeout(() => {
+            called.push('new'); resolve(false)
+        })))
+        await write(t, '\x1bP$qm\x1b\\')
         return called
     }
     assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
@@ -329,6 +335,34 @@ test('terminal replay reads private cursor, input and mouse modes while tracking
         }
         sub.dispose()
         return [trims, seen]
+    }
+    assert.deepEqual(probe(Local), probe(xterm.Terminal))
+})
+
+test('constructor options include inherited keys and disposal releases host references before addons', () => {
+    function probe(Terminal) {
+        const options = Object.create({ rows: 33, linkHandler: {}, documentOverride: {} })
+        Object.defineProperty(options, 'unknown', { enumerable: true, get() { throw Error('must not read') } })
+        const t = new Terminal(options), seen = []
+        for (const name of ['first', 'second']) t.loadAddon({
+            activate(term) { seen.push([name, term === t]) },
+            dispose() { seen.push([name, t.options.linkHandler, t.options.documentOverride]) }
+        })
+        t.dispose()
+        t.dispose()
+        return [Terminal.length, new Terminal(null).cols, t.rows, seen]
+    }
+    assert.deepEqual(probe(Local), probe(xterm.Terminal))
+})
+
+test('wrong public arguments fail with the same type and message', () => {
+    function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true }), seen = []
+        for (const method of ['resize', 'registerMarker', 'scrollLines', 'scrollPages', 'scrollToLine', 'loadAddon']) {
+            try { t[method]({}, 1) } catch (error) { seen.push([method, error.constructor, error.message]) }
+        }
+        try { t.dispose() } catch (error) { seen.push(['dispose', error.constructor, error.message]) }
+        return seen
     }
     assert.deepEqual(probe(Local), probe(xterm.Terminal))
 })
