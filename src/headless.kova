@@ -7,10 +7,18 @@ pub struct ScreenOptions {
     pub scroll_on_erase: bool = false,
     pub convert_eol: bool = false,
     pub tab_width: usize = 8,
-    pub window_flags: u32 = 0,
+    pub window_flags: ?fn() u32 = null,
     pub cursor_blink: bool = false,
     pub cursor_style: u32 = 2,
     pub term_type: u32 = 1,
+}
+
+fn (o: ScreenOptions).allows_window(n: usize) bool {
+    let flags: ?fn() u32 = o.window_flags
+    if flags == null || n >= 32 {
+        return false
+    }
+    return (flags() & (u32(1) << u32(n))) != 0
 }
 
 pub fn (t: mut Terminal)->set_screen_options(options: ScreenOptions, scrollback: usize) {
@@ -76,7 +84,7 @@ fn (t: Terminal).js_mode(number: usize, is_private: bool) usize {
     }
     match number {
         3 => {
-            if (t.js.window_flags & (1 << 24)) != 0 {
+            if t.js.allows_window(24) {
                 match t.screen.columns {
                     80 => return 2
                     132 => return 1

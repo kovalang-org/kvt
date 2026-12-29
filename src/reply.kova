@@ -58,7 +58,7 @@ fn (t: mut Terminal)->report_status(is_private: bool) {
 // XTWINOPS: the text area or a cell in pixels, or the text area in cells.
 fn (t: mut Terminal)->report_size(what: usize) {
     if t.options.xterm_js {
-        if what >= 32 || (t.js.window_flags & (u32(1) << u32(what))) == 0 {
+        if !t.js.allows_window(what) {
             return
         }
         let which: usize = t.parser.number(1, 0)

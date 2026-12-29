@@ -43,4 +43,16 @@ for (const [name, Terminal] of Object.entries({ xterm: xterm.Terminal, local: Lo
         await write(t, '\x1bc\n\n')
         assert.equal(t.buffer.active.viewportY, 1)
     })
+
+    test(`${name}: window queries use the current nested option`, async () => {
+        const t = new Terminal({ windowOptions: { getWinSizeChars: true } })
+        const replies = []
+        t.onData(value => replies.push(value))
+        t.options.windowOptions.getWinSizeChars = false
+        await write(t, '\x1b[18t')
+        assert.deepEqual(replies, [])
+        t.options.windowOptions.getWinSizeChars = true
+        await write(t, '\x1b[18t')
+        assert.deepEqual(replies, ['\x1b[8;24;80t'])
+    })
 }

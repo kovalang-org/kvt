@@ -36,7 +36,7 @@ export class Terminal implements ITerminal {
     constructor(initial: ITerminalOptions & ITerminalInitOnlyOptions = {}) {
         const { settings: o, values } = options(initial, key => {
             if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
-                'scrollOnEraseInDisplay', 'tabStopWidth', 'windowOptions', 'cursorBlink', 'cursorStyle',
+                'scrollOnEraseInDisplay', 'tabStopWidth', 'cursorBlink', 'cursorStyle',
                 'termName'].includes(key)) this.keepViewport(() => this.core.configure(values))
             if (key === 'scrollback') this.marks?.trim()
         }, key => {

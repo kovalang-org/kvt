@@ -13,7 +13,8 @@ export function syncModule(folder) {
         if (start < 0 || end < start) throw new Error(`app.js isn't as this Kova wrote it: ${from}`)
         text = text.slice(0, start) + text.slice(end)
     }
-    swap('export async function instantiate() {\n    const $ = await $instance.start();', 'export function instantiate(properties, onPanic, onMemory) {\n    const $ = $instance.start();\n    $.page.properties = properties;\n    $.onPanic = onPanic;\n    if (onMemory) $.onMemory = onMemory;\n    $.remember();')
+    swap('export async function instantiate() {\n    const $ = await $instance.start();', 'export function instantiate(properties, onPanic, onMemory, windowFlags) {\n    const $ = $instance.start();\n    $.page.properties = properties;\n    $.page.windowFlags = windowFlags;\n    $.onPanic = onPanic;\n    if (onMemory) $.onMemory = onMemory;\n    $.remember();')
+    swap('$js2.windowFlags(', '$.windowFlags(')
     swap('$js2.properties(', '$.properties(')
     swap('const $file = new URL("./app.wasm", import.meta.url);\n', '')
     cut('// The compiled module, for all that this page', '// One program: a module')

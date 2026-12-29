@@ -130,6 +130,11 @@ export js fn reset_size(t: Term) u32 {
     return t.inner.reset_size
 }
 
+// The application may mutate the same windowOptions object between two queries.
+fn window_flags() u32 {
+    return u32(js::windowFlags())
+}
+
 export js fn screen_options(
     t: mut Term,
     infer_wrap: bool,
@@ -140,7 +145,6 @@ export js fn screen_options(
     convert_eol: bool,
     scrollback: usize,
     tab_width: usize,
-    window_flags: u32,
     cursor_blink: bool,
     cursor_style: u32,
     term_type: u32,

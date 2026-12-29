@@ -66,7 +66,7 @@ export class Core {
             this.failure = error
             this.version++ // invalidate held BufferLines as well as state
             cancel()
-        }, memory => { this.memory = memory })
+        }, memory => { this.memory = memory }, () => this.windowFlags)
         this.cols = cols
         this.rows = rows
         this.term = this.lib.open(cols, rows, scrollback)
@@ -111,17 +111,16 @@ export class Core {
         const level = this.options?.logLevel
         return level !== 'off' && level !== 'error'
     }
-    windowFlags = 0
+    get windowFlags(): number { return windowFlags(this.options!) }
     configure(o: Options): void {
         this.options = o
         const { backend, buildNumber } = o.windowsPty
         const conpty = backend === 'conpty'
-        this.windowFlags = windowFlags(o)
         this.lib.screen_options(this.term,
             buildNumber !== undefined ? conpty && buildNumber < 21376 : !!o.windowsMode,
             !!o.windowsMode || backend !== undefined || buildNumber !== undefined,
             buildNumber ? conpty && buildNumber >= 21376 : !o.windowsMode,
-            o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, o.tabStopWidth, this.windowFlags,
+            o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, o.tabStopWidth,
             o.cursorBlink, o.cursorStyle === 'bar' ? 6 : o.cursorStyle === 'underline' ? 4 : 2,
             ['xterm', 'rxvt-unicode', 'linux', 'screen'].findIndex(name => o.termName?.startsWith(name)) + 1)
         this.changed()
