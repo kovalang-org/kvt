@@ -15,7 +15,7 @@ REVISION = 'ead80032e57dee2e75f0b51f2ea67528647d9944'
 INPUTS = '''cursor_motion dense_cells light_cells medium_cells scrolling scrolling_bottom_region scrolling_bottom_small_region
     scrolling_fullscreen scrolling_top_region scrolling_top_small_region sync_medium_cells unicode'''.split()
 NAMES = {'kvt': '@kovalang/kvt-headless', 'xterm': '@xterm/headless', 'vtjs': '@gkoreli/ghostty-vt-js', 'wongtty': 'wongtty', 'wterm': '@wterm/core',
-         'coder': '@coder/libghostty-vt-node', 'kitty': 'kitty-vt-wasm', 'wtghost': '@wterm/ghostty', 'opentui': 'ghostty-opentui'}
+         'coder': '@coder/libghostty-vt-node', 'kitty': 'kitty-vt-wasm', 'wtghost': '@wterm/ghostty'}
 STAGES = {
     'speed-1000': dict(MODE='sustained', SCROLLBACK='1000'),
     'speed-10000': dict(MODE='sustained', SCROLLBACK='10000'),

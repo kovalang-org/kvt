@@ -61,17 +61,6 @@ export async function load(name, ours) {
                 history: () => t.dump({ scrollback: true }), resize: n => t.resize(n, rows), close: () => t.dispose() }
         }
     }
-    if (name === 'opentui') {
-        // The scrollback can't be set. Read a screen from the end.
-        const { PersistentTerminal } = await import('ghostty-opentui')
-        return () => {
-            const t = new PersistentTerminal({ cols, rows })
-            const text = lines => lines.map(l => l.spans.map(s => s.text).join('')).join('\n')
-            const screen = () => text(t.getJson({ offset: Math.max(0, t.getJson({ limit: 1 }).totalLines - rows), limit: rows }).lines)
-            return { write: b => t.feed(b), line: () => screen().split('\n', 1)[0], screen,
-                history: () => t.getText(), resize: n => t.resize(n, rows), close: () => t.destroy() }
-        }
-    }
     async function ghosttyCore() {
         // It fetches its module, and Node's fetch takes no file: URL.
         const wasm = readFileSync(createRequire(import.meta.url).resolve('@wterm/ghostty/ghostty-vt.wasm'))

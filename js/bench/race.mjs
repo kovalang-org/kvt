@@ -12,7 +12,7 @@ const inputs = `cursor_motion dense_cells light_cells medium_cells
     scrolling scrolling_bottom_region scrolling_bottom_small_region scrolling_fullscreen scrolling_top_region
     scrolling_top_small_region sync_medium_cells unicode`.split(/\s+/)
 const sustained = MODE === 'sustained', peak = MODE === 'peak'
-const js = process.env.ENGINES?.split(',') ?? ['xterm', 'vtjs', 'wongtty', 'wterm', 'coder', 'kitty', 'wtghost', 'opentui', 'kvt']
+const js = process.env.ENGINES?.split(',') ?? ['xterm', 'vtjs', 'wongtty', 'wterm', 'coder', 'kitty', 'wtghost', 'kvt']
 const now = () => performance.now()
 const line = Buffer.from('\x1b[Hstep 1234')
 const frame = Buffer.from(Array.from({ length: 24 }, (_, i) => `\x1b[${i + 1};1H\x1b[32mrow ${i}\x1b[m ${'abcdefgh'.repeat(8)}`).join(''))
@@ -22,7 +22,7 @@ const clean = s => s.replace(/ +$/gm, '').replace(/\n+$/, '')
 const historyText = log.toString().replaceAll('\r', '')
 const frameText = frame.toString().replace(/\x1b\[\d+;1H/g, '\n').replace(/\x1b\[\d*m/g, '').slice(1)
 const packages = ['@xterm/headless@6.0.0', '@gkoreli/ghostty-vt-js@1.19.0', 'wongtty@0.0.5', '@wterm/core@0.6.2', '@coder/libghostty-vt-node@0.1.0-beta.0',
-    'kitty-vt-wasm@0.2.0', '@wterm/ghostty@0.6.2', 'ghostty-opentui@1.5.0']
+    'kitty-vt-wasm@0.2.0', '@wterm/ghostty@0.6.2']
 
 function chunks(data) {
     const list = []
