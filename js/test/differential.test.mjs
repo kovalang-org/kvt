@@ -84,3 +84,13 @@ test('a resize by an onScroll listener is told apart only during a write', async
     assert.equal(await run({ options, ops: scrolled }, { accepted: calm }), undefined)
     assert.deepEqual([...calm], [])
 })
+
+test('only a dispose() in the middle of a screen switch may leave the text on the other screen', async () => {
+    const accepted = new Set()
+    const ops = [['hook', 1, 'dispose'], ['post', '\x1b[?1049h'], ['post', 'ABCD'], ['settle']]
+    assert.equal(await run({ options: {}, ops }, { accepted }), undefined)
+    assert.deepEqual([...accepted], ['disposed while switching screens'])
+    const calm = new Set()
+    assert.equal(await run({ options: {}, ops: [['dispose'], ...ops.slice(1)] }, { accepted: calm }), undefined)
+    assert.deepEqual([...calm], [])
+})

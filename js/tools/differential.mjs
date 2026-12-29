@@ -358,6 +358,10 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             for (const key of keys) if (ref.options[key] !== kvt.options[key]) check('options', [key, ref.options[key]], [key, kvt.options[key]])
             if (markers) check('markers', a.markers(), b.markers())
             if (!isDeepStrictEqual(a.log, b.log)) {
+                // An error of xterm.js's own, thrown from the timer of an earlier write.
+                const own = e => e[0] === 'throws' && /TypeError: Cannot (read|set) properties of undefined/.test(e[1])
+                const crash = a.log.find(own)
+                if (crash && !b.log.some(own)) return { key: 'xterm.js crashes', expected: crash[1] }
                 for (const name of new Set([...a.log, ...b.log].map(e => e[0]))) {
                     const matches = e => e[0] === name
                     check(name, a.log.filter(matches), b.log.filter(matches))
@@ -378,6 +382,12 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         // xterm.js prints on to the end of the run with the width it had, even past the end of the row.
         if (sides.length && sides.every(side => side.printing)) {
             accept('resize while printing')
+            return
+        }
+        // Disposed while a sequence switches screens, xterm.js shows one buffer and goes on printing into the other.
+        const { _store, _inputHandler, buffers } = ref._core
+        if (_store.isDisposed && _inputHandler._activeBuffer !== buffers.active) {
+            accept('disposed while switching screens')
             return
         }
         return broken(ref) ? { ...difference, key: 'xterm.js breaks its buffer', field: difference.key } : difference
@@ -531,7 +541,8 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        const intended = { uncut: 0, 'fractional scrollback': 0, 'resize while printing': 0 }
+        const intended = { uncut: 0, 'fractional scrollback': 0, 'resize while printing': 0,
+            'disposed while switching screens': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8
