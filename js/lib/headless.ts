@@ -12,133 +12,134 @@ function integers(...values: number[]): void {
 }
 
 export class Terminal implements ITerminal {
-    private core: Core
-    private internal?: ReturnType<typeof internals>
-    get _core() { return this.internal ??= internals(this.core) }
-    private settings: Options
-    private publicOptions: () => Options
-    private buffers?: { active: Buffer, normal: Buffer, alternate: Buffer, onBufferChange: IBufferNamespace['onBufferChange'] }
-    private events = {
-        bell: this.watched<void>(1), binary: new Emitter<string>(), data: this.watched<string>(4),
-        cursorMove: new Emitter<void>(), lineFeed: this.watched<void>(8), scroll: this.watched<number>(16),
-        resize: new Emitter<{ cols: number, rows: number, colsChanged: boolean, rowsChanged: boolean }>(), title: this.watched<string>(2),
-        writeParsed: new Emitter<void>(), buffer: this.watched<IBuffer>(32)
+    #core: Core
+    #internal?: ReturnType<typeof internals>
+    get _core() { return this.#internal ??= internals(this.#core) }
+    #settings: Options
+    #publicOptions: () => Options
+    #buffers?: { active: Buffer, normal: Buffer, alternate: Buffer, onBufferChange: IBufferNamespace['onBufferChange'] }
+    #events = {
+        bell: this.#watched<void>(1), binary: new Emitter<string>(), data: this.#watched<string>(4),
+        cursorMove: new Emitter<void>(), lineFeed: this.#watched<void>(8), scroll: this.#watched<number>(16),
+        resize: new Emitter<{ cols: number, rows: number, colsChanged: boolean, rowsChanged: boolean }>(), title: this.#watched<string>(2),
+        writeParsed: new Emitter<void>(), buffer: this.#watched<IBuffer>(32)
     }
-    get onBell() { return this.events.bell.event }
-    get onBinary() { return this.events.binary.event }
-    get onData() { return this.events.data.event }
-    get onCursorMove() { return this.events.cursorMove.event }
-    get onLineFeed() { return this.events.lineFeed.event }
-    get onScroll() { return this.events.scroll.event }
-    get onResize() { return this.events.resize.event }
-    get onTitleChange() { return this.events.title.event }
-    get onWriteParsed() { return this.events.writeParsed.event }
+    get onBell() { return this.#events.bell.event }
+    get onBinary() { return this.#events.binary.event }
+    get onData() { return this.#events.data.event }
+    get onCursorMove() { return this.#events.cursorMove.event }
+    get onLineFeed() { return this.#events.lineFeed.event }
+    get onScroll() { return this.#events.scroll.event }
+    get onResize() { return this.#events.resize.event }
+    get onTitleChange() { return this.#events.title.event }
+    get onWriteParsed() { return this.#events.writeParsed.event }
 
     constructor(initial: ITerminalOptions & ITerminalInitOnlyOptions = {}) {
         const { publicOptions, values } = options(initial, key => {
             if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
                 'scrollOnEraseInDisplay', 'tabStopWidth', 'cursorBlink', 'cursorStyle',
-                'termName'].includes(key)) this.keepViewport(() => this.core.configure(values))
-            if (key === 'scrollback') this.marks?.trim()
+                'termName'].includes(key)) this.#keepViewport(() => this.#core.configure(values))
+            if (key === 'scrollback') this.#marks?.trim()
         }, key => {
             if (key === 'cols' || key === 'rows') {
-                const size = this.core.resetSize
+                const size = this.#core.resetSize
                 if (size) {
                     values.cols = size & 0xffff
                     values.rows = size >>> 16
                 }
                 return
             }
-            const modes = this.core.modes
+            const modes = this.#core.modes
             values.convertEol = !!(modes & 2)
             values.cursorBlink = !!(modes & 1024)
         })
-        this.settings = values
-        this.publicOptions = publicOptions
-        this.core = new Core(Math.max(values.cols, 2), Math.max(values.rows, 1), values.scrollback, () => {
-            this.queue.length = this.pending = 0
+        this.#settings = values
+        this.#publicOptions = publicOptions
+        this.#core = new Core(Math.max(values.cols, 2), Math.max(values.rows, 1), values.scrollback, () => {
+            this.#queue.length = this.#pending = 0
         })
-        this.core.configure(values)
+        this.#core.configure(values)
     }
-    private mask = 0
-    private watched<T>(kind: number): Emitter<T> {
-        return new Emitter(active => this.watch(kind, active))
+    #mask = 0
+    #watched<T>(kind: number): Emitter<T> {
+        return new Emitter(active => this.#watch(kind, active))
     }
-    private watch(kind: number, active: boolean): void {
-        this.mask = active ? this.mask | kind : this.mask & ~kind
-        if (!this.core.failure) this.core.watch(this.mask & 128 ? this.mask | 64 : this.mask)
-        this.core.onEvents = this.mask ? events => this.flush(events) : undefined
+    #watch(kind: number, active: boolean): void {
+        this.#mask = active ? this.#mask | kind : this.#mask & ~kind
+        if (!this.#core.failure) this.#core.watch(this.#mask & 128 ? this.#mask | 64 : this.#mask)
+        this.#core.onEvents = this.#mask ? events => this.#flush(events) : undefined
     }
-    private flush(mask: number): void {
-        if (mask & 1) this.events.bell.fire()
-        if (mask & 2) this.events.title.fire(this.core.notification())
-        if (mask & 4) this.input(this.core.notification(), false)
-        if (mask & 64) this.forgetBuffer()
-        if (mask & 128) this.marks?.splice()
-        if (mask & 16) this.events.scroll.fire(this.namespace.active.viewportY)
-        if (mask & 32) this.events.buffer.fire(this.namespace.active)
-        if (mask & 8) this.events.lineFeed.fire()
+    #flush(mask: number): void {
+        if (mask & 1) this.#events.bell.fire()
+        if (mask & 2) this.#events.title.fire(this.#core.notification())
+        if (mask & 4) this.#input(this.#core.notification(), false)
+        if (mask & 64) this.#forgetBuffer()
+        if (mask & 128) this.#marks?.splice()
+        if (mask & 16) this.#events.scroll.fire(this.#namespace.active.viewportY)
+        if (mask & 32) this.#events.buffer.fire(this.#namespace.active)
+        if (mask & 8) this.#events.lineFeed.fire()
     }
-    get cols(): number { return this.core.cols }
-    get rows(): number { return this.core.rows }
-    get options(): Options { return this.publicOptions() }
-    set options(value: ITerminalOptions) { Object.assign(this.publicOptions(), value) }
+    get cols(): number { return this.#core.cols }
+    get rows(): number { return this.#core.rows }
+    get options(): Options { return this.#publicOptions() }
+    set options(value: ITerminalOptions) { Object.assign(this.#publicOptions(), value) }
 
-    private checkProposedApi(): void {
-        if (!this.settings.allowProposedApi) throw new Error('You must set the allowProposedApi option to true to use proposed API')
+    #checkProposedApi(): void {
+        if (!this.#settings.allowProposedApi) throw new Error('You must set the allowProposedApi option to true to use proposed API')
     }
-    get parser(): IParser { this.checkProposedApi(); return this.core.parser }
-    get unicode(): IUnicodeHandling { this.checkProposedApi(); return this.core.unicode }
+    get parser(): IParser { this.#checkProposedApi(); return this.#core.parser }
+    get unicode(): IUnicodeHandling { this.#checkProposedApi(); return this.#core.unicode }
     get buffer(): IBufferNamespace {
-        this.checkProposedApi()
-        return this.namespace
+        this.#checkProposedApi()
+        return this.#namespace
     }
-    private get namespace() {
-        const core = this.core
-        return this.buffers ??= {
+    get #namespace() {
+        const core = this.#core
+        return this.#buffers ??= {
             normal: new Buffer(core, 'normal'), alternate: new Buffer(core, 'alternate'),
             get active() { return core.isAlternate ? this.alternate : this.normal },
-            onBufferChange: this.events.buffer.event
+            onBufferChange: this.#events.buffer.event
         }
     }
 
-    private queue: { data: string | Uint8Array, done?: () => void }[] = []
-    private pending = 0
-    private startX = 0
-    private startY = 0
-    private userInput = false
-    write(data: string | Uint8Array, done?: () => void): void {
-        if (this.core.failure) throw this.core.failure
-        if (this.pending > 50_000_000) throw new Error('write data discarded, use flow control to avoid losing data')
-        this.pending += data.length
-        if (this.queue.push({ data, done }) !== 1) return
-        if (this.userInput) {
-            this.userInput = false
-            this.drain()
-        } else setTimeout(() => this.drain())
+    #queue: { data: string | Uint8Array, done?: () => void }[] = []
+    #pending = 0
+    #startX = 0
+    #startY = 0
+    #userInput = false
+    write(data: string | Uint8Array, done?: () => void): void { this.#write(data, done) }
+    #write(data: string | Uint8Array, done?: () => void): void {
+        if (this.#core.failure) throw this.#core.failure
+        if (this.#pending > 50_000_000) throw new Error('write data discarded, use flow control to avoid losing data')
+        this.#pending += data.length
+        if (this.#queue.push({ data, done }) !== 1) return
+        if (this.#userInput) {
+            this.#userInput = false
+            this.#drain()
+        } else setTimeout(() => this.#drain())
     }
     writeln(data: string | Uint8Array, done?: () => void): void {
-        this.write(data)
-        this.write('\r\n', done)
+        this.#write(data)
+        this.#write('\r\n', done)
     }
     // Keep the current write queued through its callback: more writes can arrive from there or
     // from a parser handler. Only an asynchronous handler yields within one write.
-    private drain(count = 0, start = performance.now(), resume?: boolean): void {
-        while (count < this.queue.length) {
-            const { data, done } = this.queue[count++]
-            if (resume === undefined && this.events.cursorMove.active) {
-                this.startX = this.core.cursorX
-                this.startY = this.core.cursorY
+    #drain(count = 0, start = performance.now(), resume?: boolean): void {
+        while (count < this.#queue.length) {
+            const { data, done } = this.#queue[count++]
+            if (resume === undefined && this.#events.cursorMove.active) {
+                this.#startX = this.#core.cursorX
+                this.#startY = this.#core.cursorY
             }
-            const waiting = resume === undefined ? this.core.feed(data) : this.core.resume(resume)
+            const waiting = resume === undefined ? this.#core.feed(data) : this.#core.resume(resume)
             if (waiting) {
                 waiting.then(result => {
-                    if (this.core.failure) return
+                    if (this.#core.failure) return
                     if (performance.now() - start >= 12) {
-                        setTimeout(() => this.drain(count - 1, undefined, result))
-                    } else this.drain(count - 1, start, result)
+                        setTimeout(() => this.#drain(count - 1, undefined, result))
+                    } else this.#drain(count - 1, start, result)
                 }).catch(error => {
-                    if (error !== this.core.failure) throw error
+                    if (error !== this.#core.failure) throw error
                     // A trap on resume, or in the next queued write, is still a
                     // parser exception. There is no promise on the public API.
                     queueMicrotask(() => { throw error })
@@ -146,45 +147,46 @@ export class Terminal implements ITerminal {
                 return
             }
             resume = undefined
-            if (this.events.cursorMove.active &&
-                (this.core.cursorX !== this.startX || this.core.cursorY !== this.startY)) this.events.cursorMove.fire()
+            if (this.#events.cursorMove.active &&
+                (this.#core.cursorX !== this.#startX || this.#core.cursorY !== this.#startY)) this.#events.cursorMove.fire()
             done?.()
-            this.pending -= data.length
+            this.#pending -= data.length
             if (performance.now() - start >= 12) break
         }
-        if (count < this.queue.length) {
-            this.queue = this.queue.slice(count)
-            setTimeout(() => this.drain())
-        } else this.queue.length = 0
-        this.events.writeParsed.fire()
+        if (count < this.#queue.length) {
+            this.#queue = this.#queue.slice(count)
+            setTimeout(() => this.#drain())
+        } else this.#queue.length = 0
+        this.#events.writeParsed.fire()
     }
-    input(data: string, wasUserInput = true): void {
-        if (this.settings.disableStdin) return
+    input(data: string, wasUserInput = true): void { this.#input(data, wasUserInput) }
+    #input(data: string, wasUserInput = true): void {
+        if (this.#settings.disableStdin) return
         if (wasUserInput) {
-            if (this.settings.scrollOnUserInput && this.buffers) {
-                const b = this.buffers.active
-                if (b.viewportY !== b.baseY) this.scrollToBottom()
+            if (this.#settings.scrollOnUserInput && this.#buffers) {
+                const b = this.#buffers.active
+                if (b.viewportY !== b.baseY) this.#scrollToBottom()
             }
-            this.userInput = true
+            this.#userInput = true
         }
-        this.events.data.fire(data)
+        this.#events.data.fire(data)
     }
-    private keepViewport(change: () => void): void {
-        if (this.buffers) this.buffers.normal.keepViewport(change)
+    #keepViewport(change: () => void): void {
+        if (this.#buffers) this.#buffers.normal.keepViewport(change)
         else change()
     }
     resize(cols: number, rows: number): void {
         integers(cols, rows)
-        if (cols === this.cols && rows === this.rows) return
+        if (cols === this.#core.cols && rows === this.#core.rows) return
         cols = Math.max(cols, 2)
         rows = Math.max(rows, 1)
-        const event = { cols, rows, colsChanged: cols !== this.cols, rowsChanged: rows !== this.rows }
-        this.keepViewport(() => this.marks ? this.marks.resize(cols, rows) : this.core.resize(cols, rows))
-        this.events.resize.fire(event)
+        const event = { cols, rows, colsChanged: cols !== this.#core.cols, rowsChanged: rows !== this.#core.rows }
+        this.#keepViewport(() => this.#marks ? this.#marks.resize(cols, rows) : this.#core.resize(cols, rows))
+        this.#events.resize.fire(event)
     }
     get modes(): IModes {
         // Bits of Terminal.modes in mode.kova.
-        const m = this.core.modes
+        const m = this.#core.modes
         const on = (n: number) => !!(m & 1 << n)
         return {
             applicationCursorKeysMode: on(8), applicationKeypadMode: on(6), bracketedPasteMode: on(19),
@@ -193,87 +195,89 @@ export class Terminal implements ITerminal {
             wraparoundMode: on(2)
         }
     }
-    private marks?: Markers
+    #marks?: Markers
     get markers(): readonly IMarker[] {
-        this.checkProposedApi()
-        if (this.core.isAlternate) return []
-        return (this.marks ??= new Markers(this.core)).list
+        this.#checkProposedApi()
+        if (this.#core.isAlternate) return []
+        return (this.#marks ??= new Markers(this.#core)).list
     }
     registerMarker(offset = 0): IMarker | undefined {
-        this.checkProposedApi()
+        this.#checkProposedApi()
         integers(offset)
-        if (this.core.isAlternate) return undefined
-        const marks = this.marks ??= new Markers(this.core)
+        if (this.#core.isAlternate) return undefined
+        const marks = this.#marks ??= new Markers(this.#core)
         if (!marks.list.length) {
             marks.rebase()
-            this.watch(128, true)
+            this.#watch(128, true)
         }
         return marks.add(offset, () => {
-            if (this.marks === marks) this.watch(128, false)
+            if (this.#marks === marks) this.#watch(128, false)
         })
     }
     addMarker(offset: number): IMarker | undefined { return this.registerMarker(offset) }
-    scrollLines(amount: number): void {
+    scrollLines(amount: number): void { this.#scrollLines(amount) }
+    #scrollLines(amount: number): void {
         integers(amount)
-        const buffers = this.namespace
+        const buffers = this.#namespace
         const b = buffers.active
         const from = b.viewportY
         if (amount < 0 && !from) return
         b.scrollTo(from + amount, b === buffers.normal ? buffers.alternate : buffers.normal)
         // A pinned viewport needs RIS notifications even without marker tracking.
-        this.watch(64, buffers.normal.isPinned)
-        if (b.viewportY !== from) this.events.scroll.fire(b.viewportY)
+        this.#watch(64, buffers.normal.isPinned)
+        if (b.viewportY !== from) this.#events.scroll.fire(b.viewportY)
     }
-    scrollPages(amount: number): void { integers(amount); this.scrollLines(amount * (this.rows - 1)) }
+    scrollPages(amount: number): void { integers(amount); this.#scrollLines(amount * (this.#core.rows - 1)) }
     scrollToLine(line: number): void {
         integers(line)
-        const amount = line - this.namespace.active.viewportY
-        if (amount) this.scrollLines(amount)
+        const amount = line - this.#namespace.active.viewportY
+        if (amount) this.#scrollLines(amount)
     }
-    scrollToTop(): void { this.scrollLines(-this.namespace.active.viewportY) }
-    scrollToBottom(): void {
-        const b = this.namespace.active
-        this.scrollLines(b.baseY - b.viewportY)
+    scrollToTop(): void { this.#scrollLines(-this.#namespace.active.viewportY) }
+    scrollToBottom(): void { this.#scrollToBottom() }
+    #scrollToBottom(): void {
+        const b = this.#namespace.active
+        this.#scrollLines(b.baseY - b.viewportY)
     }
     clear(): void {
-        const b = this.namespace.active
+        const b = this.#namespace.active
         if (!b.baseY && !b.cursorY) return
-        this.core.clear()
-        this.marks?.rebase()
+        this.#core.clear()
+        this.#marks?.rebase()
         // clear leaves user scrolling enabled; the pinned line is now at or above the top.
-        this.events.scroll.fire(0)
+        this.#events.scroll.fire(0)
     }
-    private forgetBuffer(): void {
+    #forgetBuffer(): void {
         // Reset replaces the buffer. Old markers remain valid objects, but no longer track output.
-        if (this.marks) {
-            this.marks = undefined
-            this.watch(128, false)
+        if (this.#marks) {
+            this.#marks = undefined
+            this.#watch(128, false)
         }
-        if (this.mask & 64) this.watch(64, false)
-        this.buffers?.normal.unpin()
-        this.buffers?.alternate.unpin()
+        if (this.#mask & 64) this.#watch(64, false)
+        this.#buffers?.normal.unpin()
+        this.#buffers?.alternate.unpin()
     }
     reset(): void {
-        this.core.reset()
-        this.forgetBuffer()
-        this.events.scroll.fire(0)
-        if (this.buffers) this.events.buffer.fire(this.buffers.normal)
+        this.#core.reset()
+        this.#forgetBuffer()
+        this.#events.scroll.fire(0)
+        if (this.#buffers) this.#events.buffer.fire(this.#buffers.normal)
     }
-    private addons: ITerminalAddon[] = []
+    #addons: ITerminalAddon[] = []
     loadAddon(addon: ITerminalAddon): void {
         const dispose = addon.dispose
-        this.addons.push(addon)
+        this.#addons.push(addon)
         addon.dispose = () => {
-            const at = this.addons.indexOf(addon)
+            const at = this.#addons.indexOf(addon)
             if (at < 0) return
-            this.addons.splice(at, 1)
+            this.#addons.splice(at, 1)
             dispose.call(addon)
         }
         addon.activate(this)
     }
     dispose(): void {
-        this.core.dispose()
-        for (const emitter of Object.values(this.events)) emitter.dispose()
-        for (const addon of this.addons.slice().reverse()) addon.dispose()
+        this.#core.dispose()
+        for (const emitter of Object.values(this.#events)) emitter.dispose()
+        for (const addon of this.#addons.slice().reverse()) addon.dispose()
     }
 }

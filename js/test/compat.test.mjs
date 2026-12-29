@@ -79,6 +79,24 @@ for (const [name, Terminal] of Object.entries({ xterm: xterm.Terminal, local: Lo
             assert.throws(() => new Terminal(options), { name: 'RangeError', message: 'Invalid array length' })
         }
     })
+
+    test(`${name}: subclasses can use their own fields and override write`, async () => {
+        class Custom extends Terminal {
+            events = []
+            core = null
+            queue = null
+            drain = null
+            write(data) { this.events.push(data) }
+        }
+        const t = new Custom({ allowProposedApi: true })
+        t.onData(value => t.events.push(value))
+        t.input('key')
+        await new Promise(done => t.writeln('line', done))
+        assert.deepEqual(t.events, ['key'])
+        assert.equal(t.buffer.active.getLine(0).translateToString(true), 'line')
+        assert.equal(t.buffer.active.cursorY, 1)
+        assert.ok(!Object.keys(t).includes('pending'))
+    })
 }
 
 test('a rejected wasm option cannot poison subsequent configuration', () => {
