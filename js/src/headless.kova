@@ -54,6 +54,10 @@ export js fn cells(t: Term, first: usize, count: usize) List<u32> {
     return out
 }
 
+export js fn pen(t: mut Term) u32 {
+    return t.inner->raw_pen()
+}
+
 // Four numbers for each style from number `first` on: those of `kvt::Style`.
 export js fn styles(t: Term, first: usize) List<u32> {
     var out = List<u32>.new()

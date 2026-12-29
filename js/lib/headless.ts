@@ -1,3 +1,4 @@
+import { internals } from './internals.ts'
 import type { Terminal as ITerminal, ITerminalOptions, ITerminalInitOnlyOptions, IBuffer, IBufferNamespace,
     IMarker, IModes, IParser, IUnicodeHandling, ITerminalAddon } from '@xterm/headless'
 import { Buffer } from './buffer.ts'
@@ -11,6 +12,8 @@ function integers(...values: number[]): void {
 
 export class Terminal implements ITerminal {
     private core: Core
+    private internal?: ReturnType<typeof internals>
+    get _core() { return this.internal ??= internals(this.core) }
     private settings: Options
     private buffers?: IBufferNamespace
     private events = {

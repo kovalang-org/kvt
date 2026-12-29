@@ -145,6 +145,14 @@ export class Core {
     wrapped(line: number): boolean { return this.lib.wrapped(this.term, this.rawLine(line)) }
     cluster(line: number, x: number): string { return this.lib.cluster(this.term, this.rawLine(line), x) }
 
+    penOffset(): number {
+        const number = this.lib.pen(this.term)
+        this.current()
+        // Reading the pen can itself assign a new style number, without a write.
+        if (number >= this.styleCount) this.readStyles(number + 1)
+        return number * STYLE
+    }
+
     private readStyles(count: number): void {
         const read = this.lib.styles(this.term, this.styleCount)
         if (count * STYLE > this.styles.length) {

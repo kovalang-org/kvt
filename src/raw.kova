@@ -71,3 +71,8 @@ pub fn (t: Terminal).raw_continuation(line: usize) bool {
     let s: Screen = t.screen_with(line)
     return s.has_line(line) && (s.row(line -% s.head).flags & CONTINUES) != 0
 }
+
+// The style of the next character, even if nothing has been printed since SGR.
+pub fn (t: mut Terminal)->raw_pen() u32 {
+    return t->base().style()
+}
