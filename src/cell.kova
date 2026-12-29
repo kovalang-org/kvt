@@ -86,6 +86,10 @@ fn (c: Cell).style() u32 {
     return u32(c.bits >> 32)
 }
 
+fn Cell.empty(style: u32) Cell {
+    return Cell{ bits: u64(style) << 32 }
+}
+
 // An empty cell in the same style.
 fn (c: Cell).emptied() Cell {
     return Cell{ bits: (c.bits >> 32) << 32 }

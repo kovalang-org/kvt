@@ -185,7 +185,7 @@ fn (t: mut Terminal)->base() Cell {
         t.pen_number = t.styles->number(t.pen)
         t.is_pen_known = true
     }
-    return Cell{ bits: u64(t.pen_number) << 32 }
+    return Cell.empty(t.pen_number)
 }
 
 fn (t: mut Terminal)->erased() Cell {
