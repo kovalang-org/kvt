@@ -23,7 +23,7 @@ Lower is better; in brackets, how many times kvt's.
 
 - **Build** is a clean release build of the terminal core and a command that feeds it the input, not a GUI. Compile memory is the peak of its largest process.
 - **Run** is the geometric mean over the 12 inputs, with 10,000 lines of scrollback and without drawing. On the five inputs that kvt mostly skips it is 28 to 50 times faster than libghostty-vt, and 1.1 to 3.3 times on the other seven.
-- **kvt (WASM)** is the npm package in Node.js 24.14, timed from the start of the process, with `kvt`'s own character widths. Its build includes `wasm-opt` and the JavaScript bundle. It is 1.4 times faster than libghostty-vt over the 12 inputs: 3.4 times on the five that it mostly skips, but 1.3 times slower on the other seven.
+- **kvt (WASM)** is the npm package in Node.js 24.14, timed from the start of the process, with `kvt`'s own character widths. Its build includes `wasm-opt` and the JavaScript bundle. It is 1.3 times faster than libghostty-vt over the 12 inputs: 3.4 times on the five that it mostly skips, but 1.3 times slower on the other seven.
 - **A wrong screen** costs at least as much wall time as the slowest correct one. That affects cvt on one input.
 
 The wall time of each input, in milliseconds:
