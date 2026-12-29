@@ -19,6 +19,18 @@ fn (t: mut Terminal)->feed_ground(
                 return i
             }
             i = t->print_run(bytes, i)
+            // Take a following CR LF together. Plain printing means no side margins, and new_line
+            // cancels wrapping. A wrap during printing may itself have raised an event.
+            if (
+                i + 1 < bytes.len()
+                && (u16(bytes[i]) | (u16(bytes[i + 1]) << 8)) == 0x0A0D
+                && (!observe || t.pending_events == 0)
+            ) {
+                t.preceding = 0
+                t.screen.x = 0
+                t->new_line()
+                i += 2
+            }
             continue
         }
         match byte {
@@ -38,6 +50,18 @@ fn (t: mut Terminal)->feed_ground(
                 }
                 let next: usize = t->feed_control(bytes, i)
                 if next == i {
+                    // Enter a string without two single-byte steps. Its end still goes through the
+                    // parser so an observed OSC or DCS stops before the built-in action.
+                    if i + 1 < bytes.len() && (bytes[i + 1] == ']' || bytes[i + 1] == 'P') {
+                        t.parser.intermediate = 0
+                        t.preceding = 0
+                        if bytes[i + 1] == ']' {
+                            t.parser->start_text(State.Command)
+                        } else {
+                            t.parser->start_text(State.Device)
+                        }
+                        return i + 2
+                    }
                     // Else one that chooses a character set: many programs write `ESC ( B` each
                     // time they go back to the default style.
                     if i + 2 >= bytes.len() || bytes[i + 1] != '(' || (bytes[i + 2] -% '0') >= 79 {
@@ -129,7 +153,7 @@ fn (t: mut Terminal)->print_run(bytes: []u8, from: usize) usize {
 // Writes the printable ASCII that `text` starts with, as far as there are cells, and returns how
 // much that was.
 fn write_text(cells: mut []Cell, text: []u8, base: u64) usize {
-    let count: usize = text_length(text[..<min(cells.len(), text.len())])
+    let count: usize = text_length(text, cells.len())
     let from: []u8 = text[..<count]
     let to: mut []Cell = mut cells[..<count]
     var n: usize = 0
@@ -166,19 +190,22 @@ fn write_text(cells: mut []Cell, text: []u8, base: u64) usize {
     return count
 }
 
-// How many printable ASCII characters `text` starts with.
-fn text_length(text: []u8) usize {
+// Read a whole vector even when the row ends in the middle of it; stop at the edge either way.
+fn text_length(text: []u8, room: usize) usize {
     let first: u8x16 = u8x16.filled(0x20)
     let count: u8x16 = u8x16.filled(0x5F)
     var n: usize = 0
     for n + 16 <= text.len() {
         let end: ?usize = ((u8x16.load(text[n..<(n + 16)]) -% first) >= count).first()
         if end != null {
-            return n + end
+            return min(room, n + end)
         }
         n += 16
+        if n >= room {
+            return room
+        }
     }
-    for n < text.len() && (text[n] -% 0x20) < 0x5F {
+    for n < room && n < text.len() && (text[n] -% 0x20) < 0x5F {
         n += 1
     }
     return n
@@ -204,9 +231,8 @@ fn (t: mut Terminal)->feed_control(bytes: []u8, from: usize) usize {
     for i < bytes.len() {
         let byte: u8 = bytes[i]
         i += 1
-        let digit: u8 = byte -% '0'
-        if digit < 10 {
-            number = number *% 10 +% usize(digit)
+        if byte >= '0' && byte <= '9' {
+            number = number *% 10 +% usize(byte) -% usize('0')
             continue
         }
         if i - first > MAX_DIGITS || count == MAX_PARAMETERS {

@@ -261,9 +261,11 @@ fn (t: mut Terminal)->line_feed() {
     t.screen.is_wrapping = false
     let y: usize = t.screen.y
     if y + 1 == t.bottom {
-        t.pending_events |= t.watched & WATCH_SCROLL
-        if !t.on_alternate && t.top == 0 && t.screen.history == t.screen.scrollback {
-            t.pending_events |= t.watched & WATCH_MARKERS
+        if t.watched != 0 {
+            t.pending_events |= t.watched & WATCH_SCROLL
+            if !t.on_alternate && t.top == 0 && t.screen.history == t.screen.scrollback {
+                t.pending_events |= t.watched & WATCH_MARKERS
+            }
         }
         if t.top == 0 && t.is_plain {
             // `scroll_up` without what only side margins need, as most lines end here.
