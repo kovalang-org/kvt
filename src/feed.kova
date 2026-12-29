@@ -29,7 +29,10 @@ fn (t: mut Terminal)->feed_piece(bytes: []u8) {
 // bytes at once (`feed_ground`) must leave the same screen.
 fn (t: mut Terminal)->step(byte: u8) {
     if t.parser.is_in_text() {
-        t->step_text(byte)
+        let state: State = t.parser.state
+        if t.parser->read_text(byte) {
+            t->finish_text(state)
+        }
         return
     }
     if (byte >= 0x80 || t.parser.needed != 0) && t->decode(byte) {
@@ -153,30 +156,32 @@ fn (t: mut Terminal)->step_control(byte: u8) {
 }
 
 // The text of OSC ends at BEL or ESC, that of the others at ESC. The `\` that should follow the ESC
-// then does nothing.
-fn (t: mut Terminal)->step_text(byte: u8) {
+// then does nothing. True at a successful end. A host may handle the sequence before `finish_text`
+// does.
+fn (p: mut Parser)->read_text(byte: u8) bool {
     match byte {
         ESC => {
-            t->finish_text()
-            t.parser->start_escape()
+            p->start_escape()
+            return true
         }
-        0x18, 0x1A => t.parser.state = State.Ground
+        0x18, 0x1A => p.state = State.Ground
         '\x07' => {
-            if t.parser.state == State.Command {
-                t->finish_text()
-                t.parser.state = State.Ground
+            if p.state == State.Command {
+                p.state = State.Ground
+                return true
             }
         }
         0x00..='\x06', 0x08..=0x17, 0x19, 0x1C..=0x1F, 0x7F => {}
-        _ => t.parser->add_text([byte])
+        _ => p->add_text([byte])
     }
+    return false
 }
 
-fn (t: mut Terminal)->finish_text() {
+fn (t: mut Terminal)->finish_text(state: State) {
     if t.parser.is_too_long {
         return
     }
-    match t.parser.state {
+    match state {
         State.Command => t->command()
         State.Device => t->report_setting()
         _ => {}
