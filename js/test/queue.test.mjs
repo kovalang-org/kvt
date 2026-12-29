@@ -96,7 +96,10 @@ for (const failure of ['handler', 'callback', 'rejection', 'listener']) {
                 t.parser.registerCsiHandler({ final: 'm' }, () => {
                     trace.push('handler')
                     if (fail === 'handler') throw Error(fail)
-                    if (fail === 'rejection') return Promise.reject(Error(fail))
+                    if (fail === 'rejection') {
+                        Promise.resolve().then(() => {}).then(() => {}).then(() => trace.push('tick'))
+                        return Promise.reject(Error(fail))
+                    }
                     return false
                 })
                 t.onBell(() => { if (fail === 'listener') throw Error(fail) })

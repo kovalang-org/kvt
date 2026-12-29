@@ -179,7 +179,8 @@ export class Parser implements IParser {
                 }, error => {
                     clearTimeout(timer)
                     queueMicrotask(() => { throw error })
-                    return false
+                    // WriteBuffer adopts a fresh promise before resuming the fallback.
+                    return Promise.resolve(false)
                 })
             }
         }
