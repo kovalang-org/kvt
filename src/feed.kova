@@ -67,7 +67,7 @@ fn (t: mut Terminal)->step_c0(byte: u8) {
         // CAN and SUB
         0x18, 0x1A => t.parser.state = State.Ground
         '\x07' => t->note(Event.Bell)
-        '\x08' => t->back(1)
+        '\x08' => t->backspace()
         '\t' => t->tab_forward(1)
         '\n', 0x0B, 0x0C => t->new_line()
         '\r' => t->carriage_return()

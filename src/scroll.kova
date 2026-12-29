@@ -43,6 +43,27 @@ fn (t: Terminal).has_side_margins() bool {
     return t.left != 0 || t.right != t.screen.columns
 }
 
+// SU.
+fn (t: mut Terminal)->scroll_text_up(count: usize) {
+    if t.options.xterm_js {
+        t->splice(t.top, t.bottom, -i32(min(count, t.bottom - t.top)))
+    }
+    t->delete_rows(t.top, count)
+}
+
+// SD.
+fn (t: mut Terminal)->scroll_text_down(count: usize) {
+    if t.options.xterm_js {
+        let n: usize = min(count, t.bottom - t.top)
+        t->splice(t.top, t.bottom, i32(n))
+        t.screen->turn(t.top, t.bottom, t.bottom - t.top - n)
+        t.screen->blank_rows(t.top, t.top + n, Cell{ bits: 0 })
+    } else if t.parser.count <= 1 {
+        // With more numbers it is about the mouse.
+        t->scroll_down(t.top, count)
+    }
+}
+
 // SU and DL splice lines out in xterm.js; only scrolling from a line feed or a wrap sends the top
 // row to history.
 fn (t: mut Terminal)->delete_rows(top: usize, count: usize) {
@@ -124,12 +145,17 @@ fn (t: mut Terminal)->insert_columns(y: usize, x: usize, end: usize, count: usiz
     let fill: Cell = t->erased()
     let shift: usize = min(count, end - x)
     let s: mut Screen = mut t.screen
+    let first: Cell = s.cell(y, x)
     s->clear_cut(y, x, end, fill)
     s->clear_cut(y, end - shift, end, fill)
     let place: Place = s.place(y)
     s->prepare(place, end, end)
     let line: mut []Cell = mut s.pages[place.page][place.start..<(place.start + s.columns)]
     line[(x + shift)..<end] = line[x..<(end - shift)]
+    if t.options.xterm_js && x + shift < end && first.is_second_half() {
+        // xterm.js moves the half of a wide character it cut.
+        line[x + shift] = first
+    }
     s->row(y).flags &= ~WRAPPED
     s->fill(y, x, x + shift, fill)
 }
@@ -149,6 +175,9 @@ fn (t: mut Terminal)->delete_columns(y: usize, x: usize, end: usize, count: usiz
     line[x..<(end - shift)] = line[(x + shift)..<end]
     if x + shift < end && (line[end - shift - 1].bits & WIDTH) == SKIPPED {
         line[end - shift - 1] = line[end - shift - 1].emptied()
+    }
+    if t.options.xterm_js && line[x].is_second_half() {
+        line[x] = fill
     }
     s->row(y).flags &= ~WRAPPED
     s->fill(y, end - shift, end, fill)

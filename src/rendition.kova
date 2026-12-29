@@ -1,6 +1,10 @@
 // SGR: changes the style of what is printed next.
 fn (t: mut Terminal)->select_rendition() {
-    if t.parser.colons == 0 && (!t.options.xterm_js || t.parser.count == 0) {
+    if t.options.xterm_js {
+        t->select_as_xterm_js()
+        return
+    }
+    if t.parser.colons == 0 {
         if t.parser.count == 0 {
             t.pen->select(0)
         } else {
@@ -18,35 +22,54 @@ fn (t: mut Terminal)->select_rendition() {
         if code == 38 || code == 48 || code == 58 {
             let color: Color = t.parser.color(i, count)
             i = color.next
-            if color.value != 0 {
-                match code {
-                    38 => pen.fg = color.value
-                    48 => pen.bg = color.value
-                    _ => pen.line = color.value
-                }
-            }
+            pen->set_color(code, color.value)
             continue
         }
         i += 1
-        if t.options.xterm_js {
-            if code == 0 {
-                pen.attrs &= ~PROTECTED
-            }
-            if code != 6 {
-                pen->select(code)
-            }
-            if code == 59 {
-                pen.line = RGB | 0xFFFFFF
-            }
-        }
         if !t.parser.is_after_colon(i) {
-            if !t.options.xterm_js {
-                pen->select(code)
-            }
+            pen->select(code)
             continue
         }
         // Of the others only the underline takes a further number.
         if code == 4 && t.parser.parameters[i] <= 5 {
+            pen->underline_with(u32(t.parser.parameters[i]))
+        }
+        for t.parser.is_after_colon(i) {
+            i += 1
+        }
+    }
+    t->change_pen(pen)
+}
+
+// xterm.js knows no blinking by 6, takes a colour even if it isn't valid, and turns protection off
+// with 0.
+fn (t: mut Terminal)->select_as_xterm_js() {
+    var pen: Style = t.pen
+    let count: usize = min(t.parser.count, MAX_PARAMETERS)
+    if count == 0 {
+        pen->select(0)
+    }
+    var i: usize = 0
+    for i < count {
+        let code: u32 = u32(t.parser.parameters[i])
+        if code == 38 || code == 48 || code == 58 {
+            let color: Color = t.parser.js_color(i, count)
+            i = color.next
+            pen->set_color(code, color.value)
+            continue
+        }
+        i += 1
+        match code {
+            0 => {
+                pen.attrs &= ~PROTECTED
+                pen->select(0)
+            }
+            6 => {}
+            59 => pen.line = RGB | 0xFFFFFF
+            _ => pen->select(code)
+        }
+        // Of the others only the underline takes a further number.
+        if code == 4 && t.parser.is_after_colon(i) && t.parser.parameters[i] <= 5 {
             pen->underline_with(u32(t.parser.parameters[i]))
         }
         for t.parser.is_after_colon(i) {
@@ -89,14 +112,19 @@ fn (s: mut Style)->select_all(numbers: []u16) {
             }
             i += 3
         }
-        if color == 0 {
-            continue
-        }
-        match code {
-            38 => s.fg = color
-            48 => s.bg = color
-            _ => s.line = color
-        }
+        s->set_color(code, color)
+    }
+}
+
+// With `value` 0 the colour stays.
+fn (s: mut Style)->set_color(code: u32, value: u32) {
+    if value == 0 {
+        return
+    }
+    match code {
+        38 => s.fg = value
+        48 => s.bg = value
+        _ => s.line = value
     }
 }
 
@@ -146,9 +174,6 @@ struct Color {
 // The colour whose 38, 48 or 58 is parameter `i`: `38;5;n`, `38;2;r;g;b`, or with colons, where
 // `38:2:` may have a colour space before the red.
 fn (p: Parser).color(i: usize, count: usize) Color {
-    if p.xterm_js {
-        return p.js_color(i, count)
-    }
     let first: usize = i + 2
     if first > count {
         return Color{ value: 0, next: count }

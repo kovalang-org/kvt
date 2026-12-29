@@ -1,34 +1,44 @@
 // A selective erase leaves the characters DECSCA protects.
 fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
+    if t.options.xterm_js {
+        t->erase_display_as_xterm_js(part, is_selective)
+    } else {
+        t->erase_part(part, is_selective)
+    }
+}
+
+// The cursor stays past the last column.
+fn (t: mut Terminal)->erase_display_as_xterm_js(part: usize, is_selective: bool) {
+    let y: usize = t.screen.y
+    if part == 2 && t.js.scroll_on_erase {
+        var end: usize = t.screen.height
+        for end > 0 && t.screen.trimmed(end - 1) == 0 {
+            end -= 1
+        }
+        t->scroll_for_erase(end)
+        return
+    }
+    if part == 1 {
+        t.screen->row(y).flags &= ~CONTINUES
+        if t.screen.x + 1 == t.screen.columns && y + 1 < t.screen.height + t.screen.history {
+            // It counts from the oldest line here, not from the top of the screen.
+            t.screen->row(y + 1 -% t.screen.history).flags &= ~CONTINUES
+        }
+    }
+    let is_wrapping: bool = t.screen.is_wrapping
+    t->erase_part(part, is_selective)
+    t.screen.is_wrapping = is_wrapping
+}
+
+fn (t: mut Terminal)->erase_part(part: usize, is_selective: bool) {
     let y: usize = t.screen.y
     let x: usize = t.screen.x
     if (t.watched & WATCH_MARKERS) != 0 {
         match part {
             0 => t->splice(y + 1, t.screen.height, 0)
             1 => t->splice(0, y, 0)
-            2 => {
-                if !t.js.scroll_on_erase {
-                    t->splice(0, t.screen.height, 0)
-                }
-            }
+            2 => t->splice(0, t.screen.height, 0)
             _ => {}
-        }
-    }
-    if t.options.xterm_js {
-        if part == 2 && t.js.scroll_on_erase {
-            var end: usize = t.screen.height
-            for end > 0 && t.screen.trimmed(end - 1) == 0 {
-                end -= 1
-            }
-            t->scroll_for_erase(end)
-            return
-        }
-        if part == 1 {
-            t.screen->row(y).flags &= ~CONTINUES
-            if x + 1 == t.screen.columns && y + 1 < t.screen.height + t.screen.history {
-                // ED 1 also clears the wrap of buffer index y+1 (not ybase+y+1).
-                t.screen->row(y + 1 -% t.screen.history).flags &= ~CONTINUES
-            }
         }
     }
     // From the first place, or up to the last, it is the whole screen, and rows lose their double
@@ -66,35 +76,47 @@ fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
 }
 
 fn (t: mut Terminal)->erase_line(part: usize, is_selective: bool) {
-    let y: usize = t.screen.y
-    let end: usize = t.screen.columns
-    let continuation: u16 = t.screen.row(y).flags & CONTINUES
-    if t.options.xterm_js && part == 0 && t.screen.is_wrapping {
+    if t.options.xterm_js {
+        t->erase_line_as_xterm_js(part, is_selective)
+    } else {
+        t->erase_in_line(part, is_selective)
+    }
+}
+
+fn (t: mut Terminal)->erase_line_as_xterm_js(part: usize, is_selective: bool) {
+    let is_wrapping: bool = t.screen.is_wrapping
+    if part == 0 && is_wrapping {
         return
     }
+    let y: usize = t.screen.y
+    let continuation: u16 = t.screen.row(y).flags & CONTINUES
+    t->erase_in_line(part, is_selective)
+    t.screen.is_wrapping = is_wrapping
+    if part == 1 {
+        t.screen->row(y).flags |= continuation
+    }
+    if part == 2 || (part == 0 && t.screen.x == 0) {
+        t.screen->row(y).flags &= ~CONTINUES
+    }
+}
+
+fn (t: mut Terminal)->erase_in_line(part: usize, is_selective: bool) {
+    let y: usize = t.screen.y
+    let end: usize = t.screen.columns
     match part {
         0 => t->erase_columns(y, t.screen.x, end, is_selective)
         1 => t->erase_columns(y, 0, t.screen.x + 1, is_selective)
         2 => t->erase_columns(y, 0, end, is_selective)
         _ => {}
     }
-    if t.options.xterm_js {
-        if part == 1 {
-            t.screen->row(y).flags |= continuation
-        }
-        if part == 2 || (part == 0 && t.screen.x == 0) {
-            t.screen->row(y).flags &= ~CONTINUES
-        }
-    }
 }
 
 fn (t: mut Terminal)->erase_characters(count: usize) {
     let x: usize = t.screen.x
-    let continuation: u16 = t.screen.row(t.screen.y).flags & CONTINUES
-    t.screen.is_wrapping = false
+    let flags: u16 = t.screen.row(t.screen.y).flags
     t->erase_columns(t.screen.y, x, min(x + count, t.screen.columns), false)
     if t.options.xterm_js {
-        t.screen->row(t.screen.y).flags |= continuation
+        t.screen->row(t.screen.y).flags |= flags & CONTINUES
     }
 }
 
@@ -112,16 +134,12 @@ fn (t: mut Terminal)->erase_rows(from: usize, to: usize, is_selective: bool) {
             t.screen->row(y).flags |= tag
         }
     }
-    if !t.options.xterm_js {
-        t.screen.is_wrapping = false
-    }
+    t.screen.is_wrapping = false
 }
 
 fn (t: mut Terminal)->erase_columns(y: usize, from: usize, to: usize, is_selective: bool) {
     let fill: Cell = t->erased()
-    if !t.options.xterm_js {
-        t.screen.is_wrapping = false
-    }
+    t.screen.is_wrapping = false
     if !is_selective {
         t.screen->erase(y, from, to, fill)
         return

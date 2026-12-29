@@ -20,5 +20,6 @@ terminal.write('hello', () => {
 - A rejected parser handler reports the error on a microtask and continues with the next handler. The slow-handler warning does not report it a second time as an unhandled rejection.
 - The five-second warning timer is cancelled when the handler settles, so it does not keep Node running.
 - Where lines aren't wrapped again on a resize (the alternate screen, `windowsMode` and older ConPTY), making the terminal narrower cuts them: `getLine().length` is the new width, and after making it wider again the text past the edge is gone until the program draws it. xterm.js keeps that text and the old length.
+- When a resize wraps a line into more rows than `scrollback` has room for, the newest rows stay. xterm.js can put older rows of that line in their place, and with `scrollback: 0` its `baseY` can point past its last line.
 - A character whose UTF-8 bytes come in two writes is always kept. xterm.js drops it if the last byte of the first write is 0x80 and not the character's first, which hits dashes, curly quotes, `…` and CJK punctuation such as `。`.
 - `terminal.markers` holds only markers you registered. It does not expose the internal markers xterm.js creates to track OSC 8 hyperlinks.

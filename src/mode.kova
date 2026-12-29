@@ -123,6 +123,7 @@ fn (t: mut Terminal)->change_modes(is_on: bool, is_private: bool) {
         }
         t->set_mode(bit, is_on)
         if t.options.xterm_js {
+            // Both are options of the host's, which no reset changes.
             if bit == NEWLINE {
                 t.js.convert_eol = is_on
             } else if bit == CURSOR_BLINK {
@@ -274,9 +275,6 @@ fn (t: mut Terminal)->reset_margins() {
 // DECSTR.
 fn (t: mut Terminal)->reset_softly() {
     t.modes = (t.modes & ~SOFT_RESET) | ON_AFTER_RESET
-    if t.options.xterm_js {
-        t.modes &= ~((1 << 15) | (1 << 19) | SYNCHRONIZED)
-    }
     t->reset_margins()
     t.charsets = t.options.charsets()
     t->change_pen(Style{ .. })
@@ -330,10 +328,6 @@ pub fn (t: mut Terminal)->reset() {
 // The modes xterm.js doesn't know or takes otherwise; true if there is nothing left to do.
 fn (t: mut Terminal)->change_as_xterm_js(number: usize, is_on: bool, is_private: bool) bool {
     if !is_private {
-        if number == 20 {
-            // It is the host's option `convertEol`, which no reset changes.
-            t.js.convert_eol = is_on
-        }
         return false
     }
     match number {

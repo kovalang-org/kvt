@@ -109,8 +109,31 @@ fn (t: mut Terminal)->forward(count: usize) {
     t.screen.is_wrapping = false
 }
 
+// BS, which alone goes back over rows in xterm.js.
+fn (t: mut Terminal)->backspace() {
+    if (t.modes & REVERSE_WRAP) == 0 || !t.options.xterm_js {
+        t->back(1)
+        return
+    }
+    let y: usize = t.screen.y
+    if t.screen.is_wrapping {
+        t.screen.is_wrapping = false
+    } else if t.screen.x > 0 {
+        t.screen.x -= 1
+    } else if y > t.top && y < t.bottom && (t.screen.row(y).flags & CONTINUES) != 0 {
+        t.screen->row(y).flags &= ~CONTINUES
+        t.screen->move_to_row(y - 1)
+        t.screen.x = t.screen.columns - 1
+        let last: Cell = t.screen.cell(y - 1, t.screen.x)
+        if t.screen.x > 0 && last.is_empty() && last.columns() == 1 {
+            t.screen.x -= 1
+        }
+    }
+}
+
+// BS and CUB.
 fn (t: mut Terminal)->back(count: usize) {
-    if (t.modes & (REVERSE_WRAP | AUTOWRAP)) == (REVERSE_WRAP | AUTOWRAP) {
+    if (t.modes & (REVERSE_WRAP | AUTOWRAP)) == (REVERSE_WRAP | AUTOWRAP) && !t.options.xterm_js {
         t->back_over_rows(count)
         return
     }
@@ -204,6 +227,18 @@ fn (t: mut Terminal)->go_by(rows: usize, columns: usize) {
         )
     } else {
         t->go_to(t.screen.y + rows, t.screen.x + columns)
+    }
+}
+
+// HPB and VPB, which xterm.js doesn't know.
+fn (t: mut Terminal)->move_backward(last: u8, count: usize) {
+    if t.options.xterm_js {
+        return
+    }
+    if last == 'j' {
+        t->back(count)
+    } else {
+        t->up(count)
     }
 }
 

@@ -281,7 +281,7 @@ fn (s: mut Screen)->clear_cut(y: usize, from: usize, to: usize, fill: Cell) {
         return
     }
     for x in [from, to] {
-        if x != 0 && s.cell(y, x).is_second_half() {
+        if x != 0 && s.cell(y, x - 1).is_wide() {
             s->fill(y, x - 1, x + 1, fill)
         }
     }
