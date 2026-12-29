@@ -237,11 +237,14 @@ fn (t: mut Terminal)->set_side_margins() {
 fn (t: mut Terminal)->change_line_size(byte: u8) {
     if t.options.xterm_js {
         if byte == '8' {
-            // Of the pen's underline xterm.js takes only that there is one.
+            // DECALN copies the raw flags but leaves the extended attributes empty.
             var pen: Style = t.pen
             pen.attrs &= ~LINK
             pen.line = 0
             if pen.underline() != 0 || (t.pen.attrs & LINK) != 0 {
+                pen.attrs |= BARE_EXTENDED
+            }
+            if pen.underline() != 0 {
                 pen->underline_with(BARE_UNDERLINE)
             }
             let fill = Cell{ bits: (u64(t.styles->number(pen)) << 32) | u64('E') }

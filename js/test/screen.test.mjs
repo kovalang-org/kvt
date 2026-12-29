@@ -163,3 +163,7 @@ test('resize restores stops from the last tab even when the buffer narrows', asy
 
 test('shrinking the alternate buffer trims hyperlink markers above the cursor', () =>
     same(small, '\x1b[?1049h\x1b]8;;u\x07a\nb\nc\nd\ne', ['resize', 5, 3], '\nf'))
+
+test('DECALN copies an explicit underline, not the link style', async () => {
+    for (const sgr of ['', '\x1b[4m']) await same(small, `${sgr}\x1b]8;;t\x07\x1b#8`)
+})
