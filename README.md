@@ -126,6 +126,13 @@ For methodology, results per workload and reproduction steps, see [js/bench/READ
 
 ### Native
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-dark.svg">
+  <img src="https://raw.githubusercontent.com/kovalang-org/kvt/main/docs/pareto-light.svg" width="640" alt="Compile speed against run speed of terminal cores written in Kova, C, Rust, Zig, Go and Blood, relative to foot. kvt compiles 28x faster than foot and runs 13x faster. The times are in the table below.">
+</picture>
+</p>
+
 Compile is a clean release build. Run is the geometric mean of the 12 workloads, each in a new process.
 
 | Program | Language | Compile | Run |
