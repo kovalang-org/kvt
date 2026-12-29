@@ -167,3 +167,6 @@ test('shrinking the alternate buffer trims hyperlink markers above the cursor', 
 test('DECALN copies an explicit underline, not the link style', async () => {
     for (const sgr of ['', '\x1b[4m']) await same(small, `${sgr}\x1b]8;;t\x07\x1b#8`)
 })
+
+test('a mark after a dropped wide glyph widens the preceding cell without a placeholder', () =>
+    same(small, '\x1b[?7l123a가x'))

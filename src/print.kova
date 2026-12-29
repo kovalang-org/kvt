@@ -88,7 +88,13 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
     // With wrap disabled the cursor can still be one past the row. In xterm.js that is not a cut
     // through the glyph ending there, even though the next narrow character lands on its last cell.
     if !s.is_wrapping || !s.mends_with_pen {
-        s->mend(x, x + columns, base)
+        if !is_wrapped && s.mends_with_pen && x + 1 == end {
+            // A mark following a discarded wide glyph can widen the preceding cell without adding a
+            // second half. Overwriting the last cell doesn't cut it.
+            s->split(x, base)
+        } else {
+            s->mend(x, x + columns, base)
+        }
     }
     let at: Place = s.line
     s->prepare(at, x, x + columns)
