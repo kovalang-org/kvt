@@ -296,7 +296,9 @@ fn (t: mut Terminal)->feed_control(bytes: []u8, from: usize) usize {
             return i
         }
         count += 1
-        if byte == ':' && count < MAX_PARAMETERS {
+        // For xterm.js `step` reads those with colons, as it matters there which numbers are
+        // missing.
+        if byte == ':' && count < MAX_PARAMETERS && !p.xterm_js {
             colons |= u32(1) << u32(count)
         } else if byte != ';' {
             return from

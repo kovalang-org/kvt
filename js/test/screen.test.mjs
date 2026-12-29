@@ -31,6 +31,15 @@ describe('InputHandler', () => {
         }
     })
     test('save and restore cursor', () => same({ cols: 20, rows: 5 }, 'ab\r\n\x1b[31mc\x1b[s', '\x1b[4;9H\x1b[42mx', '\x1b[uy'))
+    test('underlines and links after restoring the cursor', async () => {
+        for (const seq of ['4', '4:3', '4:', '4:0', '4:9', '21', '4;58:5:9', '']) for (const link of ['', '\x1b]8;;http://a\x1b\\'])
+            for (const next of ['\x1b[59m', '\x1b[24m', '\x1b[m', '\x1b[4m', '\x1b[1m', '\x1b]8;;\x1b\\']) {
+                await same({}, `${link}\x1b[${seq}mA\x1b[?1049lB${next}C`)
+                await same({}, `${link}\x1b[${seq}mA\x1b7\x1b[mB\x1b8C${next}D`)
+                await same({}, `\x1b7${link}\x1b[${seq}mA\x1b8B${next}C`)
+            }
+    })
+    test('a mark where no character is, in insert mode', () => same({}, '9\x1b[4h\r\u0301', 'a\x1b[3G\u0301b'))
     test('ICH and DCH', async () => {
         const line = 'a'.repeat(70) + '1234567890'
         for (const final of '@P') for (const n of [0, 1, 2, 10, 100]) await same({ cols: 80, rows: 30 }, line, line, `\x1b[1;71H\x1b[${n}${final}`)

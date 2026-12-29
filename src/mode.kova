@@ -296,6 +296,7 @@ fn (t: mut Terminal)->reset_softly() {
     t.modes = (t.modes & ~SOFT_RESET) | ON_AFTER_RESET
     t->reset_margins()
     t.charsets = t.options.charsets()
+    t.extended = Style{ .. }
     t->change_pen(Style{ .. })
     t.screen.saved = SavedCursor{ .. }
     if t.options.xterm_js {

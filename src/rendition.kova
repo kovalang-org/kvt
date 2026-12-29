@@ -2,8 +2,8 @@
 fn (t: mut Terminal)->select_rendition() {
     if t.parser.count <= 1 {
         let code: u32 = u32(t.parser.number(0, 0))
-        if t.options.xterm_js && t.parser.count == 1 {
-            t.pen->select_js(code)
+        if t.options.xterm_js {
+            t->select_js(code)
         } else {
             t.pen->select(code)
         }
@@ -54,7 +54,6 @@ fn (t: mut Terminal)->select_rendition() {
 // xterm.js knows no blinking by 6, takes a colour even if it isn't valid, and turns protection off
 // with 0.
 fn (t: mut Terminal)->select_as_xterm_js() {
-    var pen: Style = t.pen
     let count: usize = min(t.parser.count, MAX_PARAMETERS)
     var i: usize = 0
     for i < count {
@@ -62,20 +61,51 @@ fn (t: mut Terminal)->select_as_xterm_js() {
         if code == 38 || code == 48 || code == 58 {
             let color: Color = t.parser.js_color(i, count)
             i = color.next
-            pen->set_color(code, color.value)
+            if code == 58 {
+                t.pen->extend(t.extended)
+            }
+            t.pen->set_color(code, color.value)
+            if code == 58 {
+                t.extended = t.pen
+            }
             continue
         }
         i += 1
-        pen->select_js(code)
+        t->select_js(code)
         // Of the others only the underline takes a further number.
-        if code == 4 && t.parser.is_after_colon(i) && t.parser.parameters[i] <= 5 {
-            pen->underline_with(u32(t.parser.parameters[i]))
+        let is_empty: bool = ((t.parser.empties >> u32(i % MAX_PARAMETERS)) & 1) != 0
+        if code == 4 && t.parser.is_after_colon(i) && !is_empty && t.parser.parameters[i] <= 5 {
+            t.pen->underline_with(u32(t.parser.parameters[i]))
+            t.extended = t.pen
         }
         for t.parser.is_after_colon(i) {
             i += 1
         }
     }
-    t->change_pen(pen)
+    t.is_pen_known = false
+    t.is_fill_known = false
+}
+
+// One number. xterm.js keeps the underline's kind and colour and the link in an object of their
+// own, which restoring the cursor leaves as it is: what changes one of them brings back the others.
+fn (t: mut Terminal)->select_js(code: u32) {
+    match code {
+        0, 4, 21, 24, 59 => {
+            t.pen->extend(t.extended)
+            t.pen->select_js(code)
+            t.extended = t.pen
+        }
+        _ => t.pen->select_js(code)
+    }
+}
+
+// Takes the underline's kind and colour and the link of `extended`.
+fn (s: mut Style)->extend(extended: Style) {
+    s.line = extended.line
+    s.attrs = (s.attrs & ~LINK) | (extended.attrs & LINK)
+    if extended.underline() != 0 {
+        s->underline_with(extended.underline())
+    }
 }
 
 // The same where no colon joins numbers, as nearly always.

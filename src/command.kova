@@ -70,10 +70,14 @@ fn (t: mut Terminal)->act_on(text: String) {
 
 fn (t: mut Terminal)->open_link(address: String) {
     var pen: Style = t.pen
+    if t.options.xterm_js {
+        pen->extend(t.extended)
+    }
     pen.attrs &= ~LINK
     if address.len() != 0 && address.len() <= MAX_LINK {
         pen.attrs |= t.styles->link(address)
     }
+    t.extended = pen
     t->change_pen(pen)
 }
 

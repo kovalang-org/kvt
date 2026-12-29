@@ -42,6 +42,8 @@ struct Parser {
     count: usize = 0,
     // Bit n: parameter n came after a colon.
     colons: u32 = 0,
+    // Bit n, where `colons` has it too: parameter n has no digit.
+    empties: u32 = 0,
     // The byte from `<` to `?` before the parameters, or 0.
     prefix: u8 = 0,
     // The byte from space to `/` before the last byte, or 0; 0xFF for several.
@@ -110,6 +112,7 @@ fn (p: mut Parser)->add_intermediate(byte: u8) {
 fn (p: mut Parser)->begin_parameter(is_after_colon: bool) {
     if is_after_colon && p.count < MAX_PARAMETERS {
         p.colons |= u32(1) << u32(p.count)
+        p.empties |= u32(1) << u32(p.count)
     }
     if p.count < PARAMETER_PLACES {
         p.count += 1
@@ -120,6 +123,9 @@ fn (p: mut Parser)->begin_parameter(is_after_colon: bool) {
 fn (p: mut Parser)->add_digit(byte: u8) {
     if p.count == 0 {
         p->begin_parameter(false)
+    }
+    if p.colons != 0 && p.count <= MAX_PARAMETERS {
+        p.empties &= ~(u32(1) << u32(p.count - 1))
     }
     let value: u32 = u32(p.parameters[p.count - 1]) * 10 + u32(byte - '0')
     if value > MAX_PARAMETER {

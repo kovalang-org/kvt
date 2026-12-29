@@ -69,7 +69,8 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
         }
         end = t.right_edge()
     }
-    if (t.modes & INSERT) != 0 {
+    // A leading mark has no width, so it moves nothing.
+    if (t.modes & INSERT) != 0 && (content & u32(LEADING_MARK)) == 0 {
         t->insert_columns(t.screen.y, t.screen.x, end, columns, t->fill_of_text())
     }
     let base: Cell = t->base()

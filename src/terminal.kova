@@ -81,6 +81,8 @@ pub struct Terminal {
     // The style of what is printed next. Its number is looked up when a character needs it;
     // `change_pen` clears `is_pen_known`.
     pen: Style = Style{ .. },
+    // With `Options.xterm_js`, the pen whose underline or link was changed last: see `select_js`.
+    extended: Style = Style{ .. },
     is_pen_known: bool = true,
     pen_number: u32 = 0,
     // The cell an erased place gets: only the background is kept.

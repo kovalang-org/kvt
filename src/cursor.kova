@@ -80,6 +80,12 @@ fn (t: mut Terminal)->restore_cursor() {
     var pen: Style = saved.pen
     if !t.options.xterm_js {
         pen.attrs = (pen.attrs & ~LINK) | (t.pen.attrs & LINK)
+    } else if pen.underline() != 0 || (pen.attrs & LINK) != 0 {
+        // Whether there is an underline is restored, the rest isn't.
+        if pen.underline() != 0 {
+            pen->underline_with(BARE_UNDERLINE)
+        }
+        pen->extend(t.extended)
     }
     t->change_pen(pen)
     t->update_plain()

@@ -70,6 +70,7 @@ fn (t: mut Terminal)->sweep_when_due() {
         sweep->renumber_history(mut t.other, most)
     }
     t->change_pen(sweep->renewed(t.pen))
+    t.extended = sweep->renewed(t.extended)
     mem::swap(mut t.styles, mut sweep.styles)
     mem::swap(mut t.clusters, mut sweep.clusters)
     t.sweep_at = max(MIN_SWEEP, 2 * t.table_bytes())
