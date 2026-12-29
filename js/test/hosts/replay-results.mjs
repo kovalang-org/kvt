@@ -13,4 +13,7 @@ const failed = actual.filter(([, status]) => status !== 'passed')
 console.log(`${actual.length - failed.length} passing, ${failed.length} failing`)
 for (const failure of failed) console.log(failure)
 assert.equal(Number(status), Number(failed.length !== 0))
-if (mode === 'candidate') assert.deepEqual(actual, results('six'))
+if (mode === 'candidate') {
+    assert.deepEqual(actual.map(([name]) => name), results('six').map(([name]) => name))
+    assert.deepEqual(failed, [])
+}

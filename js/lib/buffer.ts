@@ -44,6 +44,9 @@ export class BufferLine implements IBufferLine {
         return into
     }
 
+    // What xterm.js's private lines call it.
+    loadCell(x: number, cell: IBufferCell): IBufferCell { return this.getCell(x, cell)! }
+
     private empty(x: number, cell?: IBufferCell): Cell | undefined {
         if (x < 0 || x >= this.core.cols) return undefined
         const into = (cell as Cell | undefined) ?? new Cell()

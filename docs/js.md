@@ -18,6 +18,12 @@ Or change no code, and install this package under the old name:
 npm install @xterm/headless@npm:@kovalang/kvt-headless
 ```
 
+`pnpm add`, `yarn add` and `bun add` take the same name. Three things can get in the way:
+
+- **Workspaces.** Name each one that imports it, also those that don't list it: `-w server -w web`.
+- **New versions.** Many projects refuse packages published in the last days (`min-release-age`, `minimumReleaseAge`). npm then says that there is no version.
+- **Yarn 4** wants a version too: `@xterm/headless@npm:@kovalang/kvt-headless@6`. **Bun 1.4.0 to 1.4.3** keep the package that is there: run `bun remove @xterm/headless` first.
+
 This also serves dependencies that import `@xterm/headless`, when they resolve to that install. The major and minor version are those of the xterm.js it replaces, so `^6.0.0` accepts it; the patch number is its own. If a dependency asks for a range that this package's version is outside of, npm gives it its own copy of xterm.js, or refuses to install when the range is a peer dependency. Then add an override to your `package.json`:
 
 ```json
@@ -33,7 +39,8 @@ This also serves dependencies that import `@xterm/headless`, when they resolve t
 The most likely to be noticed come first.
 
 - **Write timing.** Writes are processed sooner: an awaited write takes microseconds, not the millisecond or more of a timer. So the callback can run before a zero-delay timer that you started before `write`, or a `setImmediate` started right after it. A timer started after `write` finds the text in the buffer, as in xterm.js. Writes use `setTimeout` alone when you replace it after import, or when a Jest, Vitest or `node:test` fake clock is detected at import. Advance the clock to run them, as with xterm.js.
-- **Private state.** `_core` has only what the serialize, unicode11 and progress addons and the programs in [test/hosts](../js/test/hosts/README.md) use. Anything else there, and `_line` or `_buffer` on lines and buffers, is `undefined`.
+- **Private state.** `_core` has what addons and programs were found to read: modes, mouse tracking, both buffers with their lines, margins, tab stops and saved cursors, the parser's state, the addresses of links and colour requests. The [list](../js/test/hosts/README.md#private-state) has the names. It can only be read. Anything else, such as `_charsetService`, and `_line` or `_buffer` on lines and buffers, is `undefined`. `getLinkData` gives a link's address without its `id`.
+- **Programs on a 6.1 beta.** This package does what 6.0.0 does. From 6.1 it only has `modes.showCursor`, and in `_core` `mouseStateService` and kitty's keyboard flags. For instance, `buffer` still needs `allowProposedApi`, and `CSI > q` gets no reply.
 - **Lines held across updates.** A line you keep follows later writes and scrolling as in xterm.js, also when its row is used again. After `reset()`, `clear()`, a resize that rewraps, or anything that moves rows within the screen (inserting or deleting lines, a reverse scroll, margins below the first row), it shows what is now at its position. In xterm.js it stays with its old text, on the screen or not. Fetch lines again after an update, as the upstream types advise. Cells are copies in both.
 - **Errors in async parser handlers.** When a handler's promise rejects, both report the error and go on with the next handler. xterm.js reports the same error a second time, as an unhandled rejection of its slow-handler warning, and keeps Node running for five seconds.
 - **Logging.** At `debug` and `trace`, an unknown OSC or DCS sequence is logged when it ends, in one piece. xterm.js logs each write's part as it comes, and cancelled sequences too.

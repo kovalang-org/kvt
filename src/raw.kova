@@ -105,7 +105,76 @@ pub fn (t: Terminal).raw_modes() u32 {
     return t.modes
 }
 
-// Zero-based, inclusive bounds as in xterm.js's buffer.
-pub fn (t: Terminal).raw_scroll_region() List<u32> {
-    return List<u32>.from([u32(t.top), u32(t.bottom - 1)])
+// For one of the screens with `Options.xterm_js`: the first and last row that scroll, the line in
+// its buffer and the column that DECSC kept, and the number of the style it kept.
+pub fn (t: mut Terminal)->raw_screen(is_alternate: bool) List<u32> {
+    let s: Screen
+    var top: usize = 0
+    var bottom: usize = t.screen.height
+    if is_alternate == t.on_alternate {
+        s = t.screen
+        top = t.top
+        bottom = t.bottom
+    } else if t.other != null {
+        s = t.other
+        // The alternate screen is new each time it is shown.
+        if !is_alternate {
+            top = t.main_top
+            bottom = t.main_bottom
+        }
+    } else {
+        return List<u32>.from([0, u32(bottom - 1), 0, 0, 0])
+    }
+    let saved: SavedCursor = s.saved
+    let x: usize = saved.x + usize(saved.is_wrapping)
+    return List<u32>.from([
+        u32(top),
+        u32(bottom - 1),
+        u32(saved.y),
+        u32(x),
+        t.styles->number(saved.pen),
+    ])
+}
+
+// The columns with a tab stop, as `raw_screen` counts screens.
+pub fn (t: Terminal).raw_tabs(is_alternate: bool) List<u32> {
+    var out = List<u32>.new()
+    let is_shown: bool = is_alternate == t.on_alternate
+    for x in 0..<t.screen.columns {
+        let is_stop: bool
+        if is_shown {
+            is_stop = t.tabs[x]
+        } else if is_alternate {
+            is_stop = x % t.js.tab_width == 0
+        } else {
+            is_stop = t.main_tabs[x]
+        }
+        if is_stop {
+            out->push(u32(x))
+        }
+    }
+    return out
+}
+
+// The address with a number that a style's `attrs` have, or "".
+pub fn (t: Terminal).raw_link(number: usize) String {
+    if number == 0 || number > t.styles.links.len() {
+        return ""
+    }
+    return t.styles.links[number - 1].clone()
+}
+
+// Where a sequence that isn't complete stands, as xterm.js's `ParserState`.
+pub fn (t: Terminal).raw_parser_state() u32 {
+    let p: Parser = t.parser
+    match p.state {
+        State.Ground => return 0
+        State.Escape => return 1 + u32(p.intermediate != 0)
+        State.Control => return 3 + u32(p.count != 0 || p.prefix != 0)
+        State.ControlEnd => return 5
+        State.ControlIgnored => return 6
+        State.Command => return 8
+        State.Device => return 13
+        _ => return 7
+    }
 }

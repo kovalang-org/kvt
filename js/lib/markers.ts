@@ -1,6 +1,7 @@
 import type { IDisposable, IMarker } from '@xterm/headless'
 import { Emitter } from './events.ts'
 import type { Core } from './core.ts'
+import type { Buffer } from './buffer.ts'
 
 let nextId = 1
 export class Marker implements IMarker {
@@ -30,13 +31,13 @@ export class Marker implements IMarker {
 export class Markers {
     readonly list: Marker[] = []
     private core: Core
-    private first: number
+    private first!: number
     private alternate: boolean
     private changed: () => void
     private trimmed: Emitter<number>
     readonly lines
     get active(): boolean { return this.list.length > 0 || this.trimmed.active }
-    constructor(core: Core, changed: () => void) {
+    constructor(core: Core, buffer: Buffer, changed: () => void) {
         this.changed = changed
         this.trimmed = new Emitter<number>(active => {
             if (active && !this.list.length) this.rebase()
@@ -44,12 +45,14 @@ export class Markers {
         })
         // Paseo tracks absolute rows from trims; VS Code corrects ConPTY markers after reprints.
         this.lines = {
+            get length() { return buffer.length },
+            get: (y: number) => buffer.getLine(y),
             onTrim: this.trimmed.event,
             onDeleteEmitter: { fire: ({ index, amount }: { index: number, amount: number }) => this.change(index, -amount) }
         }
-        this.alternate = core.isAlternate
+        this.alternate = buffer.type === 'alternate'
         this.core = core
-        this.first = core.oldest
+        this.rebase()
     }
     add(offset: number): Marker {
         if (!this.active) this.rebase()

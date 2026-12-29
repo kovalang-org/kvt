@@ -1,6 +1,6 @@
 {
   "name": "@kovalang/kvt-headless",
-  "version": "6.0.0",
+  "version": "6.0.1",
   "publishConfig": { "access": "public" },
   "description": "Drop-in replacement for @xterm/headless, 48x faster on vtebench. A terminal emulator core in WebAssembly",
   "repository": {

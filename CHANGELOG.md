@@ -1,3 +1,9 @@
+## @kovalang/kvt-headless 6.0.1
+
+- `_core` has much more of the private state that programs read of xterm.js: every mode, both buffers with their lines, tab stops and saved cursors, the mouse protocol and its reports, the parser's state, the addresses of links and colour requests. Before, a program found `undefined` there. See [what is there](js/test/hosts/README.md#private-state).
+- Programs written for the 6.1 betas find `modes.showCursor` and `_core.mouseStateService`, and can turn on kitty's keyboard flags. The rest is as in 6.0.0.
+- The [guide](docs/js.md#switching-from-xtermheadless) tells what to do with Yarn 4, Bun 1.4.0 to 1.4.3, workspaces, and projects that refuse new packages.
+
 ## @kovalang/kvt-headless 6.0.0
 
 The first release on npm of the drop-in replacement for `@xterm/headless`. Its major and minor version are those of the xterm.js whose API it has, so that it can be installed under the old name where a package asks for `^6.0.0`. See the [JavaScript guide](docs/js.md).

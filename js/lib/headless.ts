@@ -1,5 +1,5 @@
 import { debugLog } from './log.ts'
-import { internals } from './internals.ts'
+import { Internals } from './internals.ts'
 import type { Terminal as ITerminal, ITerminalOptions, ITerminalInitOnlyOptions, IBuffer, IBufferNamespace,
     IMarker, IModes, IParser, IUnicodeHandling, ITerminalAddon } from '@xterm/headless'
 import { UnicodeApi } from './unicode.ts'
@@ -57,10 +57,11 @@ let warnedSync = false
 
 export class Terminal implements ITerminal {
     #core: Core
-    #internal?: ReturnType<typeof internals>
-    get _core() {
-        return this.#internal ??= internals(this.#core, this.#events.data, this.#settings,
-            (data, limit, warn) => this.#writeSync(data, limit, warn), () => this.#activeMarks.lines)
+    #internal?: Internals
+    get _core(): Internals {
+        return this.#internal ??= new Internals(this, this.#core, this.#events, this.#settings, this.#namespace,
+            (data, limit, warn) => this.#writeSync(data, limit, warn), alternate => this.#marksOf(alternate).lines,
+            (data, wasUserInput) => this.#input(data, wasUserInput))
     }
     #settings: Options
     #publicOptions: () => Options
@@ -150,6 +151,7 @@ export class Terminal implements ITerminal {
             if (!this.#core.isAlternate && this.#altMarks) {
                 for (const marker of this.#altMarks.list.slice()) marker.dispose()
             }
+            if (this.#core.isAlternate) this.#altMarks?.rebase()
             this.#events.buffer.fire(this.#namespace.active)
         }
         if (mask & 8) this.#events.lineFeed.fire()
@@ -305,18 +307,23 @@ export class Terminal implements ITerminal {
         // Bits of Terminal.modes in mode.kova.
         const m = this.#resetModes ?? this.#core.modes
         const on = (n: number) => !!(m & 1 << n)
-        return {
+        const modes: IModes = {
             applicationCursorKeysMode: on(8), applicationKeypadMode: on(6), bracketedPasteMode: on(19),
             insertMode: on(0), mouseTrackingMode: on(22) ? 'x10' : on(11) ? 'vt200' : on(13) ? 'drag' : on(14) ? 'any' : 'none',
             originMode: on(3), reverseWraparoundMode: on(4), sendFocusMode: on(15), synchronizedOutputMode: on(20),
             wraparoundMode: on(2)
         }
+        // Of xterm.js 6.1, whose SerializeAddon hides the cursor where this is missing. Not listed, as 6.0 has no such mode.
+        return Object.defineProperty(modes, 'showCursor', { value: on(7) })
     }
     #links?: Links
     #altMarks?: Markers
     #marks?: Markers
-    get #activeMarks() {
-        return this.#core.isAlternate ? this.#altMarks ??= new Markers(this.#core, () => this.#watchMarkers()) : this.#marks ??= new Markers(this.#core, () => this.#watchMarkers())
+    get #activeMarks() { return this.#marksOf(this.#core.isAlternate) }
+    #marksOf(alternate: boolean): Markers {
+        const { normal, alternate: other } = this.#namespace
+        return alternate ? this.#altMarks ??= new Markers(this.#core, other, () => this.#watchMarkers())
+            : this.#marks ??= new Markers(this.#core, normal, () => this.#watchMarkers())
     }
     get markers(): readonly IMarker[] {
         this.#checkProposedApi()

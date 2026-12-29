@@ -86,6 +86,13 @@ export class Parser implements IParser {
     registerOscHandler(id: number, callback: (data: string) => Result): IDisposable {
         return this.register(OSC, id, (_, data) => callback(data))
     }
+    // Called where xterm.js's own handler would be: after all others, unless one of them returned true.
+    observeOsc(id: number, callback: (data: string) => void): IDisposable {
+        return this.register(OSC, id, (_, data) => {
+            callback(data)
+            return false
+        }, true)
+    }
 
     addCsiHandler = this.registerCsiHandler
     addDcsHandler = this.registerDcsHandler
@@ -102,7 +109,7 @@ export class Parser implements IParser {
         } }
     }
 
-    private register(kind: number, id: number, callback: Handler): IDisposable {
+    private register(kind: number, id: number, callback: Handler, last = false): IDisposable {
         const long = kind === OSC && id > 0xffffffff
         if (!long && id !== (id >>> 0)) return { dispose() {} }
         const key = long ? -id : kind * 0x100000000 + id
@@ -123,7 +130,8 @@ export class Parser implements IParser {
         }
         if (!list) this.handlers.set(key, list = [])
         if (!list.length) this.watched++
-        list.push(callback)
+        if (last) list.unshift(callback)
+        else list.push(callback)
         return { dispose: () => {
             const at = list.indexOf(callback)
             if (at === -1) return

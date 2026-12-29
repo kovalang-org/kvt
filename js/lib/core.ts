@@ -4,7 +4,7 @@
 // counts the terminal's changes: whatever knows a place there compares it, and asks again. A line keeps its number here
 // while it is kept: it is not a place in the buffer.
 import { windowFlags, type Options } from './options.ts'
-import { emptyExtended } from './cell.ts'
+import { Cell, emptyExtended } from './cell.ts'
 import { InputText, payloadText } from './text.ts'
 import { Parser } from './parser.ts'
 import { instantiate, type Input, type Term, type Library } from '#kvt'
@@ -282,10 +282,23 @@ export class Core {
         return String.fromCodePoint(...this.lib.cluster(this.term, this.rawLine(line), x))
     }
 
-    scrollRegion(): Uint32Array { return this.lib.scroll_region(this.term) }
+    // Of the normal or alternate screen: see `raw_screen` in ../../src/raw.kova.
+    screen(alternate: boolean): Uint32Array { return this.lib.screen(this.term, alternate) }
+    tabs(alternate: boolean): Uint32Array { return this.lib.tabs(this.term, alternate) }
+    link(id: number): string { return payloadText(this.lib.link(this.term, id)) }
+    get parserState(): number { return this.lib.parser_state(this.term) }
+    get keyboardFlags(): number { return this.lib.keyboard_flags(this.term) }
 
-    penOffset(): number {
-        const number = this.lib.pen(this.term)
+    // The style of the next character, or of the cursor that a screen keeps.
+    pen(number = this.lib.pen(this.term)): Cell {
+        const at = this.styleOffset(number)
+        const cell = new Cell()
+        cell.fg = this.styles[at]
+        cell.bg = this.styles[at + 1]
+        cell.extended = this.extended[at / STYLE]
+        return cell
+    }
+    private styleOffset(number: number): number {
         this.current()
         // Reading the pen can itself assign a new style number, without a write.
         if (number >= this.styleCount) this.readStyles(number + 1)

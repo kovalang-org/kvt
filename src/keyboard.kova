@@ -1,6 +1,10 @@
 // What a program asked for about the keys, past the modes: the flags of kitty's keyboard protocol
 // (https://sw.kovidgoyal.net/kitty/keyboard-protocol/), and xterm's modifyOtherKeys.
 
+// The bit of `ScreenOptions.window_flags`, past those of the window's own sequences, for kitty's
+// flags with `Options.xterm_js`.
+const KITTY_KEYBOARD: usize = 25
+
 // Pushing onto a full stack of flags loses the oldest: it holds 12.
 const KEYBOARD_STACK: u64 = (1 << 60) - 1
 
@@ -18,7 +22,11 @@ pub fn (t: Terminal).other_keys() u8 {
 // The CSI sequences about the keys: `u` with a prefix for kitty's flags, `m` and `n` for XTMODKEYS,
 // of which only modifyOtherKeys, number 4, is here.
 fn (t: mut Terminal)->keyboard_control(last: u8) {
-    if t.options.xterm_js || t.parser.intermediate != 0 {
+    if t.parser.intermediate != 0 {
+        return
+    }
+    // xterm.js 6.0.0 has neither. 6.1 has kitty's, where the host turns it on.
+    if t.options.xterm_js && (last != 'u' || !t.js.allows_window(KITTY_KEYBOARD)) {
         return
     }
     let first: usize = t.parser.number(0, 0)

@@ -108,8 +108,25 @@ export js fn look_at_lines(t: mut Term, first: usize) {
     t.inner->read()->raw_lines(first, mut t.seen[STATE..])
 }
 
-export js fn scroll_region(t: mut Term) List<u32> {
-    return t.inner->read().raw_scroll_region()
+export js fn screen(t: mut Term, is_alternate: bool) List<u32> {
+    return t.inner->read()->raw_screen(is_alternate)
+}
+
+export js fn tabs(t: mut Term, is_alternate: bool) List<u32> {
+    return t.inner->read().raw_tabs(is_alternate)
+}
+
+export js fn link(t: mut Term, number: usize) List<u8> {
+    let address: String = t.inner->read().raw_link(number)
+    return List<u8>.from(address.bytes())
+}
+
+export js fn parser_state(t: mut Term) u32 {
+    return t.inner->read().raw_parser_state()
+}
+
+export js fn keyboard_flags(t: mut Term) u32 {
+    return u32(t.inner->read().keyboard_flags())
 }
 
 export js fn pen(t: mut Term) u32 {

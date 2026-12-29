@@ -15,7 +15,8 @@ console.log(`${actual.passed.length} passing, ${actual.pending.length} pending, 
 for (const [title, message] of actual.failed) console.log(title, message)
 assert.equal(Number(status), actual.failed.length)
 assert.equal(actual.passed.length + actual.pending.length + actual.failed.length, 143)
-if (mode === 'candidate') assert.deepEqual(actual, results('six'))
+// `modes.showCursor` of 6.1, which this package has too, is what the replay test needs.
+if (mode === 'candidate') assert.deepEqual(actual, results('pinned'))
 else {
     assert.equal(actual.failed.length, mode === 'pinned' ? 0 : 1)
     if (mode === 'six') {

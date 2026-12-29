@@ -309,6 +309,10 @@ fn (t: mut Terminal)->reset_softly() {
     if t.options.xterm_js {
         t.cursor_shape = 0
         t.screen.saved.y = t.screen.history
+        t.screen.keyboard = 0
+        if t.other != null {
+            t.other.keyboard = 0
+        }
         // xterm.js also turns off focus reports, bracketed paste and synchronized output.
         t.modes &= MOUSE | MOUSE_FORMAT | CURSOR_BLINK | WHEEL_KEYS | ON_AFTER_RESET
         t->set_mode(NEWLINE, t.js.convert_eol)

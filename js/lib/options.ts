@@ -1,7 +1,8 @@
 // Defaults and validation adapted from xterm.js, Copyright (c) 2019 The xterm.js authors. MIT.
 import type { ITerminalOptions, ITerminalInitOnlyOptions } from '@xterm/headless'
 
-export type Options = Required<ITerminalOptions & ITerminalInitOnlyOptions> & { scrollOnUserInput: boolean, termName: string }
+export type Options = Required<ITerminalOptions & ITerminalInitOnlyOptions> & { scrollOnUserInput: boolean, termName: string,
+    vtExtensions?: { kittyKeyboard?: boolean } }
 const defaults: Record<string, unknown> = {
     cols: 80,
     rows: 24,
@@ -157,5 +158,7 @@ const windows: (keyof Options['windowOptions'] | null)[] = [
     'getIconTitle', 'getWinTitle', 'pushTitle', 'popTitle', 'setWinLines'
 ]
 export function windowFlags(o: Options): number {
-    return windows.reduce((flags, key, n) => key && o.windowOptions?.[key] ? flags | 1 << n : flags, 0)
+    // `KITTY_KEYBOARD` of keyboard.kova: an option of xterm.js 6.1, which its hosts set in rawOptions.
+    return windows.reduce((flags, key, n) => key && o.windowOptions?.[key] ? flags | 1 << n : flags,
+        o.vtExtensions?.kittyKeyboard ? 1 << 25 : 0)
 }

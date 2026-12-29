@@ -15,7 +15,7 @@ An npm package with the public API of `@xterm/headless` 6.0.0 (`dist/headless.d.
 - A call that makes the wasm's memory larger empties the view of it, and `tools/module.mjs` gives `Core.memory` a new one. Read `core.memory` anew after a call. It is signed, since numbers from 2**31 on are slow in all engines.
 - Lines have kvt's numbers inside `lib/`, which a line keeps while it is kept. Places in the buffer, which shift as lines go, are only for the API.
 - A cell has the bits of `../src/cell.kova`: `content` in `lib/cell.ts` turns the lower half into xterm.js's, and the upper half is the number of its style. The columns from a line's count of cells on are empty, whatever lies there. `Core.styles` has xterm.js's `fg` and `bg` for each style. Styles are only added until `raw_sweeps` changes; then all are read again.
-- `Cell` has the fields of xterm.js's `CellData`, since addons read them.
+- `Cell` has the fields of xterm.js's `CellData`, since addons read them. `lib/internals.ts` is `_core`: the private state that programs read, under xterm.js's names.
 
 ## Rules
 
