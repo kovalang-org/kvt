@@ -25,12 +25,24 @@ export function content(kvt: number): number {
 export const emptyExtended = { ext: 0, urlId: 0, underlineStyle: 0, underlineColor: 0, underlineVariantOffset: 0 }
 
 export class Cell implements IBufferCell {
-    content = 0
     fg = 0
     bg = 0
     extended = emptyExtended
+    content = 0
     combinedData = ''
 
+    isCombined(): number { return this.content & COMBINED }
+    getAsCharData(): [number, string, number, number] {
+        return [this.fg, this.getChars(), this.getWidth(), this.getCode()]
+    }
+    setFromCharData([fg, text, width]: [number, string, number, number]): void {
+        this.fg = fg
+        this.bg = 0
+        const code = text.codePointAt(0) ?? 0
+        const combined = text.length > (code > 0xffff ? 2 : 1)
+        if (combined) this.combinedData = text
+        this.content = width << WIDTH_SHIFT | (combined ? COMBINED : code)
+    }
     getWidth(): number { return this.content >> WIDTH_SHIFT }
     getChars(): string {
         if (this.content & COMBINED) return this.combinedData

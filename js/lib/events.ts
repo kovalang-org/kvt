@@ -1,4 +1,4 @@
-import type { IEvent } from '@xterm/headless'
+import type { IDisposable, IEvent } from '@xterm/headless'
 
 type Subscription<T> = { listener: (value: T) => void }
 
@@ -9,10 +9,10 @@ export class Emitter<T> {
     private delivery?: { next: number, end: number, value: T }
     constructor(change?: (active: boolean) => void) { this.change = change }
     get active(): boolean { return !!this.listeners?.length }
-    readonly event: IEvent<T> = (listener) => {
-        const entry = { listener }
+    readonly event: IEvent<T> = (listener, context?: unknown, store?: IDisposable[] | { add(d: IDisposable): void }) => {
+        const entry = { listener: context ? listener.bind(context) : listener }
         if (!this.disposed && (this.listeners ??= []).push(entry) === 1) this.change?.(true)
-        return { dispose: () => {
+        const subscription = { dispose: () => {
             const list = this.listeners
             if (!list) return
             const at = list.indexOf(entry)
@@ -28,6 +28,9 @@ export class Emitter<T> {
                 this.change?.(false)
             }
         } }
+        if (Array.isArray(store)) store.push(subscription)
+        else store?.add(subscription)
+        return subscription
     }
     fire(value: T): void {
         const list = this.listeners

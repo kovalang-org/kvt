@@ -53,3 +53,13 @@ export class Unicode implements IUnicodeHandling {
         return width
     }
 }
+
+// Each access returns a new facade over the same width service.
+export class UnicodeApi implements IUnicodeHandling {
+    private _core: Core
+    constructor(core: Core) { this._core = core }
+    register(provider: IUnicodeVersionProvider): void { this._core.unicode.register(provider) }
+    get versions(): string[] { return this._core.unicode.versions }
+    get activeVersion(): string { return this._core.unicode.activeVersion }
+    set activeVersion(version: string) { this._core.unicode.activeVersion = version }
+}

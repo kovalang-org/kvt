@@ -2,6 +2,7 @@ import { debugLog } from './log.ts'
 import { internals } from './internals.ts'
 import type { Terminal as ITerminal, ITerminalOptions, ITerminalInitOnlyOptions, IBuffer, IBufferNamespace,
     IMarker, IModes, IParser, IUnicodeHandling, ITerminalAddon } from '@xterm/headless'
+import { UnicodeApi } from './unicode.ts'
 import { Buffer } from './buffer.ts'
 import { Core } from './core.ts'
 import { Markers } from './markers.ts'
@@ -123,13 +124,16 @@ export class Terminal implements ITerminal {
     get cols(): number { return this.#core.cols }
     get rows(): number { return this.#core.rows }
     get options(): Options { return this.#publicOptions() }
-    set options(value: ITerminalOptions) { Object.assign(this.#publicOptions(), value) }
+    set options(value: ITerminalOptions) {
+        const options = this.#publicOptions() as Record<string, unknown>
+        for (const key in value) options[key] = value[key as keyof ITerminalOptions]
+    }
 
     #checkProposedApi(): void {
         if (!this.#settings.allowProposedApi) throw new Error('You must set the allowProposedApi option to true to use proposed API')
     }
     get parser(): IParser { this.#checkProposedApi(); return this.#core.parser }
-    get unicode(): IUnicodeHandling { this.#checkProposedApi(); return this.#core.unicode }
+    get unicode(): IUnicodeHandling { this.#checkProposedApi(); return new UnicodeApi(this.#core) }
     get buffer(): IBufferNamespace {
         this.#checkProposedApi()
         return this.#namespace

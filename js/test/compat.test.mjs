@@ -194,3 +194,25 @@ test('a rejected wasm option cannot poison subsequent configuration', () => {
     t.options.convertEol = true
     assert.equal(t.options.convertEol, true)
 })
+
+test('option descriptors, facade identity, listener context and cell data match headless', () => {
+    function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true })
+        const descriptors = Object.entries(Object.getOwnPropertyDescriptors(t.options)).map(([key, d]) =>
+            [key, t.options[key], d.enumerable, d.configurable, typeof d.get, typeof d.set])
+        t.options = Object.create({ cursorBlink: true })
+        const values = [], subscriptions = []
+        t.onData(function (s) { this.push(s) }, values, subscriptions)
+        t.input('a')
+        subscriptions[0].dispose()
+        t.input('b')
+        const cell = t.buffer.active.getNullCell()
+        const cells = ['', 'x', '🙂', 'x\u0301'].map(s => {
+            cell.setFromCharData([3, s, 1, 0])
+            return [cell.isCombined(), cell.getAsCharData()]
+        })
+        return [descriptors, t.options.cursorBlink, t.unicode === t.unicode, t.buffer === t.buffer,
+            t.parser === t.parser, values, Object.keys(cell), cells]
+    }
+    assert.deepEqual(probe(Local), probe(xterm.Terminal))
+})
