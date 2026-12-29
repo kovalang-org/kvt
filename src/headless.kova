@@ -52,3 +52,12 @@ fn (t: mut Terminal)->infer_wrap() {
         }
     }
 }
+
+fn (s: Screen).trimmed(y: usize) usize {
+    let cells: []Cell = s.cells(y)
+    var end: usize = cells.len()
+    for end > 0 && cells[end - 1].is_empty() && !cells[end - 1].is_second_half() {
+        end -= 1
+    }
+    return end
+}

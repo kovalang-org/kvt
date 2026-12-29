@@ -43,7 +43,22 @@ fn (t: Terminal).has_side_margins() bool {
     return t.left != 0 || t.right != t.screen.columns
 }
 
+// SU and DL splice lines out in xterm.js; only scrolling from a line feed or a wrap sends the top
+// row to history.
+fn (t: mut Terminal)->delete_rows(top: usize, count: usize) {
+    if t.options.xterm_js && top == 0 {
+        let n: usize = min(count, t.bottom)
+        t.screen->turn(0, t.bottom, n)
+        t.screen->blank_rows(t.bottom - n, t.bottom, t->erased())
+    } else {
+        t->scroll_up(top, count)
+    }
+}
+
 fn (t: mut Terminal)->insert_lines(count: usize) {
+    if t.options.xterm_js {
+        t.screen.is_wrapping = false
+    }
     if t.is_in_region() {
         t->splice(t.screen.y, t.bottom, i32(min(count, t.bottom - t.screen.y)))
         t->scroll_down(t.screen.y, count)
@@ -52,9 +67,12 @@ fn (t: mut Terminal)->insert_lines(count: usize) {
 }
 
 fn (t: mut Terminal)->delete_lines(count: usize) {
+    if t.options.xterm_js {
+        t.screen.is_wrapping = false
+    }
     if t.is_in_region() {
         t->splice(t.screen.y, t.bottom, -i32(min(count, t.bottom - t.screen.y)))
-        t->scroll_up(t.screen.y, count)
+        t->delete_rows(t.screen.y, count)
         t->carriage_return()
     }
 }
@@ -78,14 +96,24 @@ fn (t: mut Terminal)->shift_region(x: usize, count: usize, is_insertion: bool) {
     if !t.is_in_region() {
         return
     }
+    var from: usize = x
+    if t.options.xterm_js && t.screen.is_wrapping {
+        // xterm.js takes the column past the edge modulo the width.
+        from = 0
+    }
     for y in t.top..<t.bottom {
         if is_insertion {
-            t->insert_columns(y, x, t.right, count)
+            t->insert_columns(y, from, t.right, count)
         } else {
-            t->delete_columns(y, x, t.right, count)
+            t->delete_columns(y, from, t.right, count)
+        }
+        if t.options.xterm_js {
+            t.screen->row(y).flags &= ~CONTINUES
         }
     }
-    t.screen.is_wrapping = false
+    if !t.options.xterm_js {
+        t.screen.is_wrapping = false
+    }
 }
 
 // Moves the columns from `x` up to `end` to the right.

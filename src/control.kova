@@ -36,10 +36,20 @@ fn (t: mut Terminal)->plain_control(last: u8) {
     let count: usize = max(first, 1)
     match last {
         '@' => t->insert_characters(count)
-        'A', 'k' => t->up(count)
+        'A' => t->up(count)
+        'k' => {
+            if !t.options.xterm_js {
+                t->up(count)
+            }
+        }
         'B' => t->down(count)
         'C' => t->forward(count)
-        'D', 'j' => t->back(count)
+        'D' => t->back(count)
+        'j' => {
+            if !t.options.xterm_js {
+                t->back(count)
+            }
+        }
         'E' => {
             t->down(count)
             t->carriage_return()
@@ -61,10 +71,20 @@ fn (t: mut Terminal)->plain_control(last: u8) {
         'L' => t->insert_lines(count)
         'M' => t->delete_lines(count)
         'P' => t->delete_characters(count)
-        'S' => t->scroll_up(t.top, count)
+        'S' => {
+            if t.options.xterm_js {
+                t->splice(t.top, t.bottom, -i32(min(count, t.bottom - t.top)))
+            }
+            t->delete_rows(t.top, count)
+        }
         'T' => {
             // With more numbers it is about the mouse.
-            if t.parser.count <= 1 {
+            if t.options.xterm_js {
+                let n: usize = min(count, t.bottom - t.top)
+                t->splice(t.top, t.bottom, i32(n))
+                t.screen->turn(t.top, t.bottom, t.bottom - t.top - n)
+                t.screen->blank_rows(t.top, t.top + n, Cell{ bits: 0 })
+            } else if t.parser.count <= 1 {
                 t->scroll_down(t.top, count)
             }
         }

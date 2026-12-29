@@ -207,6 +207,14 @@ fn (t: mut Terminal)->set_side_margins() {
 
 // The escape sequences with `#`: the size of the row's characters, and DECALN.
 fn (t: mut Terminal)->change_line_size(byte: u8) {
+    if t.options.xterm_js {
+        if byte == '8' {
+            let fill = Cell{ bits: t->base().bits | u64('E') }
+            t.screen->blank_rows(0, t.screen.height, fill)
+            t->go_to(0, 0)
+        }
+        return
+    }
     let size: u16
     match byte {
         '3' => size = DOUBLE_TOP
@@ -257,6 +265,10 @@ fn (t: mut Terminal)->reset_softly() {
     t.charsets = Charsets{ .. }
     t->change_pen(Style{ .. })
     t.screen.saved = SavedCursor{ .. }
+    if t.options.xterm_js {
+        t.screen.saved.y = t.screen.history
+        t->set_mode(NEWLINE, t.js.convert_eol)
+    }
     t.key_level = 0
     t->update_plain()
 }
@@ -276,7 +288,9 @@ pub fn (t: mut Terminal)->reset() {
     t.modes = t.options.modes_after_reset()
     t.screen.keyboard = 0
     t.has_double_rows = false
-    t->erase_display(2, false)
+    // Not by `erase_display`, which scrolls instead with `scroll_on_erase`.
+    t->erase_rows(0, t.screen.height, false)
+    t.screen.cleared = min(t.screen.cleared, t.screen.head)
     t->erase_display(3, false)
     t.screen->move_to(0, 0)
     t->reset_tabs()

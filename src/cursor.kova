@@ -54,10 +54,21 @@ fn (t: mut Terminal)->save_cursor() {
         pen: t.pen,
         charsets: t.charsets,
     }
+    if t.options.xterm_js {
+        t.screen.saved.y += t.screen.history
+    }
 }
 
 fn (t: mut Terminal)->restore_cursor() {
-    let saved: SavedCursor = t.screen.saved
+    var saved: SavedCursor = t.screen.saved
+    if t.options.xterm_js {
+        saved.y = min(saved.y - min(saved.y, t.screen.history), t.screen.height - 1)
+        saved.is_wrapping = false
+        saved.has_origin = (t.modes & ORIGIN) != 0
+        if saved.has_origin {
+            saved.y = max(t.top, min(saved.y, t.bottom - 1))
+        }
+    }
     t.screen->move_to(saved.y, saved.x)
     t.screen.is_wrapping = saved.is_wrapping
     t->set_mode(ORIGIN, saved.has_origin)
@@ -204,6 +215,9 @@ fn (t: mut Terminal)->tab_forward(count: usize) {
 }
 
 fn (t: mut Terminal)->tab_back(count: usize) {
+    if t.options.xterm_js && t.screen.is_wrapping {
+        return
+    }
     var left: usize = count
     for left > 0 && t.screen.x > 0 {
         t.screen.x -= 1
@@ -227,6 +241,9 @@ fn (t: mut Terminal)->clear_tabs(which: usize) {
 // LF, VT and FF.
 fn (t: mut Terminal)->new_line() {
     t.pending_events |= t.watched & WATCH_FEED
+    if t.options.xterm_js && t.screen.y + 1 < t.screen.height && t.screen.y + 1 != t.bottom {
+        t.screen->row(t.screen.y + 1).flags &= ~CONTINUES
+    }
     t->line_feed()
     if t.js.infer_wrap {
         t->infer_wrap()
