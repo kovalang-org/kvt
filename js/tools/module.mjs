@@ -20,6 +20,10 @@ export function syncModule(folder, bytes) {
     cut('// The compiled module, for all that this page', '// One program: a module')
     swap('static async start()', 'static start()')
     swap('await WebAssembly.instantiate(await $compile(), {', 'new WebAssembly.Instance($compile(), {')
+    // Seeds of hash tables only. Node before 19 has no global `crypto`, and a bundler must not see an import of it.
+    swap('crypto.getRandomValues($.view(Uint8Array, at, count));', `const bytes = $.view(Uint8Array, at, count);
+            if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+            else for (let i = 0; i < count; i++) bytes[i] = Math.random() * 256;`)
     // End the instance with the original error. The caller invalidates its cached reads and
     // cancels pending writes here, even when the failed call was not a write.
     swap('console.error(said);', '')

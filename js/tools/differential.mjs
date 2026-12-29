@@ -15,7 +15,7 @@ const timer = globalThis.setTimeout
 globalThis.setTimeout = Object.assign((...args) => timer(...args), timer)
 // Both also pause between queued writes, and fire onWriteParsed, once 12 ms have passed. A pause of
 // the machine would then show in one of them alone, so for both no time passes.
-performance.now = () => 0
+Object.defineProperty(performance, 'now', { value: () => 0, configurable: true, writable: true })
 
 const cellMethods = `getChars getWidth getCode getFgColorMode getBgColorMode getFgColor getBgColor
     isFgRGB isBgRGB isFgPalette isBgPalette isFgDefault isBgDefault isAttributeDefault
