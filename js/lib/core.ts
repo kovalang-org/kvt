@@ -39,7 +39,11 @@ export class Core {
         this.term = this.lib.open(cols, rows, scrollback)
     }
 
-    feed(data: string | Uint8Array): void {
+    // Flush pending events before control passes to a registered parser handler.
+    beforeHandler?: () => void
+
+    // A promise holds the write queue at this input until all its handlers have finished.
+    feed(data: string | Uint8Array): void | Promise<void> {
         if (typeof data === 'string') this.lib.feed_text(this.term, data)
         else this.lib.feed(this.term, data)
         this.changed()
