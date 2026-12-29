@@ -12,6 +12,23 @@ function integers(...values: number[]): void {
     for (const v of values) if (isNaN(v) || v % 1 !== 0) throw new Error('This API only accepts integers')
 }
 
+// Yield to I/O between slices without a timer's minimum delay. A replaced timer
+// belongs to the caller's clock, including when only setTimeout is mocked.
+const initialTimer = globalThis.setTimeout
+function schedule(run: () => void): void {
+    if (setTimeout !== initialTimer || 'clock' in setTimeout || '_isMockFunction' in setTimeout) setTimeout(run)
+    else if (typeof setImmediate === 'function') setImmediate(run)
+    else if (typeof MessageChannel === 'function') {
+        const { port1, port2 } = new MessageChannel()
+        port1.onmessage = () => {
+            port1.close()
+            port2.close()
+            run()
+        }
+        port2.postMessage(null)
+    } else setTimeout(run)
+}
+
 let warnedSync = false
 
 export class Terminal implements ITerminal {
@@ -137,12 +154,13 @@ export class Terminal implements ITerminal {
         if (this.#userInput) {
             this.#userInput = false
             this.#drain()
-        } else setTimeout(() => this.#drain())
+        } else schedule(this.#run)
     }
     writeln(data: string | Uint8Array, done?: () => void): void {
         this.#write(data)
         this.#write('\r\n', done)
     }
+    #run = () => this.#drain()
     #draining = false
     #syncCalls = 0
     #writeSync(data: string | Uint8Array, limit?: number): void {
@@ -179,7 +197,7 @@ export class Terminal implements ITerminal {
                 waiting.then(result => {
                     if (this.#core.failure) return
                     if (performance.now() - start >= 12) {
-                        setTimeout(() => this.#drain(count - 1, undefined, result))
+                        schedule(() => this.#drain(count - 1, undefined, result))
                     } else this.#drain(count - 1, start, result)
                 }).catch(error => {
                     if (error !== this.#core.failure) throw error
@@ -194,11 +212,11 @@ export class Terminal implements ITerminal {
                 (this.#core.cursorX !== this.#startX || this.#core.cursorY !== this.#startY)) this.#events.cursorMove.fire()
             done?.()
             this.#pending -= data.length
-            if (performance.now() - start >= 12) break
+            if (count < this.#queue.length && performance.now() - start >= 12) break
         }
         if (count < this.#queue.length) {
             this.#queue = this.#queue.slice(count)
-            setTimeout(() => this.#drain())
+            schedule(this.#run)
         } else this.#queue.length = 0
         this.#draining = false
         this.#syncCalls = 0

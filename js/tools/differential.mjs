@@ -112,12 +112,13 @@ function snapshot(term, props) {
 // callback. Associate just that timer with the pending write, not the harness.
 const writing = new AsyncLocalStorage()
 const noCallback = 'no callback'
-function write(term, method, args) {
+function write(term, method, args, called) {
     return new Promise((resolve, reject) => {
         const pending = { reject, write: true }
         // After dispose() a callback may never come.
         const late = setTimeout(reject, 3000, noCallback)
         writing.run(pending, () => term[method](...args, () => {
+            called?.()
             clearTimeout(late)
             pending.reject = undefined
             resolve()
@@ -207,7 +208,7 @@ function observe(term, listen, snapshotProps, options) {
             try {
                 // xterm.js throws the error of an event listener of its own again from a timer.
                 const pending = { reject(error) { log.push(['throws', `later: ${String(error).split('\n')[0]}`]) } }
-                await writing.run(pending, () => this.call(op))
+                return await writing.run(pending, () => this.call(op))
             } catch (error) {
                 log.push(['throws', String(error)])
             }
@@ -241,6 +242,14 @@ function observe(term, listen, snapshotProps, options) {
                 case 'off': tagged[args[0]]?.off(); break
                 case 'hook': hook(...args); break
                 case 'unhook': handlers[args[0]]?.disposable.dispose(); break
+                case 'timerRace': {
+                    const order = []
+                    const timer = wait().then(() => order.push('timer'))
+                    const callback = write(term, 'write', [''], () => order.push('callback'))
+                    order.push('returned')
+                    await Promise.all([timer, callback])
+                    return order.join(' ')
+                }
                 case 'settle':
                     // Done once nothing has happened for some turns of the timers.
                     for (let still = 0; still < 6; still++) {
@@ -310,6 +319,11 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
         for (const [index, op] of ops.entries()) {
             if (Array.isArray(op) && op[0] in xterm.Terminal.prototype && !available(op[0])) continue
             const [left, right] = await Promise.allSettled([a.apply(reference[index]), b.apply(op)])
+            if (op[0] === 'timerRace') {
+                check('callback', 'returned timer callback', left.value)
+                if (right.value === 'returned callback timer') accept('write before timer')
+                else check('callback', left.value, right.value)
+            }
             const silent = [left, right].filter(result => result.reason === noCallback).length
             if (silent === 1) check('callback', left.reason, right.reason)
             if (right.status === 'rejected' && silent !== 2) return { key: 'kvt crashes', actual: String(right.reason) }
@@ -562,7 +576,7 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        const intended = { uncut: 0, 'link markers': 0, 'cursor past edge': 0, 'fractional scrollback': 0, 'after dispose': 0, 'resize while printing': 0 }
+        const intended = { uncut: 0, 'link markers': 0, 'cursor past edge': 0, 'fractional scrollback': 0, 'after dispose': 0, 'resize while printing': 0, 'write before timer': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8

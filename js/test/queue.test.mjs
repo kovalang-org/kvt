@@ -191,3 +191,14 @@ test('RIS snapshots the current dimensions for the constructor-only options with
     t.reset()
     assert.deepEqual([t.options.cols, t.options.rows], [9, 6])
 })
+
+test('a clock mocking only setTimeout drives queued writes', ctx => {
+    ctx.mock.timers.enable({ apis: ['setTimeout'] })
+    const t = new Terminal()
+    let called = false
+    t.write('x', () => { called = true })
+    assert.equal(called, false)
+    ctx.mock.timers.tick(1)
+    assert.equal(called, true)
+    t.dispose()
+})

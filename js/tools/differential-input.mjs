@@ -155,6 +155,7 @@ export function generate(kind, seed) {
         if (!rand(6)) flush()
     }
     flush()
+    if (kind === 'async') ops.unshift(['timerRace'])
     if (['reentry', 'async', 'dispose'].includes(kind)) ops.push(['settle'])
     // Nobody can wait for a write that dispose() may have dropped.
     if (kind === 'dispose') return { options, ops: ops.flatMap(op => Array.isArray(op) ? [op] : [['post', op], ['settle']]) }

@@ -300,7 +300,9 @@ for (const Term of [xterm.Terminal, Terminal]) {
         t.parser.registerCsiHandler({ final: 'z' }, () => { calls.push('older'); return true })
         t.parser.registerCsiHandler({ final: 'z' }, async ([n]) => {
             await new Promise(resolve => setTimeout(resolve, 20))
-            setTimeout(() => calls.push(line(t)))
+            // Race the resume on its own queue, not across two event-loop phases.
+            const schedule = Term === Terminal ? setImmediate : setTimeout
+            schedule(() => calls.push(line(t)))
             return n === 1
         })
         await write(t, 'a\x1b[1zb\x1b[2zc')

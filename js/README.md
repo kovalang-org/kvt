@@ -22,6 +22,7 @@ terminal.write('hello', () => {
 
 ## Differences that can affect programs
 
+- **Write timing.** A queued write runs on `setImmediate` where available, otherwise a `MessageChannel` task or a zero-delay timer. Its callback can run **before** a previously scheduled zero-delay timer. Wait for the callback, not a timer, to read the result. If you replace `setTimeout` after import (for example with a test clock), writes use that timer instead. Advance the clock to run them, as with xterm.js.
 - **Buffer reads.** Fetch lines and cells again after a write, reset or scrollback trim. Objects held across updates can read differently here and in xterm.js. The upstream types also warn against keeping them. To save text, call `translateToString` before the next update.
 - **After disposal.** What later writes leave on the screen after `dispose()` may differ from xterm.js.
 - **Markers.** `terminal.markers` lists only markers you registered. It omits the internal markers xterm.js creates for OSC 8 hyperlinks.
