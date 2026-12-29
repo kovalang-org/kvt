@@ -178,6 +178,7 @@ export js fn screen_options(
             cursor_blink: cursor_blink,
             cursor_style: cursor_style,
             term_type: term_type,
+            link_markers: true,
         },
         scrollback,
     )
@@ -231,4 +232,8 @@ export js fn splice_rows(t: mut Term) List<i32> {
 // index -1 is for those that went at the top.
 export js fn resize_changes(t: Term) List<i32> {
     return t.inner.resize_changes()
+}
+
+export js fn link_marks(t: mut Term) List<u32> {
+    return t.inner->take_link_marks()
 }

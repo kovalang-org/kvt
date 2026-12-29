@@ -356,13 +356,7 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             b.states.clear()
             for (const key of props) check(key, ref[key], kvt[key])
             for (const key of keys) if (ref.options[key] !== kvt.options[key]) check('options', [key, ref.options[key]], [key, kvt.options[key]])
-            if (markers) {
-                // xterm.js also lists the markers of its own hyperlinks.
-                const [list, registered] = a.markers()
-                const own = list.filter(([id]) => id >= 0)
-                if (own.length < list.length) accept('link markers')
-                check('markers', [own, registered], b.markers())
-            }
+            if (markers) check('markers', a.markers(), b.markers())
             if (!isDeepStrictEqual(a.log, b.log)) {
                 for (const name of new Set([...a.log, ...b.log].map(e => e[0]))) {
                     const matches = e => e[0] === name
@@ -537,7 +531,7 @@ async function main() {
         filter.listeners = kind === 'listeners' || !!filter.only?.includes('listeners')
         const failures = new Map()
         const repros = new Map()
-        const intended = { uncut: 0, 'link markers': 0, 'fractional scrollback': 0, 'resize while printing': 0 }
+        const intended = { uncut: 0, 'fractional scrollback': 0, 'resize while printing': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8

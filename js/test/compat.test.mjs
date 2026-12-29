@@ -261,3 +261,17 @@ test('VS Code ConPTY delete notifications shift markers without deleting text', 
     }
     assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
 })
+
+test('hyperlinks create markers without prior observation and share named links across rows', async () => {
+    async function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true, cols: 3, rows: 3, scrollback: 1 })
+        const seen = []
+        for (const text of ['\x1b]8;id=x;url\x07abcd', 'e', '\x1b]8;id=x;url\x07', '\x1b]8;;url\x07',
+            '\x1b]8;;\x07\n\n\n', '\x1b[?1049h\x1b]8;;url\x07', '\x1b[?1049l']) {
+            await write(t, text)
+            seen.push(t.markers.map(m => m.line))
+        }
+        return seen
+    }
+    assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
+})

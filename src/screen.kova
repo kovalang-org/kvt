@@ -54,6 +54,7 @@ struct Screen {
     mends_with_pen: bool = false,
     // Where the cells of the cursor's row are: `move_to_row` keeps it.
     line: Place = Place{ row: 0, page: 0, start: 0 },
+    link_marks: List<u32> = List<u32>.new(),
 }
 
 // Where a row is in `rows`, and its cells: from `start` on in a page.

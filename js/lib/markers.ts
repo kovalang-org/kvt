@@ -31,7 +31,9 @@ export class Markers {
     readonly list: Marker[] = []
     private core: Core
     private first: number
+    private alternate: boolean
     constructor(core: Core) {
+        this.alternate = core.isAlternate
         this.core = core
         this.first = core.oldest
     }
@@ -44,7 +46,7 @@ export class Markers {
         })
         return m
     }
-    rebase(): void { this.first = this.core.isAlternate ? this.core.inactive[0] : this.core.oldest }
+    rebase(): void { this.first = this.core.isAlternate !== this.alternate ? this.core.inactive[0] : this.core.oldest }
     trim(): void {
         const first = this.first
         this.rebase()
@@ -79,5 +81,34 @@ export class Markers {
                 else m.line += count
             }
         }
+    }
+}
+
+// One marker per line per link. Only links with an explicit id can be reopened.
+export class Links {
+    private named = new Map<string, Set<Marker>>()
+    private current?: Set<Marker>
+    private key?: string
+    private count = 0
+    open(key: string | undefined): void {
+        this.key = key
+        this.current = (this.key && this.named.get(this.key)) || new Set()
+    }
+    mark(line: number, create: () => Marker): void {
+        // An unlimited stream of empty links need not advance the cursor or scroll.
+        if (this.count >= 65536) return
+        const { current, key } = this
+        if (!current) return
+        for (const marker of current) if (marker.line === line) return
+        const marker = create()
+        current.add(marker)
+        if (key) this.named.set(key, current)
+        this.count++
+        marker.onDispose(() => {
+            this.count--
+            current.delete(marker)
+            if (!current.size && this.current === current) this.current = undefined
+            if (!current.size && key) this.named.delete(key)
+        })
     }
 }

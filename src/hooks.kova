@@ -10,6 +10,7 @@ pub struct Hooks {
     watched: Set<u64> = Set<u64>.new(),
     short: usize = 0,
     all: bool = false,
+    link_line: usize = usize.MAX,
     pub joined: bool = false,
     // 0 at the end of the input, 1 ESC, 2 CSI, 3 DCS, 4 OSC, 5 events (mask above bit 7).
     pub kind: u32 = 0,
@@ -254,7 +255,25 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
         for i < end && t.pending_events == 0 {
             if t.parser.state == State.Ground && t.parser.needed == 0 {
                 h->start()
-                if !h.all {
+                // InputHandler adds a marker *before* testing whether the glyph wraps.
+                let linked: bool = t.js.link_markers && (t.extended.attrs & LINK) != 0
+                if (
+                    linked
+                    && (t.watched & LINK_OPEN) != 0
+                    && bytes[i] >= 0x20
+                    && bytes[i] != 0x7F
+                    && !(bytes[i] == 0xC2 && i + 1 < bytes.len() && bytes[i + 1] < 0xA0)
+                ) {
+                    let line: usize = t.screen.head + t.screen.y
+                    if line != h.link_line {
+                        h.link_line = line
+                        t.pending_events |= LINK_LINE
+                        break
+                    }
+                } else {
+                    h.link_line = usize.MAX
+                }
+                if !h.all && !linked {
                     i = t->feed_ground(bytes[..<end], i, h.short != 0, t.watched != 0)
                 }
             } else if t.parser.is_in_text() {

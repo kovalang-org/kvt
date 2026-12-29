@@ -11,6 +11,7 @@ pub struct ScreenOptions {
     pub cursor_blink: bool = false,
     pub cursor_style: u32 = 2,
     pub term_type: u32 = 1,
+    pub link_markers: bool = false,
 }
 
 fn (o: ScreenOptions).allows_window(n: usize) bool {

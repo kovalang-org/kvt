@@ -14,7 +14,24 @@ fn (t: mut Terminal)->feed_piece(bytes: []u8) {
     var i: usize = 0
     for i < bytes.len() {
         if t.parser.state == State.Ground && t.parser.needed == 0 {
-            i = t->feed_ground(bytes, i, false, false)
+            // Stop at wraps and controls only while printing links. Keep link checks out of the
+            // ordinary print loop, which can consume a whole screen in one call.
+            let linked: bool = (t.extended.attrs & LINK) != 0 && t.js.link_markers
+            var end: usize = bytes.len()
+            let wrapped: bool = t.screen.is_wrapping
+            if linked {
+                let room: usize = t.screen.columns - t.screen.x * usize(!wrapped)
+                end = i + text_length(bytes[i..], room)
+            }
+            let next: usize = t->feed_ground(bytes[..<end], i, false, false)
+            if linked && next > i {
+                if !wrapped || next > i + 1 {
+                    t.screen->record_link(true, 0)
+                }
+                i = next
+                continue
+            }
+            i = next
         } else if t.parser.is_in_text() {
             i = t->feed_text(bytes, i)
         }

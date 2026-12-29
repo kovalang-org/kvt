@@ -40,11 +40,11 @@ test('only the text xterm.js keeps past a cut edge is accepted', async () => {
     assert.equal((await run({ options, ops: [...ops, '\x1b[H\x1b[4P'] }))?.key, 'getChars')
 })
 
-test('only the markers of links are accepted', async () => {
+test('link markers and registered markers have the same order', async () => {
     const accepted = new Set()
     const ops = [['registerMarker'], '\x1b]8;;https://example.org\x07x\x1b]8;;\x07\r\n', ['registerMarker']]
     assert.equal(await run({ options: {}, ops }, { accepted }), undefined)
-    assert.deepEqual([...accepted], ['link markers'])
+    assert.deepEqual([...accepted], [])
 })
 
 test('a buffer xterm.js breaks is told from a difference', async () => {

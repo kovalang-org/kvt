@@ -88,11 +88,30 @@ pub fn (t: mut Terminal)->take_notification() String {
 }
 
 const WATCH_MARKERS: u32 = 128
+const LINK_OPEN: u32 = 1024
+const LINK_LINE: u32 = 2048
 
-// A splice of the normal buffer: the range and how far its lines move. Zero clears markers
+// A splice of the active buffer: the range and how far its lines move. Zero clears markers
 // throughout the range. The range ends before `end`, and its indices include scrollback.
 fn (t: mut Terminal)->splice(from: usize, end: usize, shift: i32) {
-    if !t.on_alternate && (t.watched & WATCH_MARKERS) != 0 && from < end {
+    if from >= end {
+        return
+    }
+    let s: mut Screen = mut t.screen
+    if s.link_marks.len() != 0 {
+        for i in 0..<(s.link_marks.len() / 4) {
+            let y: usize = usize(s.link_marks[4 * i]) -% s.head
+            if y >= from && y < end {
+                let next: i32 = i32(y) + shift
+                if shift == 0 || next < i32(from) || next >= i32(end) {
+                    s.link_marks[4 * i] = u32.MAX
+                } else {
+                    s.link_marks[4 * i] = u32(s.head + usize(next))
+                }
+            }
+        }
+    }
+    if (t.watched & WATCH_MARKERS) != 0 {
         t.pending_events |= WATCH_MARKERS
         t.splice_rows = [i32(t.screen.history + from), i32(t.screen.history + end), shift]
     }
@@ -174,7 +193,7 @@ fn (t: mut Terminal)->finish_event() {
 // below a region that starts at the top are pushed down by it.
 fn (t: mut Terminal)->note_scroll() {
     t.pending_events |= t.watched & WATCH_SCROLL
-    if !t.on_alternate && t.top == 0 {
+    if t.top == 0 {
         if t.screen.history == t.screen.scrollback {
             t.pending_events |= t.watched & WATCH_MARKERS
         }

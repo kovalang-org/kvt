@@ -324,6 +324,7 @@ pub fn (t: mut Terminal)->reset() {
         t->show_screen(false)
     }
     t.alternate_rows = t.screen.height
+    t.screen.link_marks->clear()
     t.modes = t.options.modes_after_reset()
     t.screen.keyboard = 0
     t.has_double_rows = false
@@ -399,6 +400,7 @@ fn (t: mut Terminal)->swap_margins(is_alternate: bool) {
     }
     if t.other != null {
         t.other.history = 0
+        t.other.link_marks->clear()
     }
     t.alternate_rows = t.screen.height
     t.top = t.main_top

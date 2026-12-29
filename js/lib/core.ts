@@ -170,6 +170,7 @@ export class Core {
         this.watchEvents = !!mask
         this.lib.watch(this.term, mask)
     }
+    linkMarks(): Uint32Array { return this.lib.link_marks(this.term) }
     notification(): string { return payloadText(this.lib.notification(this.term)) }
     resume(done: boolean): void | Promise<boolean> {
         const handled = this.parser.resume(done)

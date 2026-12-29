@@ -33,7 +33,7 @@ fn (t: mut Terminal)->erase_display_as_xterm_js(part: usize, is_selective: bool)
 fn (t: mut Terminal)->erase_part(part: usize, is_selective: bool) {
     let y: usize = t.screen.y
     let x: usize = t.screen.x
-    if (t.watched & WATCH_MARKERS) != 0 {
+    if (t.watched & WATCH_MARKERS) != 0 || t.screen.link_marks.len() != 0 {
         match part {
             0 => t->splice(y + 1, t.screen.height, 0)
             1 => t->splice(0, y, 0)

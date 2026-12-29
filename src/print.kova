@@ -1,5 +1,8 @@
 // Prints one character of any kind, in any mode.
 fn (t: mut Terminal)->print(code_point: u32) {
+    if (t.extended.attrs & LINK) != 0 && t.js.link_markers {
+        t.screen->record_link(true, 0)
+    }
     var code: u32 = code_point
     if code < 0x80 {
         if !t.charsets.is_plain() {

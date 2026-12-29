@@ -5,7 +5,7 @@ import type { Terminal as ITerminal, ITerminalOptions, ITerminalInitOnlyOptions,
 import { UnicodeApi } from './unicode.ts'
 import { Buffer } from './buffer.ts'
 import { Core } from './core.ts'
-import { Markers } from './markers.ts'
+import { Links, Markers } from './markers.ts'
 import { Emitter } from './events.ts'
 import { options, type Options } from './options.ts'
 
@@ -88,6 +88,7 @@ export class Terminal implements ITerminal {
         this.#core = new Core(Math.max(values.cols, 2), Math.max(values.rows, 1), values.scrollback, () => {
             this.#queue.length = this.#pending = 0
         })
+        this.#core.onEvents = events => this.#flush(events)
         this.#core.configure(values)
         this.#logging()
     }
@@ -107,19 +108,26 @@ export class Terminal implements ITerminal {
     #watch(kind: number, active: boolean): void {
         this.#mask = active ? this.#mask | kind : this.#mask & ~kind
         let mask = this.#mask
-        if (mask & 128) mask |= 64
+        if (mask & (128 | 1024)) mask |= 64 | 32
         if (this.#stopLogging) mask |= 4
         if (!this.#core.failure) this.#core.watch(mask)
-        this.#core.onEvents = mask ? events => this.#flush(events) : undefined
     }
     #flush(mask: number): void {
+        if (mask & 1024) this.#readLinks()
+        if (mask & 2048) this.#links?.mark(this.#core.top - this.#core.oldest + this.#core.cursorY, () => this.#addMarker(0))
         if (mask & 1) this.#events.bell.fire()
         if (mask & 2) this.#events.title.fire(this.#core.notification())
         if (mask & 4) this.#input(this.#core.notification(), false)
         if (mask & 64) this.#forgetBuffer()
-        if (mask & 128) this.#marks?.splice()
+        if (mask & 128) this.#activeMarks.splice()
         if (mask & 16) this.#events.scroll.fire(this.#namespace.active.viewportY)
-        if (mask & 32) this.#events.buffer.fire(this.#namespace.active)
+        if (mask & 32) {
+            if (this.#mask & 1024) this.#readLinks()
+            if (!this.#core.isAlternate && this.#altMarks) {
+                for (const marker of this.#altMarks.list.slice()) marker.dispose()
+            }
+            this.#events.buffer.fire(this.#namespace.active)
+        }
         if (mask & 8) this.#events.lineFeed.fire()
     }
     get cols(): number { return this.#core.cols }
@@ -252,6 +260,7 @@ export class Terminal implements ITerminal {
         cols = Math.max(cols, 2)
         rows = Math.max(rows, 1)
         const event = { cols, rows, colsChanged: cols !== this.#core.cols, rowsChanged: rows !== this.#core.rows }
+        if (!(this.#mask & 1024)) this.#readLinks()
         this.#keepViewport(() => this.#marks ? this.#marks.resize(cols, rows) : this.#core.resize(cols, rows))
         this.#events.resize.fire(event)
     }
@@ -266,23 +275,51 @@ export class Terminal implements ITerminal {
             wraparoundMode: on(2)
         }
     }
+    #links?: Links
+    #altMarks?: Markers
     #marks?: Markers
+    get #activeMarks() {
+        return this.#core.isAlternate ? this.#altMarks ??= new Markers(this.#core) : this.#marks ??= new Markers(this.#core)
+    }
     get markers(): readonly IMarker[] {
         this.#checkProposedApi()
-        if (this.#core.isAlternate) return []
-        return (this.#marks ??= new Markers(this.#core)).list
+        this.#observeLinks()
+        return this.#activeMarks.list
     }
     registerMarker(offset = 0): IMarker | undefined {
         this.#checkProposedApi()
         integers(offset)
         if (this.#core.isAlternate) return undefined
-        const marks = this.#marks ??= new Markers(this.#core)
+        this.#observeLinks()
+        return this.#addMarker(offset)
+    }
+    #observeLinks(): void {
+        if (this.#mask & 1024) return
+        this.#watch(1024, true)
+        this.#readLinks()
+    }
+    #readLinks(): void {
+        const data = this.#core.linkMarks()
+        if (!data.length) return
+        if (!(this.#mask & 1024)) this.#watch(1024, true)
+        const links = this.#links ??= new Links()
+        const cursor = this.#core.top - this.#core.oldest + this.#core.cursorY
+        for (let i = 0; i < data.length; i += 4) {
+            const key = data[i + 2] || data[i + 3] ? `${data[i + 2]}:${data[i + 3]}` : undefined
+            if (!data[i + 1]) links.open(key)
+            if (data[i] === 0xffffffff) continue
+            const line = this.#core.line(data[i]) - this.#core.oldest
+            if (line >= 0) links.mark(line, () => this.#addMarker(line - cursor))
+        }
+    }
+    #addMarker(offset: number) {
+        const marks = this.#activeMarks
         if (!marks.list.length) {
             marks.rebase()
             this.#watch(128, true)
         }
         return marks.add(offset, () => {
-            if (this.#marks === marks) this.#watch(128, false)
+            if (!this.#marks?.list.length && !this.#altMarks?.list.length) this.#watch(128, false)
         })
     }
     addMarker(offset: number): IMarker | undefined { return this.registerMarker(offset) }
@@ -313,6 +350,7 @@ export class Terminal implements ITerminal {
     clear(): void {
         const b = this.#namespace.active
         if (!b.baseY && !b.cursorY) return
+        if (!(this.#mask & 1024)) this.#readLinks()
         this.#core.clear()
         this.#marks?.rebase()
         // clear leaves user scrolling enabled; the pinned line is now at or above the top.
@@ -320,8 +358,8 @@ export class Terminal implements ITerminal {
     }
     #forgetBuffer(): void {
         // Reset replaces the buffer. Old markers remain valid objects, but no longer track output.
-        if (this.#marks) {
-            this.#marks = undefined
+        if (this.#marks || this.#altMarks) {
+            this.#links = this.#altMarks = this.#marks = undefined
             this.#watch(128, false)
         }
         if (this.#mask & 64) this.#watch(64, false)

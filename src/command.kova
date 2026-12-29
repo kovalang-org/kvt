@@ -31,7 +31,11 @@ fn (t: mut Terminal)->act_on(text: String) {
             // What comes before the address only says which pieces of text are one link.
             let start: ?usize = rest.index_of(";")
             if start != null {
-                t->open_link(rest[(start + 1)..])
+                let address: String = rest[(start + 1)..]
+                if t.js.link_markers && usize.MAX == usize(u32.MAX) {
+                    t->mark_link(rest[..<start], address)
+                }
+                t->open_link(address)
             }
         }
         10..=12 => {
@@ -88,4 +92,43 @@ pub fn (t: Terminal).link(cell: Cell) ?String in t {
         return null
     }
     return t.styles.links.get(usize(number - 1))
+}
+
+// Until a client asks for markers, keep only line numbers and a key for named links. No JS
+// callbacks on the output path, even in a stream of linked compiler diagnostics.
+fn (t: mut Terminal)->mark_link(params: String, address: String) {
+    let s: mut Screen = mut t.screen
+    if address.len() == 0 {
+        return
+    }
+    var key: u64 = 0
+    if params.len() != 0 {
+        for part in params.trim().split(":") {
+            if part.starts_with("id=") && part.len() > 3 {
+                key = part.hash() ^ address.hash()
+                break
+            }
+        }
+    }
+    s->record_link(false, key)
+    t.pending_events |= t.watched & LINK_OPEN
+}
+
+fn (s: mut Screen)->record_link(continued: bool, key: u64) {
+    if continued && s.link_marks.len() == 0 {
+        return
+    }
+    let line: u32 = u32(s.head + s.y)
+    let n: usize = s.link_marks.len()
+    if continued && s.link_marks[n - 4] == line {
+        return
+    }
+    if n >= 4 * 65536 {
+        s.link_marks = List<u32>.from(s.link_marks[(4 * 32768)..])
+    }
+    s.link_marks->append([line, u32(continued), u32(key & 0xFFFFFFFF), u32(key >> 32)])
+}
+
+pub fn (t: mut Terminal)->take_link_marks() List<u32> {
+    return mem::replace(mut t.screen.link_marks, List<u32>.new())
 }
