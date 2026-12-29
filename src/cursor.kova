@@ -304,6 +304,10 @@ fn (t: mut Terminal)->new_line() {
 
 fn (t: mut Terminal)->line_feed() {
     t.screen.is_wrapping = false
+    t->advance_line()
+}
+
+fn (t: mut Terminal)->advance_line() {
     let y: usize = t.screen.y
     if y + 1 == t.bottom {
         if t.watched != 0 {

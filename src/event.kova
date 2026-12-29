@@ -129,31 +129,34 @@ pub fn (t: mut Terminal)->take_splice() List<i32> {
 
 // Scroll listeners run before LF clamps a pending wrap to the last column.
 fn (t: mut Terminal)->feed_as_xterm_js() {
-    if (
-        (t.watched & WATCH_SCROLL) != 0
-        && t.screen.is_wrapping
-        && t.screen.x != 0
-        && t.screen.y + 1 == t.bottom
-        && (t.modes & NEWLINE) == 0
-    ) {
-        t->line_feed()
-        t.screen.is_wrapping = true
-        t.after_event = AfterEvent.LineFeed
-        return
+    if t.screen.is_wrapping {
+        if (
+            (t.watched & WATCH_SCROLL) != 0
+            && t.screen.x != 0
+            && t.screen.y + 1 == t.bottom
+            && (t.modes & NEWLINE) == 0
+        ) {
+            t->advance_line()
+            t.after_event = AfterEvent.LineFeed
+            return
+        }
+        t.screen->clamp_after_feed()
     }
     t.pending_events |= t.watched & WATCH_FEED
     if t.screen.y + 1 < t.screen.height && t.screen.y + 1 != t.bottom {
         t.screen->row(t.screen.y + 1).flags &= ~CONTINUES
     }
-    // LF subtracts one column at or beyond the edge. A leading mark can put the cursor two columns
-    // past the last cell, in which case wrap is still pending.
-    let pending: bool = t.screen.is_wrapping && t.screen.past_edge
-    t->line_feed()
-    t.screen.is_wrapping = pending
-    t.screen.past_edge = false
+    t->advance_line()
     if t.js.infer_wrap {
         t->infer_wrap()
     }
+}
+
+// LF subtracts one column at or beyond the edge. A leading mark can put the cursor two columns past
+// the last cell, in which case wrap is still pending.
+fn (s: mut Screen)->clamp_after_feed() {
+    s.is_wrapping = s.past_edge
+    s.past_edge = false
 }
 
 // xterm.js calls scroll listeners inside some actions, before they finish.
@@ -181,8 +184,9 @@ fn (t: mut Terminal)->finish_event() {
     match next {
         AfterEvent.Done => {}
         AfterEvent.LineFeed => {
-            t.screen.is_wrapping = t.screen.is_wrapping && t.screen.past_edge
-            t.screen.past_edge = false
+            if t.screen.is_wrapping {
+                t.screen->clamp_after_feed()
+            }
             if t.js.infer_wrap {
                 t->infer_wrap()
             }
