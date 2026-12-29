@@ -45,8 +45,13 @@ fn (c: Cell).is_second_half() bool {
     return (c.bits & WIDTH) == SECOND_HALF
 }
 
-// How many columns the character has that starts here: 2 for a wide one, whose next cell then
-// has 0.
+// Where a character starting at `x` ends, exclusive. Resizing as xterm.js may crop the second half
+// without changing the first half's reported width.
+fn (c: Cell).end_in_row(x: usize, columns: usize) usize {
+    return min(columns, x + c.columns())
+}
+
+// How many columns the character has that starts here: 2 for a wide one, 0 for a second half.
 pub fn (c: Cell).columns() usize {
     if c.is_second_half() {
         return 0

@@ -227,3 +227,11 @@ fn append_unescaped(text: String, out: mut String) {
         i += 2
     }
 }
+
+test "a wide character cropped through its second cell is still text" {
+    var t = kvt::Terminal.new(kvt::Options{ columns: 3, rows: 1, xterm_js: true, .. })
+    t->feed("a界")
+    t->resize(2, 1)
+    testing::expect(escape_codes(0, t).contains("a界"))
+    testing::expect(html(all_lines(), t).contains("a界"))
+}

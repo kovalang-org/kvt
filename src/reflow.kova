@@ -134,7 +134,13 @@ fn (r: mut Reflow)->fit_rows(s: Screen, height: usize, adds_rows: bool) {
 }
 
 // The cells of a line, all of its columns.
-fn (_: Reflow).cell(s: Screen, line: BufferLine, x: usize) Cell {
+fn (r: Reflow).cell(s: Screen, line: BufferLine, x: usize) Cell {
+    // On narrowing, trimmed can include the missing half of a cropped glyph. xterm.js copies a
+    // zero-width cell there. On widening the new columns are already ordinary blanks before reflow
+    // starts.
+    if x == s.columns && r.screen.columns < s.columns {
+        return Cell{ bits: SECOND_HALF }
+    }
     if line.source == NO_LINE || x >= s.columns {
         return Cell{ bits: 0 }
     }

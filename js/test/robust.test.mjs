@@ -34,3 +34,35 @@ test('erasing a cropped wide character does not write past the row', async () =>
     assert.equal(line.translateToString(), '  ')
     assert.equal(line.getCell(1).getWidth(), 1)
 })
+
+// resize leaves a width-two cluster in the last column, with no following cell.
+// Compare the individual cells too: translateToString skips over the next column
+// whether it is a second half, another character or outside the row.
+test('operations on a cropped wide cluster stay inside the row', async () => {
+    const { SerializeAddon } = await import('@xterm/addon-serialize')
+    const { default: xterm } = await import('@xterm/headless')
+    async function read(Term, steps) {
+        const t = new Term({ allowProposedApi: true, rows: 3, cols: 4 })
+        const addon = new SerializeAddon()
+        t.loadAddon(addon)
+        for (const step of ['ab界\u0301', 3, ...steps]) {
+            if (typeof step === 'number') t.resize(step, 3)
+            else await new Promise(done => t.write(step, done))
+        }
+        const buffer = t.buffer.active
+        const lines = Array.from({ length: buffer.length }, (_, y) => {
+            const line = buffer.getLine(y)
+            return [line.translateToString(), ...Array.from({ length: t.cols }, (_, x) => {
+                const cell = line.getCell(x)
+                return [cell.getChars(), cell.getWidth()]
+            })]
+        })
+        const output = addon.serialize()
+        t.dispose()
+        return [lines, output]
+    }
+    for (const steps of [
+        [], ['\r\x1b[@'], ['\r\x1b[P'], ['\x1b[X'], ['X'], ['\x1b[4hX'], ['\x1b[ @'], ['\x1b[ A'],
+        ['\x1b[b'], ['\u0301'], [4], [4, '\x1b[3GX'], ['\r\n', 2], ['\r\n', 2, 6], ['\r\n', 4, 2, 6]
+    ]) assert.deepEqual(await read(Terminal, steps), await read(xterm.Terminal, steps), JSON.stringify(steps))
+})
