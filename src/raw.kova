@@ -48,3 +48,26 @@ pub fn (t: Terminal).raw_style(number: usize) Style {
 pub fn (t: Terminal).raw_sweeps() u32 {
     return t.sweeps
 }
+
+// The API of xterm.js counts a pending wrap as one column past the edge.
+pub fn (t: Terminal).raw_cursor_x() usize {
+    return t.screen.x + usize(t.screen.is_wrapping)
+}
+
+pub fn (t: Terminal).raw_inactive() List<u32> {
+    if t.other == null || !t.on_alternate {
+        return List<u32>.from([0, 0, 0, 0])
+    }
+    let s: Screen = t.other
+    return List<u32>.from([
+        u32(s.head - s.history),
+        u32(s.head),
+        u32(s.y),
+        u32(s.x + usize(s.is_wrapping)),
+    ])
+}
+
+pub fn (t: Terminal).raw_continuation(line: usize) bool {
+    let s: Screen = t.screen_with(line)
+    return s.has_line(line) && (s.row(line -% s.head).flags & CONTINUES) != 0
+}

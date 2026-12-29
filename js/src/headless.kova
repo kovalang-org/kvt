@@ -39,7 +39,7 @@ export js fn state(t: Term) List<u32> {
         u32(t.inner.oldest_line()),
         u32(t.inner.top_line()),
         u32(cursor.at.line - t.inner.top_line()),
-        u32(cursor.at.column),
+        u32(t.inner.raw_cursor_x()),
         u32(t.inner.top_line() >= kvt::ALTERNATE),
         u32(t.inner.raw_styles()),
         t.inner.raw_sweeps(),
@@ -58,6 +58,23 @@ export js fn styles(t: Term, first: usize) List<u32> {
     for number in first..<t.inner.raw_styles() {
         let style: kvt::Style = t.inner.raw_style(number)
         out->append([style.fg, style.bg, style.line, style.attrs])
+    }
+    return out
+}
+
+export js fn inactive(t: Term) List<u32> {
+    return t.inner.raw_inactive()
+}
+
+export js fn wrapped(t: Term, line: usize) bool {
+    return t.inner.raw_continuation(line)
+}
+
+export js fn cluster(t: Term, line: usize, x: usize) String {
+    let row: []kvt::Cell = t.inner.cells(line)
+    var out = ""
+    if x < row.len() {
+        t.inner.append_text(row[x], mut out)
     }
     return out
 }

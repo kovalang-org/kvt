@@ -90,6 +90,18 @@ export class Core {
     get cursorX(): number { return this.current().cursorX }
     get isAlternate(): boolean { return this.current().isAlternate }
 
+    private inactiveVersion = -1
+    private inactiveState!: Uint32Array
+    get inactive(): Uint32Array {
+        if (this.inactiveVersion !== this.version) {
+            this.inactiveState = this.lib.inactive(this.term)
+            this.inactiveVersion = this.version
+        }
+        return this.inactiveState
+    }
+    wrapped(line: number): boolean { return this.lib.wrapped(this.term, line) }
+    cluster(line: number, x: number): string { return this.lib.cluster(this.term, line, x) }
+
     private readStyles(count: number): void {
         const read = this.lib.styles(this.term, this.styleCount)
         if (count * STYLE > this.styles.length) {

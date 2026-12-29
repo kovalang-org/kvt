@@ -1,17 +1,117 @@
+import type { Terminal as ITerminal, ITerminalOptions, ITerminalInitOnlyOptions, IBuffer, IBufferNamespace,
+    IMarker, IModes, IParser, IUnicodeHandling, ITerminalAddon } from '@xterm/headless'
 import { Buffer } from './buffer.ts'
 import { Core } from './core.ts'
+import { Emitter } from './events.ts'
+import { options, type Options } from './options.ts'
 
-export class Terminal {
+function integers(...values: number[]): void {
+    for (const v of values) if (isNaN(v) || v % 1 !== 0) throw new Error('This API only accepts integers')
+}
+
+export class Terminal implements ITerminal {
     private core: Core
-    readonly buffer: { active: Buffer }
-    constructor(options: { cols?: number, rows?: number, scrollback?: number } = {}) {
-        this.core = new Core(options.cols ?? 80, options.rows ?? 24, options.scrollback ?? 1000)
-        this.buffer = { active: new Buffer(this.core) }
+    private settings: Options
+    private buffers?: IBufferNamespace
+    private events = {
+        bell: new Emitter<void>(), binary: new Emitter<string>(), data: new Emitter<string>(),
+        cursorMove: new Emitter<void>(), lineFeed: new Emitter<void>(), scroll: new Emitter<number>(),
+        resize: new Emitter<{ cols: number, rows: number }>(), title: new Emitter<string>(),
+        writeParsed: new Emitter<void>(), buffer: new Emitter<IBuffer>()
     }
+    get onBell() { return this.events.bell.event }
+    get onBinary() { return this.events.binary.event }
+    get onData() { return this.events.data.event }
+    get onCursorMove() { return this.events.cursorMove.event }
+    get onLineFeed() { return this.events.lineFeed.event }
+    get onScroll() { return this.events.scroll.event }
+    get onResize() { return this.events.resize.event }
+    get onTitleChange() { return this.events.title.event }
+    get onWriteParsed() { return this.events.writeParsed.event }
+
+    constructor(initial: ITerminalOptions & ITerminalInitOnlyOptions = {}) {
+        const o = this.settings = options(initial, () => {})
+        this.core = new Core(Math.max(o.cols, 2), Math.max(o.rows, 1), o.scrollback)
+    }
+    get cols(): number { return this.core.cols }
+    get rows(): number { return this.core.rows }
+    get options(): Options { return this.settings }
+    set options(value: ITerminalOptions) { Object.assign(this.settings, value) }
+
+    private checkProposedApi(): void {
+        if (!this.settings.allowProposedApi) throw new Error('You must set the allowProposedApi option to true to use proposed API')
+    }
+    get parser(): IParser { this.checkProposedApi(); throw new Error('Parser not implemented') }
+    get unicode(): IUnicodeHandling { this.checkProposedApi(); throw new Error('Unicode not implemented') }
+    get buffer(): IBufferNamespace {
+        this.checkProposedApi()
+        const core = this.core
+        return this.buffers ??= {
+            normal: new Buffer(core, 'normal'), alternate: new Buffer(core, 'alternate'),
+            get active() { return core.isAlternate ? this.alternate : this.normal },
+            onBufferChange: this.events.buffer.event
+        }
+    }
+
+    private queue: { data: string | Uint8Array, done?: () => void }[] = []
+    private pending = 0
+    private userInput = false
     write(data: string | Uint8Array, done?: () => void): void {
-        this.core.feed(data)
-        if (done) queueMicrotask(done)
+        if (this.pending > 50_000_000) throw new Error('write data discarded, use flow control to avoid losing data')
+        this.pending += data.length
+        if (this.queue.push({ data, done }) !== 1) return
+        if (this.userInput) {
+            this.userInput = false
+            this.drain()
+        } else setTimeout(() => this.drain())
     }
-    resize(cols: number, rows: number): void { this.core.resize(cols, rows) }
-    dispose(): void {}
+    writeln(data: string | Uint8Array, done?: () => void): void {
+        this.write(data)
+        this.write('\r\n', done)
+    }
+    // Keep the current write queued through its callback: more writes can arrive from there or
+    // from a parser handler. Only an asynchronous handler yields within one write.
+    private async drain(): Promise<void> {
+        const start = performance.now()
+        let count = 0
+        while (count < this.queue.length) {
+            const { data, done } = this.queue[count++]
+            const waiting = this.core.feed(data)
+            if (waiting) await waiting
+            done?.()
+            this.pending -= data.length
+            if (performance.now() - start >= 12) break
+        }
+        if (count < this.queue.length) {
+            this.queue = this.queue.slice(count)
+            setTimeout(() => this.drain())
+        } else this.queue.length = 0
+        this.events.writeParsed.fire()
+    }
+    input(data: string, wasUserInput = true): void {
+        if (this.settings.disableStdin) return
+        if (wasUserInput) this.userInput = true
+        this.events.data.fire(data)
+    }
+    resize(cols: number, rows: number): void {
+        integers(cols, rows)
+        cols = Math.max(cols, 2)
+        rows = Math.max(rows, 1)
+        if (cols === this.cols && rows === this.rows) return
+        this.core.resize(cols, rows)
+        this.events.resize.fire({ cols, rows })
+    }
+    get modes(): IModes { throw new Error('Modes not implemented') }
+    get markers(): readonly IMarker[] { this.checkProposedApi(); return [] }
+    registerMarker(offset = 0): IMarker | undefined { this.checkProposedApi(); integers(offset); return undefined }
+    addMarker(offset: number): IMarker | undefined { return this.registerMarker(offset) }
+    scrollLines(amount: number): void { integers(amount) }
+    scrollPages(amount: number): void { integers(amount) }
+    scrollToLine(line: number): void { integers(line) }
+    scrollToTop(): void {}
+    scrollToBottom(): void {}
+    clear(): void {}
+    reset(): void {}
+    loadAddon(addon: ITerminalAddon): void { addon.activate(this) }
+    dispose(): void { for (const emitter of Object.values(this.events)) emitter.dispose() }
 }

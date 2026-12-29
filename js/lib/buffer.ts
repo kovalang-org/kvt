@@ -14,7 +14,7 @@ export class BufferLine implements IBufferLine {
         this.line = line
     }
 
-    get isWrapped(): boolean { return false }
+    get isWrapped(): boolean { return this.core.wrapped(this.line) }
     get length(): number { return this.core.cols }
 
     getCell(x: number, cell?: IBufferCell): IBufferCell | undefined {
@@ -25,6 +25,7 @@ export class BufferLine implements IBufferLine {
         const at = this.at + 2 * x
         const style = this.cells[at + 1] * 2
         into.content = this.cells[at]
+        if (into.content & 0x20_0000) into.combinedData = core.cluster(this.line, x)
         into.fg = core.styles[style]
         into.bg = core.styles[style + 1]
         return into
@@ -39,7 +40,7 @@ export class BufferLine implements IBufferLine {
         for (let x = start; x < end;) {
             const content = cells[at + 2 * x]
             const code = content & 0x1f_ffff
-            text += code === 0 ? ' ' : String.fromCodePoint(code)
+            text += content & 0x20_0000 ? this.core.cluster(this.line, x) : code === 0 ? ' ' : String.fromCodePoint(code)
             x += (content >> 22) || 1
         }
         return text
@@ -53,16 +54,23 @@ export class BufferLine implements IBufferLine {
 }
 
 export class Buffer implements IBuffer {
-    readonly type = 'normal'
+    readonly type: 'normal' | 'alternate'
     private core: Core
-    constructor(core: Core) { this.core = core }
-    get cursorY(): number { return this.core.cursorY }
-    get cursorX(): number { return this.core.cursorX }
+    constructor(core: Core, type: 'normal' | 'alternate') {
+        this.core = core
+        this.type = type
+    }
+    private get active(): boolean { return this.core.isAlternate === (this.type === 'alternate') }
+    private get oldest(): number { return this.active ? this.core.oldest : this.core.inactive[0] }
+    get cursorY(): number { return this.active ? this.core.cursorY : this.core.inactive[2] }
+    get cursorX(): number { return this.active ? this.core.cursorX : this.core.inactive[3] }
     get viewportY(): number { return this.baseY }
-    get baseY(): number { return this.core.top - this.core.oldest }
-    get length(): number { return this.baseY + this.core.rows }
+    get baseY(): number { return (this.active ? this.core.top : this.core.inactive[1]) - this.oldest }
+    get length(): number {
+        return this.type === 'alternate' && !this.active ? 0 : this.baseY + this.core.rows
+    }
     getLine(y: number): IBufferLine | undefined {
-        return y >= 0 && y < this.length ? new BufferLine(this.core, this.core.oldest + y) : undefined
+        return y >= 0 && y < this.length ? new BufferLine(this.core, this.oldest + y) : undefined
     }
     getNullCell(): IBufferCell { return new Cell() }
 }
