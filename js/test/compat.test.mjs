@@ -120,6 +120,32 @@ for (const [name, Terminal] of Object.entries({ xterm: xterm.Terminal, local: Lo
         assert.equal(t.buffer.active.getLine(0).translateToString(true), 'abc')
         assert.deepEqual(calls, ['move', 'a', 'move', 'move'])
     })
+
+    test(`${name}: logging follows logLevel and handles replies without listeners`, async () => {
+        const calls = []
+        const logger = Object.fromEntries(['trace', 'debug', 'info', 'warn', 'error'].map(level =>
+            [level, (...args) => calls.push([level, ...args])]))
+        const t = new Terminal({ logger, allowProposedApi: true })
+        await write(t, '\x1b[777z')
+        t.parser.registerCsiHandler({ final: 'y' }, () => true)
+        t.options.logLevel = 'debug'
+        const data = '\x1b[777z\x1b[6n\x1bZ\x1b[y'
+        await write(t, data)
+        t.options.logLevel = 'trace'
+        t.input('x')
+        const bytes = new Uint8Array([65])
+        await write(t, bytes)
+        t.options.logLevel = 'off'
+        await write(t, data)
+        assert.deepEqual(calls, [
+            ['debug', `parsing data  "${data}"`],
+            ['debug', 'Unknown CSI code: ', { identifier: 'z', params: [777] }],
+            ['debug', 'sending data "\x1b[1;1R"'],
+            ['debug', 'Unknown ESC code: ', { identifier: 'Z' }],
+            ['debug', 'sending data "x"'], ['trace', 'sending data (codes)', [120]],
+            ['debug', 'parsing data  "A"'], ['trace', 'parsing data (codes)', bytes]
+        ])
+    })
 }
 
 test('a rejected wasm option cannot poison subsequent configuration', () => {

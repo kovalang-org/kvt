@@ -1,3 +1,4 @@
+import { debugLog } from './log.ts'
 import { internals } from './internals.ts'
 import type { Terminal as ITerminal, ITerminalOptions, ITerminalInitOnlyOptions, IBuffer, IBufferNamespace,
     IMarker, IModes, IParser, IUnicodeHandling, ITerminalAddon } from '@xterm/headless'
@@ -43,6 +44,7 @@ export class Terminal implements ITerminal {
             if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
                 'scrollOnEraseInDisplay', 'tabStopWidth', 'cursorBlink', 'cursorStyle',
                 'termName'].includes(key)) this.#keepViewport(() => this.#core.configure(values))
+            if (key === 'logLevel') this.#logging()
             if (key === 'scrollback') this.#marks?.trim()
         }, key => {
             if (key === 'cols' || key === 'rows') {
@@ -63,6 +65,16 @@ export class Terminal implements ITerminal {
             this.#queue.length = this.#pending = 0
         })
         this.#core.configure(values)
+        this.#logging()
+    }
+    #stopLogging?: () => void
+    #logging(): void {
+        const level = this.#settings.logLevel
+        const enabled = level === 'debug' || level === 'trace'
+        if (enabled === !!this.#stopLogging) return
+        this.#stopLogging?.()
+        this.#stopLogging = enabled ? debugLog(this.#settings, this.#core, this.#events.data) : undefined
+        this.#watch(4, this.#events.data.active)
     }
     #mask = 0
     #watched<T>(kind: number): Emitter<T> {
@@ -70,8 +82,11 @@ export class Terminal implements ITerminal {
     }
     #watch(kind: number, active: boolean): void {
         this.#mask = active ? this.#mask | kind : this.#mask & ~kind
-        if (!this.#core.failure) this.#core.watch(this.#mask & 128 ? this.#mask | 64 : this.#mask)
-        this.#core.onEvents = this.#mask ? events => this.#flush(events) : undefined
+        let mask = this.#mask
+        if (mask & 128) mask |= 64
+        if (this.#stopLogging) mask |= 4
+        if (!this.#core.failure) this.#core.watch(mask)
+        this.#core.onEvents = mask ? events => this.#flush(events) : undefined
     }
     #flush(mask: number): void {
         if (mask & 1) this.#events.bell.fire()

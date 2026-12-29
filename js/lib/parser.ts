@@ -88,7 +88,29 @@ export class Parser implements IParser {
     addEscHandler = this.registerEscHandler
     addOscHandler = this.registerOscHandler
 
-    private register(kind: number, id: number, callback: Handler): IDisposable {
+    // Ordinary (no prefix or intermediates) final bytes not registered by xterm.js.
+    // Use fallback hooks so a user's own handler can claim the sequence first.
+    logUnknown(debug: (message: string, details: object) => void): IDisposable {
+        const hooks: IDisposable[] = []
+        for (let code = 48; code <= 126; code++) {
+            const identifier = String.fromCharCode(code)
+            if (code >= 64 && !'@ABCDEFGHIJKLMPSTXZ`abcdefghlmnrstu'.includes(identifier)) {
+                hooks.push(this.register(CSI, code, header => {
+                    debug('Unknown CSI code: ', { identifier, params: params(header) })
+                    return false
+                }, true))
+            }
+            if (!'78DEHM=>cno|}~'.includes(identifier)) {
+                hooks.push(this.register(ESC, code, () => {
+                    debug('Unknown ESC code: ', { identifier })
+                    return false
+                }, true))
+            }
+        }
+        return { dispose: () => { for (const hook of hooks) hook.dispose() } }
+    }
+
+    private register(kind: number, id: number, callback: Handler, fallback = false): IDisposable {
         if (id !== (id >>> 0)) return { dispose() {} }
         const key = kind * 0x100000000 + id
         let list = this.handlers.get(key)
@@ -105,7 +127,8 @@ export class Parser implements IParser {
             }
         }
         if (!list) this.handlers.set(key, list = [])
-        list.push(callback)
+        if (fallback) list.unshift(callback)
+        else list.push(callback)
         return { dispose: () => {
             const at = list.indexOf(callback)
             if (at === -1) return
