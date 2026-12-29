@@ -121,4 +121,27 @@ if (['cells', 'text'].some((kind) => wanted.test(`${kind} of the screen, again (
 }
 
 await row('new terminal (us)', () => time(() => make().dispose()))
+// With what a new one may put off until it is used. Twenty at a time, as each engine waits for a timer before it writes.
+await row('new terminal, a write and a read of its screen (us)', async () => {
+    const list = []
+    let sum = 0
+    for (let round = 0; round < 40; round++) {
+        start = performance.now()
+        await Promise.all(Array.from({ length: 20 }, () => new Promise((done) => {
+            const t = make()
+            t.write('\x1b[32m~/src\x1b[0m $ ', () => {
+                const buffer = t.buffer.active, cell = buffer.getNullCell()
+                for (let y = 0; y < 24; y++) {
+                    const line = buffer.getLine(y)
+                    for (let x = 0; x < 80; x++) sum += line.getCell(x, cell).getWidth()
+                }
+                t.dispose()
+                done()
+            })
+        })))
+        list.push((performance.now() - start) / 20 * 1000)
+    }
+    if (sum === 0.5) console.log(sum)
+    return median(list.slice(10))
+})
 console.log(JSON.stringify(results))
