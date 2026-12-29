@@ -142,10 +142,10 @@ fn (t: mut Terminal)->widen(x: usize) {
         return
     }
     if (t.modes & INSERT) != 0 {
-        t->insert_columns(t.screen.y, x + 1, end, 1)
+        t->insert_columns(t.screen.y, x + 1, end, 1, t->fill_of_text())
     }
     let s: mut Screen = mut t.screen
-    s->mend(s.y, x + 1, x + 2)
+    s->mend(s.y, x + 1, x + 2, s.cell(s.y, x).emptied())
     let at: Place = s.line
     s->prepare(at, x + 1, x + 2)
     let line: mut []Cell = mut s.pages[at.page][at.start..<(at.start + s.columns)]

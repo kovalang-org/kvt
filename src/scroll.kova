@@ -100,7 +100,7 @@ fn (t: mut Terminal)->delete_lines(count: usize) {
 
 fn (t: mut Terminal)->insert_characters(count: usize) {
     if t.is_between_margins() {
-        t->insert_columns(t.screen.y, t.screen.x, t.right, count)
+        t->insert_columns(t.screen.y, t.screen.x, t.right, count, t->erased())
         t.screen.is_wrapping = false
     }
 }
@@ -124,7 +124,7 @@ fn (t: mut Terminal)->shift_region(x: usize, count: usize, is_insertion: bool) {
     }
     for y in t.top..<t.bottom {
         if is_insertion {
-            t->insert_columns(y, from, t.right, count)
+            t->insert_columns(y, from, t.right, count, t->erased())
         } else {
             t->delete_columns(y, from, t.right, count)
         }
@@ -138,11 +138,10 @@ fn (t: mut Terminal)->shift_region(x: usize, count: usize, is_insertion: bool) {
 }
 
 // Moves the columns from `x` up to `end` to the right.
-fn (t: mut Terminal)->insert_columns(y: usize, x: usize, end: usize, count: usize) {
+fn (t: mut Terminal)->insert_columns(y: usize, x: usize, end: usize, count: usize, fill: Cell) {
     if x >= end {
         return
     }
-    let fill: Cell = t->erased()
     let shift: usize = min(count, end - x)
     let s: mut Screen = mut t.screen
     let first: Cell = s.cell(y, x)

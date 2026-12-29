@@ -31,6 +31,8 @@ struct Reflow {
     base: usize,
     y: usize,
     saved: usize,
+    // The line at the top of what the user looks at.
+    view: usize,
     // What happened to the lines in order, for whoever follows one: an index and a number of lines,
     // put in there if it is positive and taken out if negative; index -1 for lines that went at the
     // top.
@@ -52,6 +54,7 @@ fn (s: mut Screen)->resize_js(
     height: usize,
     scrollback: usize,
     how: Reflowing,
+    view: mut usize,
 ) List<i32> {
     let length: usize = s.history + s.height
     var r = Reflow{
@@ -61,6 +64,7 @@ fn (s: mut Screen)->resize_js(
         base: s.history,
         y: s.y,
         saved: s.saved.y,
+        view: view,
         ..
     }
     for i in 0..<length {
@@ -81,6 +85,7 @@ fn (s: mut Screen)->resize_js(
     if r.lines.len() > r.base + height {
         r.lines->keep_first(r.base + height)
     }
+    view.* = r.view
     return r->finish(mut s, columns, height, x)
 }
 
@@ -98,6 +103,7 @@ fn (r: mut Reflow)->fit_rows(s: Screen, height: usize, adds_rows: bool) {
             }
             if !adds_rows && r.base > 0 && r.lines.len() <= r.base + r.y + added + 1 {
                 r.base -= 1
+                r.view -= min(r.view, 1)
                 added += 1
             } else {
                 r.lines->push(BufferLine{ .. })
@@ -110,6 +116,7 @@ fn (r: mut Reflow)->fit_rows(s: Screen, height: usize, adds_rows: bool) {
                     r.lines->pop()
                 } else {
                     r.base += 1
+                    r.view += 1
                 }
             }
         }
@@ -118,6 +125,7 @@ fn (r: mut Reflow)->fit_rows(s: Screen, height: usize, adds_rows: bool) {
         let gone: usize = r.lines.len() - r.most
         r.lines->drop_first(gone)
         r.base -= min(r.base, gone)
+        r.view -= min(r.view, gone)
         r.saved -= min(r.saved, gone)
         r.changes->append([-1, i32(gone)])
         r.gone += gone
@@ -145,6 +153,10 @@ fn (_: Reflow).trimmed(s: Screen, line: BufferLine) usize {
     }
     if end > 0 && cells[end - 1].is_wide() {
         return end + 1
+    }
+    if end > 0 && (cells[end - 1].bits & LEADING_MARK) != 0 {
+        // A mark alone in its cell has no width.
+        return end - 1
     }
     return end
 }
@@ -231,6 +243,9 @@ fn (r: mut Reflow)->widen(s: Screen, columns: usize, has_cursor_line: bool) {
     r.lines = own kept
     for _ in 0..<removed {
         if r.base > 0 {
+            if r.view == r.base {
+                r.view -= 1
+            }
             r.base -= 1
             continue
         }
@@ -292,6 +307,9 @@ fn (r: mut Reflow)->narrow(s: Screen, columns: usize, has_cursor_line: bool) {
             } else if (
                 r.base == 0 || r.base + r.screen.height < min(r.most, r.lines.len() + inserted)
             ) {
+                if r.view == r.base {
+                    r.view += 1
+                }
                 r.base += 1
             }
         }
@@ -439,6 +457,7 @@ fn (r: mut Reflow)->finish(s: mut Screen, columns: usize, height: usize, x: usiz
     r.screen.saved.x = min(s.saved.x + usize(s.saved.is_wrapping), columns - 1)
     r.screen.saved.is_wrapping = false
     r.screen.keyboard = s.keyboard
+    r.screen.mends_with_pen = s.mends_with_pen
     r.screen->move_to(min(r.y, height - 1), min(x, columns - 1))
     r.screen.cleared = s.cleared
     if ABOVE_32_BITS == 0 {
@@ -462,16 +481,18 @@ fn (t: mut Terminal)->resize_as_xterm_js(columns: usize, rows: usize) {
         has_cursor_line: false,
         adds_rows: main.adds_rows,
     }
+    var alternate_view: usize = 0
     if t.on_alternate {
-        t.screen->resize_js(columns, rows, 0, alternate)
+        t.screen->resize_js(columns, rows, 0, alternate, mut alternate_view)
         if t.other != null {
-            t.changes = t.other->resize_js(columns, rows, scrollback, main)
+            t.changes = t.other->resize_js(columns, rows, scrollback, main, mut t.view)
         }
     } else {
-        t.changes = t.screen->resize_js(columns, rows, scrollback, main)
+        t.changes = t.screen->resize_js(columns, rows, scrollback, main, mut t.view)
         if t.other != null {
-            t.other->resize_js(columns, rows, 0, alternate)
+            t.other->resize_js(columns, rows, 0, alternate, mut alternate_view)
         }
+        t.alternate_rows = max(t.alternate_rows, rows)
     }
     t->reset_margins()
     t.main_top = 0

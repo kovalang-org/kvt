@@ -37,6 +37,12 @@ pub struct Terminal {
     main_top: usize = 0,
     main_bottom: usize = 0,
     main_tabs: List<bool> = List<bool>.new(),
+    // How many lines its alternate screen can hold when it is shown next: the most rows there were
+    // since it was left. After the rows get fewer it has a scrollback.
+    alternate_rows: usize = 0,
+    // The line of the main screen's buffer at the top of what the user looks at. The host sets it
+    // before a resize, which moves it.
+    pub view: usize = 0,
     // The one in use.
     screen: Screen,
     // The one not in use, null before the first switch to the alternate screen.
@@ -114,6 +120,8 @@ pub fn Terminal.new(options: Options) Terminal {
         ..
     }
     terminal.parser.xterm_js = options.xterm_js
+    terminal.screen.mends_with_pen = options.xterm_js
+    terminal.alternate_rows = high
     terminal->update_plain()
     terminal->reset_tabs()
     return terminal
@@ -128,9 +136,14 @@ fn (o: Options).modes_after_reset() u32 {
 
 // The lines of scrollback the limits allow.
 fn (o: Options).scrollback(columns: usize, height: usize) usize {
+    return min(o.scrollback_lines, o.most_scrollback(columns, height))
+}
+
+// The same whatever the limit in lines.
+fn (o: Options).most_scrollback(columns: usize, height: usize) usize {
     let row_bytes: usize = (columns + 1) * 8
     let most: usize = MAX_PAGES * (PAGE_CELLS / columns) - height
-    return min(min(o.scrollback_lines, o.scrollback_bytes / row_bytes), most)
+    return min(o.scrollback_bytes / row_bytes, most)
 }
 
 fn (t: mut Terminal)->reset_tabs() {

@@ -125,6 +125,13 @@ export class Buffer implements IBuffer {
         return this.pinned === undefined ? this.baseY : Math.min(this.baseY, Math.max(0, this.pinned - this.oldest))
     }
     set viewportY(y: number) { this.pinned = y >= this.baseY ? undefined : this.oldest + Math.max(0, y) }
+    // Does what may resize the terminal, where the viewport moves as xterm.js moves it.
+    keepViewport(change: () => void): void {
+        if (this.pinned === undefined) return change()
+        this.core.view = this.viewportY
+        change()
+        this.pinned = this.oldest + this.core.view
+    }
     get baseY(): number { return (this.active ? this.core.top : this.core.inactive[1]) - this.oldest }
     get length(): number {
         return this.type === 'alternate' && !this.active ? 0 : this.baseY + this.core.rows

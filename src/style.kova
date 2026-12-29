@@ -40,6 +40,9 @@ const PALETTE: u32 = 1 << 24
 
 const RGB: u32 = 2 << 24
 
+// Only with Options.xterm_js, for an underline without its extended attributes.
+const BARE_UNDERLINE: u32 = 7
+
 // Only with Options.xterm_js, where the API distinguishes SGR 38;5;1 from SGR 31.
 const PALETTE_256: u32 = 3 << 24
 

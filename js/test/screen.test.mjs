@@ -54,6 +54,27 @@ describe('InputHandler', () => {
         await same({}, '\x1b[?1049h\r\n\x1b[31m\x1b[s\x1b[?1049lTEST', '\x1b[?1049h\x1b[uTEST')
         await same({}, '\x1b[42m\x1b[?1049h')
     })
+    test('the alternate screen has a scrollback after the rows get fewer', async () => {
+        const lines = '\x1b[H' + Array.from({ length: 10 }, (_, i) => i + 1).join('\r\n')
+        const size = { cols: 10, rows: 8 }, fewer = ['resize', 10, 4]
+        for (const mode of [47, 1047, 1049]) {
+            const show = `\x1b[?${mode}h`, leave = `\x1b[?${mode}l`
+            await same(size, 'hi', fewer, show + lines)
+            await same(size, 'hi', fewer, ['resize', 10, 6], show + lines)
+            await same(size, 'hi', fewer, ['resize', 10, 12], show + lines)
+            await same(size, 'hi', fewer, show + lines, leave, show + lines, leave)
+            await same(size, 'hi', fewer, show + lines, ['resize', 12, 3], lines, ['resize', 10, 9], lines, leave, show + lines)
+            await same(size, show, fewer, lines, leave, show + lines)
+            await same(size, 'hi', fewer, '\x1bc', show + lines)
+            await same(size, 'hi', fewer, show + lines, '\x1bc', show + lines)
+        }
+    })
+    test('the viewport after a resize while scrolled up', async () => {
+        const text = 'abcdefghijklmno\r\n'.repeat(12)
+        for (const line of [0, 3, 9]) for (const [cols, rows] of [[4, 5], [20, 5], [10, 2], [10, 9], [6, 8]]) {
+            await same({ cols: 10, rows: 5, scrollback: 60 }, text, ['scrollToLine', line], ['resize', cols, rows], ['resize', 10, 5])
+        }
+    })
     test('cursor movement, also out of range', async () => {
         for (const final of 'ABCDEFGHf`adeIZ') for (const n of ['', 0, 1, 4, 999]) for (const from of ['', '\x1b[5;5H', '\x1b[999;999H', '\x1b[3;1Habcdefghij']) {
             await same({ cols: 10, rows: 10 }, from, `\x1b[${n}${final}`, `\x1b[${n}${final}`, 'x')

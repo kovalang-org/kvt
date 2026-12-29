@@ -55,12 +55,12 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
         end = t.right_edge()
     }
     if (t.modes & INSERT) != 0 {
-        t->insert_columns(t.screen.y, t.screen.x, end, columns)
+        t->insert_columns(t.screen.y, t.screen.x, end, columns, t->fill_of_text())
     }
     let base: Cell = t->base()
     let s: mut Screen = mut t.screen
     let x: usize = s.x
-    s->mend(s.y, x, x + columns)
+    s->mend(s.y, x, x + columns, base)
     let at: Place = s.line
     s->prepare(at, x, x + columns)
     let line: mut []Cell = mut s.pages[at.page][at.start..<(at.start + s.columns)]
@@ -75,14 +75,19 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
     s.x = min(x + columns, end - 1)
 }
 
+// What printing leaves empty: in xterm.js in the text's style.
+fn (t: mut Terminal)->fill_of_text() Cell {
+    if t.options.xterm_js {
+        return t->base()
+    }
+    return t->erased()
+}
+
 // Leaves the last column empty, as a wide character doesn't fit. Before a margin that is an empty
 // cell like others.
 fn (t: mut Terminal)->skip_column() {
     let x: usize = t.screen.x
-    var fill: Cell = t->erased()
-    if t.options.xterm_js {
-        fill = t->base()
-    }
+    let fill: Cell = t->fill_of_text()
     t.screen->erase(t.screen.y, x, x + 1, fill)
     if t.has_side_margins() {
         return
@@ -184,11 +189,11 @@ fn (t: mut Terminal)->put_row(content: u32, columns: usize, count: usize) usize 
     let times: usize = min(count, (end - x) / columns)
     let to: usize = x + times * columns
     if (t.modes & INSERT) != 0 {
-        t->insert_columns(t.screen.y, x, end, times * columns)
+        t->insert_columns(t.screen.y, x, end, times * columns, t->fill_of_text())
     }
     let bits: u64 = t->base().bits
     let s: mut Screen = mut t.screen
-    s->mend(s.y, x, to)
+    s->mend(s.y, x, to, Cell{ bits: bits })
     let at: Place = s.line
     s->prepare(at, x, to)
     if columns == 1 {

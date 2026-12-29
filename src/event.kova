@@ -170,13 +170,24 @@ fn (t: mut Terminal)->finish_event() {
     }
 }
 
-fn (t: mut Terminal)->scroll_for_erase(rows: usize) {
-    for i in 0..<rows {
-        if !t.on_alternate && t.top == 0 && t.screen.history == t.screen.scrollback {
+// To be called before a scroll of the region by one row when someone watches. In xterm.js the lines
+// below a region that starts at the top are pushed down by it.
+fn (t: mut Terminal)->note_scroll() {
+    t.pending_events |= t.watched & WATCH_SCROLL
+    if !t.on_alternate && t.top == 0 {
+        if t.screen.history == t.screen.scrollback {
             t.pending_events |= t.watched & WATCH_MARKERS
         }
+        if t.bottom != t.screen.height {
+            t->splice(t.bottom, t.screen.height + 1, 1)
+        }
+    }
+}
+
+fn (t: mut Terminal)->scroll_for_erase(rows: usize) {
+    for i in 0..<rows {
+        t->note_scroll()
         t->scroll_up(t.top, 1)
-        t.pending_events |= t.watched & WATCH_SCROLL
         if t.pending_events != 0 {
             t.after_event = AfterEvent.Erase{ rows: rows - i - 1 }
             return

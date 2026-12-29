@@ -53,6 +53,15 @@ export js fn resize(t: mut Term, columns: usize, rows: usize) {
     t.inner->resize(columns, rows)
 }
 
+// The line at the top of what the user looks at in the main screen's buffer: a resize moves it.
+export js fn set_view(t: mut Term, line: usize) {
+    t.inner.view = line
+}
+
+export js fn view(t: Term) usize {
+    return t.inner.view
+}
+
 // Writes to `Term.seen` the oldest line, the screen's top line, the cursor's row and column,
 // whether the alternate screen is on, the number of styles, of sweeps, and of line shifts on each
 // screen.

@@ -147,6 +147,8 @@ export class Core {
         }
     }
 
+    get view(): number { return this.lib.view(this.term) }
+    set view(line: number) { this.lib.set_view(this.term, line) }
     markerSplice(): Int32Array { return this.lib.splice_rows(this.term) }
     resizeChanges(): Int32Array { return this.lib.resize_changes(this.term) }
     resize(cols: number, rows: number): void {
@@ -243,7 +245,9 @@ export class Core {
         for (let i = 0, at = this.styleCount * STYLE; i < read.length; i += 4, at += STYLE) {
             const attrs = read[i + 3]
             const urlId = attrs >>> 12
-            const underlineStyle = urlId ? 5 : attrs >> 9 & 7
+            const kind = attrs >> 9 & 7
+            // 7 is an underline whose style xterm.js forgot.
+            const underlineStyle = urlId ? 5 : kind === 7 ? 0 : kind
             const underlineColor = color(read[i + 2])
             this.extended[at / STYLE] = underlineStyle ? {
                 ext: underlineStyle << 26 | underlineColor, urlId, underlineStyle, underlineColor, underlineVariantOffset: 0

@@ -47,6 +47,9 @@ struct Screen {
     seen: Seen = Seen{ .. },
     // The lowest `head` at which the screen was cleared since `take_cleared`.
     cleared: usize = usize.MAX,
+    // Whether what is left of a wide character takes the style of the text that cut it, as in
+    // xterm.js.
+    mends_with_pen: bool = false,
     // Where the cells of the cursor's row are: `move_to_row` keeps it.
     line: Place = Place{ row: 0, page: 0, start: 0 },
 }
@@ -289,28 +292,36 @@ fn (s: mut Screen)->clear_cut(y: usize, from: usize, to: usize, fill: Cell) {
     }
 }
 
-// The same before text is written over them: what is left of the characters keeps its style.
-fn (s: mut Screen)->mend(y: usize, from: usize, to: usize) {
+// The same before text in the style of `base` is written over them.
+fn (s: mut Screen)->mend(y: usize, from: usize, to: usize, base: Cell) {
     if (s.row(y).flags & HAS_WIDE) != 0 {
-        s->split(y, from)
-        s->split(y, to)
+        s->split(y, from, base)
+        s->split(y, to, base)
     }
 }
 
 // Empties a wide character whose second half is at `x`, but for its style. The first half may have
 // been overwritten already.
-fn (s: mut Screen)->split(y: usize, x: usize) {
+fn (s: mut Screen)->split(y: usize, x: usize, base: Cell) {
     let place: Place = s.place(y)
     if x == 0 || x >= usize(s.rows[place.row].used) {
         return
     }
+    let is_pens: bool = s.mends_with_pen
     let cells: mut []Cell = mut s.pages[place.page][place.start..<(place.start + s.columns)]
     if cells[x].is_second_half() {
         if cells[x - 1].is_wide() {
-            cells[x - 1] = cells[x - 1].emptied()
+            cells[x - 1] = cells[x - 1].leftover(base, is_pens)
         }
-        cells[x] = cells[x].emptied()
+        cells[x] = cells[x].leftover(base, is_pens)
     }
+}
+
+fn (cell: Cell).leftover(base: Cell, is_pens: bool) Cell {
+    if is_pens {
+        return base
+    }
+    return cell.emptied()
 }
 
 fn min(a: usize, b: usize) usize {

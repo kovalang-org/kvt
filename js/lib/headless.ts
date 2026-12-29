@@ -38,7 +38,7 @@ export class Terminal implements ITerminal {
         const { settings: o, values } = options(initial, key => {
             if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
                 'scrollOnEraseInDisplay', 'tabStopWidth', 'windowOptions', 'cursorBlink', 'cursorStyle',
-                'termName'].includes(key)) this.core.configure(values)
+                'termName'].includes(key)) this.keepViewport(() => this.core.configure(values))
             if (key === 'scrollback') this.marks?.trim()
         }, () => {
             const modes = this.core.modes
@@ -157,14 +157,17 @@ export class Terminal implements ITerminal {
         }
         this.events.data.fire(data)
     }
+    private keepViewport(change: () => void): void {
+        if (this.buffers) this.buffers.normal.keepViewport(change)
+        else change()
+    }
     resize(cols: number, rows: number): void {
         integers(cols, rows)
         if (cols === this.cols && rows === this.rows) return
         cols = Math.max(cols, 2)
         rows = Math.max(rows, 1)
         const event = { cols, rows, colsChanged: cols !== this.cols, rowsChanged: rows !== this.rows }
-        if (this.marks) this.marks.resize(cols, rows)
-        else this.core.resize(cols, rows)
+        this.keepViewport(() => this.marks ? this.marks.resize(cols, rows) : this.core.resize(cols, rows))
         this.events.resize.fire(event)
     }
     get modes(): IModes {

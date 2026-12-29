@@ -47,12 +47,12 @@ export class Markers {
     }
     splice(): void {
         const [from, end, shift] = this.core.markerSplice()
-        if (end === 0) return this.trim()
         for (const m of this.list.slice()) {
             if (m.line < from || m.line >= end) continue
             m.line += shift
             if (!shift || m.line < from || m.line >= end) m.dispose()
         }
+        this.trim()
     }
     // Follows the lines as xterm.js's markers do: each change counts from the lines the one before it left.
     resize(cols: number, rows: number): void {
