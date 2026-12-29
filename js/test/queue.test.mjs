@@ -88,6 +88,8 @@ for (const failure of ['handler', 'callback', 'rejection', 'listener']) {
     test(`write queue after a ${failure} error`, () => {
         function run(name) {
             return execFileSync(process.execPath, ['-e', `
+                // Both yield between writes after 12 ms, so a pause of the machine would change the order.
+                performance.now = () => 0
                 const { Terminal } = require(${JSON.stringify(name)})
                 const t = new Terminal({ allowProposedApi: true, logLevel: 'off' })
                 const trace = []
