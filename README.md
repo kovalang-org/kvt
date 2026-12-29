@@ -1,6 +1,6 @@
 # kvt
 
-**A terminal emulator core in pure Kova, 7x faster than libghostty-vt, with a C ABI.**
+**A terminal emulator core in pure Kova, 7x faster than libghostty-vt on [vtebench](https://github.com/alacritty/vtebench), with a C ABI.**
 
 ## Quick Start
 
@@ -83,7 +83,7 @@ Further right means faster to build and higher means faster to run, both relativ
 
 Each core reads the 12 [vtebench](https://github.com/alacritty/vtebench) inputs in 64 KiB chunks. The timings don't include drawing. The screen is 80 × 24 with 10,000 lines of scrollback. The Unicode input omits 316 characters for which the cores disagree on width or joining.
 
-Run time is the geometric mean over the 12 inputs. kvt never reads what has scrolled out of the scrollback before the screen is read, which is most of the output in five of the scrolling inputs; the final screens are the same. A wrong screen costs at least as much wall time as the slowest correct one. That affects cvt on one input.
+Run time is the geometric mean over the 12 inputs. kvt never reads what has scrolled out of the scrollback before the screen is read, which is most of the output in five of the scrolling inputs. There it is 28 to 50 times faster than libghostty-vt, and 1.1 to 3.3 times on the other seven. The final screens are the same. A wrong screen costs at least as much wall time as the slowest correct one. That affects cvt on one input.
 
 | Program | Language | Build wall time | Run wall time | Compile memory | Right / 12 |
 | --- | --- | ---: | ---: | ---: | ---: |

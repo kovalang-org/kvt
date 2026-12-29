@@ -1,15 +1,14 @@
-// node bench/race.mjs INPUTS, the directory that ../bench/inputs.py writes. See bench/README.md.
+// node bench/race.mjs INPUTS, the directory that vtebench.py writes. See README.md.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync, fork, spawn } from 'node:child_process'
 import { on, once } from 'node:events'
-import { agentLog } from './log.mjs'
 
 const ours = new URL('../dist/headless.cjs', import.meta.url).href
 const [directory, child, kind] = process.argv.slice(2)
 const { COUNTS, OUT, MODE = 'fresh', ONLY = '.', RUNS = 5, WARM = 2, SCROLLBACK = 10000 } = process.env
-const inputs = `agent vim nvim htop build less tmux ls gitlog cat cjk emoji cursor_motion dense_cells light_cells medium_cells
+const inputs = `cursor_motion dense_cells light_cells medium_cells
     scrolling scrolling_bottom_region scrolling_bottom_small_region scrolling_fullscreen scrolling_top_region
     scrolling_top_small_region sync_medium_cells unicode`.split(/\s+/)
 const sustained = MODE === 'sustained', peak = MODE === 'peak'
@@ -231,13 +230,10 @@ async function race(dir, children) {
         let bytes
         const file = `${dir}/input.bin`
         if (inputs.includes(row)) {
-            let data = agentLog
-            if (row !== 'agent') {
-                const fd = fs.openSync(path.join(directory, row + '.bin'))
-                const head = Buffer.allocUnsafe(4 << 20)
-                data = head.subarray(0, fs.readSync(fd, head))
-                fs.closeSync(fd)
-            }
+            const fd = fs.openSync(path.join(directory, row + '.bin'))
+            const head = Buffer.allocUnsafe(4 << 20)
+            const data = head.subarray(0, fs.readSync(fd, head))
+            fs.closeSync(fd)
             bytes = data.length
             fs.writeFileSync(file, data)
         }
