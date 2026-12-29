@@ -31,17 +31,20 @@ fn main(args: []String, io: std::Io) u8!std::IoError {
         stderr::print(USAGE, io)
         return 2
     }
-    var terminal = kvt::Terminal.new(kvt::Options{ columns: columns, rows: rows, .. })
+    var deferred = kvt::Deferred.new(
+        kvt::Terminal.new(kvt::Options{ columns: columns, rows: rows, .. }),
+    )
     var file: fs::FileReader = try fs::FileReader.open(args[3], io)
     var buffer = List<u8>.filled(PIECE, 0)
     for let piece = try file->read(mut buffer, io) {
-        terminal->feed(piece)
-        terminal->take_replies()
-        terminal->take_events()
+        deferred->feed(piece)
+        deferred->take_replies()
+        deferred->take_events()
     }
     if output == Output.Nothing {
         return 0
     }
+    let terminal: kvt::Terminal = deferred->read()
     var out = std::BufferedWriter<fs::FileWriter>.new(fs::FileWriter.stdout(io))
     let top: usize = terminal.top_line()
     for line in top..<(top + terminal.rows()) {
