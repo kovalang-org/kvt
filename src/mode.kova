@@ -170,6 +170,7 @@ fn (t: mut Terminal)->show_screen(is_alternate: bool) {
     if t.on_alternate == is_alternate {
         return
     }
+    t.pending_events |= t.watched & (WATCH_SCROLL | WATCH_BUFFER)
     t.on_alternate = is_alternate
     if t.other == null {
         t.other = Screen.new(t.screen.columns, t.screen.height, 0, ALTERNATE)
@@ -288,4 +289,5 @@ pub fn (t: mut Terminal)->reset() {
     }
     t.palette->clear()
     t->note(Event.Colors)
+    t.pending_events = 0
 }

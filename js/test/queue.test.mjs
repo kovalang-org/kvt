@@ -48,3 +48,17 @@ test('the viewport stays on its line until user input', async () => {
     t.clear()
     assert.equal(b.viewportY, 0)
 })
+
+test('parser stops on each event, even inside CSI, not on each cursor move', async () => {
+    const t = new Terminal({ allowProposedApi: true, rows: 2 })
+    const calls = []
+    const b = t.buffer.active
+    t.onScroll(n => calls.push(['scroll', n, b.baseY]))
+    t.onLineFeed(() => calls.push(['lf', b.cursorY, b.cursorX]))
+    t.onBell(() => calls.push(['bell', b.cursorX]))
+    t.onCursorMove(() => calls.push(['cursor', b.cursorX]))
+    t.parser.registerCsiHandler({ final: 'm' }, params => { calls.push(params); return false })
+    await new Promise(done => t.write('a\nb\n\n\x1b[3\x071mc', done))
+    assert.deepEqual(calls, [['lf', 1, 1], ['scroll', 1, 1], ['lf', 1, 2], ['scroll', 2, 2],
+        ['lf', 1, 2], ['bell', 2], [31], ['cursor', 3]])
+})

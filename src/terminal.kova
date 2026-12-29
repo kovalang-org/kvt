@@ -43,7 +43,8 @@ pub struct Terminal {
     // The shape set by DECSCUSR, 0 to 6.
     cursor_shape: u8 = 0,
     watched: u32 = 0,
-    notifications: String = "",
+    pending_events: u32 = 0,
+    notification: String = "",
     title_text: String = "",
     replies: String = "",
     events: List<Event> = List<Event>.new(),

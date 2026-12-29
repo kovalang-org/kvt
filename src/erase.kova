@@ -25,7 +25,12 @@ fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
             t->erase_rows(0, t.screen.height, is_selective)
             t.screen.cleared = min(t.screen.cleared, t.screen.head)
         }
-        3 => t.screen.history = 0
+        3 => {
+            if t.screen.history > 0 {
+                t.pending_events |= t.watched & WATCH_SCROLL
+                t.screen.history = 0
+            }
+        }
         _ => {}
     }
 }

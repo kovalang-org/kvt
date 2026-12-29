@@ -38,7 +38,7 @@ pub fn (t: mut Terminal)->take_events() List<Event> {
 fn (t: mut Terminal)->note(event: own Event) {
     if t.options.xterm_js {
         match event {
-            Event.Bell => t->notify(WATCH_BELL, "")
+            Event.Bell => t.pending_events |= t.watched & WATCH_BELL
             _ => {}
         }
         return
@@ -67,19 +67,22 @@ const WATCH_BELL: u32 = 1
 const WATCH_TITLE: u32 = 2
 const WATCH_DATA: u32 = 4
 
+const WATCH_FEED: u32 = 8
+const WATCH_SCROLL: u32 = 16
+const WATCH_BUFFER: u32 = 32
+const WATCH_RESET: u32 = 64
+
 pub fn (t: mut Terminal)->watch(mask: u32) {
     t.watched = mask
 }
 
 fn (t: mut Terminal)->notify(kind: u32, text: String) {
-    if (t.watched & kind) == 0 || t.notifications.len() > t.options.sequence_bytes {
-        return
+    if (t.watched & kind) != 0 {
+        t.pending_events |= kind
+        t.notification = text.clone()
     }
-    t.notifications->push(u8(kind))
-    t.notifications->append(text)
-    t.notifications->push(0)
 }
 
-pub fn (t: mut Terminal)->take_notifications() String {
-    return mem::replace(mut t.notifications, "")
+pub fn (t: mut Terminal)->take_notification() String {
+    return mem::replace(mut t.notification, "")
 }

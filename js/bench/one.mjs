@@ -40,7 +40,7 @@ for (let i = 0; i < 4000; i++) {
 }
 const logBytes = bytes(log)
 
-const inputs = { 'agent log': logBytes }
+const inputs = { 'agent log': logBytes, 'agent log with onLineFeed': logBytes }
 if (folder) for (const file of fs.readdirSync(folder).filter((f) => f.endsWith('.bin')).sort()) {
     const fd = fs.openSync(path.join(folder, file)), head = Buffer.alloc(4 << 20)
     inputs[path.basename(file, '.bin')] = new Uint8Array(head.subarray(0, fs.readSync(fd, head)))
@@ -52,6 +52,7 @@ for (const [input, data] of Object.entries(inputs)) {
     const list = []
     for (let i = 0; i < 7; i++) {
         const t = make()
+        if (input === 'agent log with onLineFeed') t.onLineFeed(() => {})
         start = performance.now()
         for (const piece of pieces) t.write(piece)
         await wait(t, '')

@@ -133,8 +133,8 @@ export js fn watch(t: mut Term, mask: u32) {
     t.inner->watch(mask)
 }
 
-export js fn notifications(t: mut Term) String {
-    return t.inner->take_notifications()
+export js fn notification(t: mut Term) String {
+    return t.inner->take_notification()
 }
 
 export js fn modes(t: Term) u32 {

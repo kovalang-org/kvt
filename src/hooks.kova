@@ -8,7 +8,7 @@ const OSC_HOOK: u32 = 4
 pub struct Hooks {
     watched: Set<u64> = Set<u64>.new(),
     short: usize = 0,
-    // 0 at the end of the input, 1 ESC, 2 CSI, 3 DCS, 4 OSC.
+    // 0 at the end of the input, 1 ESC, 2 CSI, 3 DCS, 4 OSC, 5 events (mask above bit 7).
     pub kind: u32 = 0,
     id: u32 = 0,
     offset: usize = 0,
@@ -173,16 +173,16 @@ fn (h: mut Hooks)->short_sequence(state: State, byte: u8) bool {
 pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
     h.kind = 0
     var i: usize = 0
-    for i < bytes.len() {
+    for i < bytes.len() && t.pending_events == 0 {
         t->sweep_when_due()
         let end: usize = i + min(PIECE, bytes.len() - i)
-        for i < end {
+        for i < end && t.pending_events == 0 {
             if t.parser.state == State.Ground && t.parser.needed == 0 {
                 i = t->feed_ground(bytes[..<end], i, h.short != 0)
             } else if t.parser.is_in_text() {
                 i = t.parser->feed_text(bytes[..<end], i)
             }
-            if i == end {
+            if i == end || t.pending_events != 0 {
                 break
             }
             let state: State = t.parser.state
@@ -207,6 +207,11 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
                 }
             }
         }
+    }
+    // The last step may have produced events, including when resuming an unhandled sequence.
+    if t.pending_events != 0 {
+        h.kind = 5 | (t.pending_events << 8)
+        t.pending_events = 0
     }
     return i
 }
@@ -234,7 +239,8 @@ pub fn (t: mut Terminal)->resume_hook(h: mut Hooks, handled: bool) {
                 }
             }
         }
-        _ => {}
+        // A control within a CSI must leave its parameters intact.
+        _ => return
     }
     h->start()
 }

@@ -65,8 +65,7 @@ export class Core {
     wcwidth(code: number): number { return this.lib.wcwidth6(code) }
     kvtWidth(text: string): number { return this.lib.kvt_width(text) }
 
-    // Flush pending events before control passes to a registered parser handler.
-    beforeHandler?: () => void
+    onEvents?: (mask: number) => void
 
     // A promise holds the write queue at this input until all its handlers have finished.
     feed(data: string | Uint8Array): void | Promise<void> {
@@ -96,13 +95,16 @@ export class Core {
     get modes(): number { return this.lib.modes(this.term) }
     clear(): void { this.lib.clear(this.term); this.changed() }
     reset(): void { this.lib.reset(this.term); this.changed() }
-    watch(mask: number): void { this.lib.watch(this.term, mask) }
-    notifications(): string { return this.lib.notifications(this.term) }
+    watch(mask: number): void {
+        this.watchEvents = !!mask
+        this.lib.watch(this.term, mask)
+    }
+    notification(): string { return this.lib.notification(this.term) }
     private finishInput(kind: number): void | Promise<void> {
         this.changed()
         while (kind) {
-            this.beforeHandler?.()
-            const handled = kind === 5 || this.parser.dispatch(kind, this.lib.header(this.input),
+            if (kind >= 256) this.onEvents?.(kind >>> 8)
+            const handled = kind >= 256 || this.parser.dispatch(kind, this.lib.header(this.input),
                 kind >= 3 ? this.lib.payload(this.term, this.input) : '')
             if (handled instanceof Promise) {
                 return handled.then(done => this.finishInput(this.lib.resume(this.term, this.input, done)))

@@ -19,9 +19,9 @@ export class Terminal implements ITerminal {
     private buffers?: { active: Buffer, normal: Buffer, alternate: Buffer, onBufferChange: IBufferNamespace['onBufferChange'] }
     private events = {
         bell: this.watched<void>(1), binary: new Emitter<string>(), data: this.watched<string>(4),
-        cursorMove: new Emitter<void>(), lineFeed: new Emitter<void>(), scroll: new Emitter<number>(),
+        cursorMove: new Emitter<void>(), lineFeed: this.watched<void>(8), scroll: this.watched<number>(16),
         resize: new Emitter<{ cols: number, rows: number, colsChanged: boolean, rowsChanged: boolean }>(), title: this.watched<string>(2),
-        writeParsed: new Emitter<void>(), buffer: new Emitter<IBuffer>()
+        writeParsed: new Emitter<void>(), buffer: this.watched<IBuffer>(32)
     }
     get onBell() { return this.events.bell.event }
     get onBinary() { return this.events.binary.event }
@@ -48,20 +48,16 @@ export class Terminal implements ITerminal {
         return new Emitter(active => {
             this.mask = active ? this.mask | kind : this.mask & ~kind
             this.core.watch(this.mask)
-            this.core.beforeHandler = this.mask ? () => this.flush() : undefined
+            this.core.onEvents = this.mask ? events => this.flush(events) : undefined
         })
     }
-    private flush(): void {
-        const data = this.core.notifications()
-        for (let i = 0; i < data.length;) {
-            const end = data.indexOf('\0', i)
-            switch (data.charCodeAt(i)) {
-                case 1: this.events.bell.fire(); break
-                case 2: this.events.title.fire(data.slice(i + 1, end)); break
-                case 4: this.input(data.slice(i + 1, end), false); break
-            }
-            i = end + 1
-        }
+    private flush(mask: number): void {
+        if (mask & 1) this.events.bell.fire()
+        if (mask & 2) this.events.title.fire(this.core.notification())
+        if (mask & 4) this.input(this.core.notification(), false)
+        if (mask & 16) this.events.scroll.fire(this.namespace.active.viewportY)
+        if (mask & 32) this.events.buffer.fire(this.namespace.active)
+        if (mask & 8) this.events.lineFeed.fire()
     }
     get cols(): number { return this.core.cols }
     get rows(): number { return this.core.rows }
@@ -88,6 +84,8 @@ export class Terminal implements ITerminal {
 
     private queue: { data: string | Uint8Array, done?: () => void }[] = []
     private pending = 0
+    private startX = 0
+    private startY = 0
     private userInput = false
     write(data: string | Uint8Array, done?: () => void): void {
         if (this.pending > 50_000_000) throw new Error('write data discarded, use flow control to avoid losing data')
@@ -108,6 +106,10 @@ export class Terminal implements ITerminal {
         while (count < this.queue.length) {
             const { data, done } = this.queue[count++]
             if (!resume) {
+                if (this.events.cursorMove.active) {
+                    this.startX = this.core.cursorX
+                    this.startY = this.core.cursorY
+                }
                 const waiting = this.core.feed(data)
                 if (waiting) {
                     waiting.then(() => this.drain(count - 1, start, true))
@@ -115,7 +117,8 @@ export class Terminal implements ITerminal {
                 }
             }
             resume = false
-            if (this.mask) this.flush()
+            if (this.events.cursorMove.active &&
+                (this.core.cursorX !== this.startX || this.core.cursorY !== this.startY)) this.events.cursorMove.fire()
             done?.()
             this.pending -= data.length
             if (performance.now() - start >= 12) break
