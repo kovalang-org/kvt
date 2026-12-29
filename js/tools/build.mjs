@@ -12,7 +12,8 @@ fs.writeFileSync(`${wasm}/module.d.ts`,
     fs.readFileSync(`${wasm}/app.d.ts`, 'utf8').replace('instantiate(): Promise<Library>', 'instantiate(): Library'))
 for (const [format, name] of [['esm', 'mjs'], ['cjs', 'cjs']]) {
     await build({
-        entryPoints: [`${root}lib/headless.ts`], outfile: `${root}dist/headless.${name}`,
+        entryPoints: [`${root}lib/${format === 'esm' ? 'esm' : 'headless'}.ts`],
+        outfile: `${root}dist/headless.${name}`,
         bundle: true, format, target: 'es2022', logLevel: 'warning',
         alias: { '#kvt': `${wasm}/module.js` },
     })
