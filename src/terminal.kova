@@ -51,6 +51,7 @@ pub struct Terminal {
     watched: u32 = 0,
     splice_rows: [3]i32 = [0, 0, 0],
     pending_events: u32 = 0,
+    after_event: AfterEvent = AfterEvent.Done,
     notification: String = "",
     title_text: String = "",
     replies: String = "",

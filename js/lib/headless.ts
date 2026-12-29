@@ -200,6 +200,7 @@ export class Terminal implements ITerminal {
         integers(line)
         const b = this.namespace.active
         const from = b.viewportY
+        if (line < 0 && !from) return
         b.viewportY = line
         if (b.viewportY !== from) this.events.scroll.fire(b.viewportY)
     }

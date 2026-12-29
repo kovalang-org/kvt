@@ -21,3 +21,4 @@ terminal.write('hello', () => {
 - The five-second warning timer is cancelled when the handler settles, so it does not keep Node running.
 - Where lines aren't wrapped again on a resize (the alternate screen, `windowsMode` and older ConPTY), making the terminal narrower cuts them: `getLine().length` is the new width, and after making it wider again the text past the edge is gone until the program draws it. xterm.js keeps that text and the old length.
 - A character whose UTF-8 bytes come in two writes is always kept. xterm.js drops it if the last byte of the first write is 0x80 and not the character's first, which hits dashes, curly quotes, `…` and CJK punctuation such as `。`.
+- `terminal.markers` holds only markers you registered. It does not expose the internal markers xterm.js creates to track OSC 8 hyperlinks.

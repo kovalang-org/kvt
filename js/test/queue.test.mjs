@@ -124,3 +124,14 @@ test('input changes options, including through soft reset; replies use those opt
     await new Promise(done => t.write('\x1b[20$p', done))
     assert.equal(replies.at(-1), '\x1b[20;2$y')
 })
+
+test('onScroll sees each blank continuation and every row scrolled by ED 2, not ED 3', async () => {
+    const t = new Terminal({ allowProposedApi: true, rows: 2, cols: 3, scrollOnEraseInDisplay: true })
+    const b = t.buffer.active
+    const calls = []
+    t.scrollLines(-1)
+    t.onScroll(y => calls.push([y, b.cursorX, b.getLine(y + 1).translateToString(true)]))
+    await new Promise(done => t.write('abcdefg\x1b[2J\x1b[3J', done))
+    assert.deepEqual(calls, [[1, 0, ''], [2, 1, ''], [3, 1, '']])
+    assert.equal(b.baseY, 0)
+})

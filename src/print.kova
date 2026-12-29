@@ -46,6 +46,10 @@ fn (t: mut Terminal)->put(content: u32, columns: usize) {
         }
         end = t.right_edge()
     }
+    if t.pending_events != 0 {
+        t.after_event = AfterEvent.Print{ content: content, columns: columns, count: 1 }
+        return
+    }
     if (t.modes & INSERT) != 0 {
         t->insert_columns(t.screen.y, t.screen.x, end, columns)
     }
@@ -128,6 +132,10 @@ fn (t: mut Terminal)->repeat(count: usize) {
     }
     let columns: usize = cell.columns()
     let content: u32 = u32(cell.bits & CONTENT)
+    t->put_repeated(content, columns, count)
+}
+
+fn (t: mut Terminal)->put_repeated(content: u32, columns: usize, count: usize) {
     // Once the screen is full of the character, more only move the cursor along the last row.
     let in_row: usize = max(1, (t.right - t.left) / columns)
     let full: usize = (t.screen.height + 1) * in_row
@@ -138,6 +146,10 @@ fn (t: mut Terminal)->repeat(count: usize) {
     for left > 0 {
         // The first of a row wraps, and does all that `put` knows.
         t->put(content, columns)
+        if t.pending_events != 0 {
+            t.after_event = AfterEvent.Print{ content: content, columns: columns, count: left }
+            return
+        }
         left -= 1
         if left > 0 && !t.screen.is_wrapping {
             left -= t->put_row(content, columns, left)

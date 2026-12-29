@@ -243,7 +243,10 @@ pub fn (t: mut Terminal)->resume_hook(h: mut Hooks, handled: bool) {
             }
         }
         // A control within a CSI must leave its parameters intact.
-        _ => return
+        _ => {
+            t->finish_event()
+            return
+        }
     }
     h->start()
 }

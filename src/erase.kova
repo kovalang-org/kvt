@@ -20,12 +20,7 @@ fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
             for end > 0 && t.screen.trimmed(end - 1) == 0 {
                 end -= 1
             }
-            if end > 0 {
-                t.pending_events |= t.watched & WATCH_SCROLL
-            }
-            for _ in 0..<end {
-                t->scroll_up(t.top, 1)
-            }
+            t->scroll_for_erase(end)
             return
         }
         if part == 1 {
@@ -61,7 +56,8 @@ fn (t: mut Terminal)->erase_display(part: usize, is_selective: bool) {
         }
         3 => {
             if t.screen.history > 0 {
-                t.pending_events |= t.watched & (WATCH_SCROLL | WATCH_MARKERS)
+                // The input handler requests a viewport refresh, not a public scroll.
+                t.pending_events |= t.watched & WATCH_MARKERS
                 t.screen.history = 0
             }
         }

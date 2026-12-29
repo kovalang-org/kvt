@@ -83,6 +83,10 @@ fn (t: mut Terminal)->feed_ground(
 fn (t: mut Terminal)->print_run(bytes: []u8, from: usize) usize {
     if t.screen.is_wrapping {
         t->wrap_plain()
+        // A scroll listener sees the blank continuation before this run is printed.
+        if t.pending_events != 0 {
+            return from
+        }
     }
     let base: u64 = t->base().bits
     let s: mut Screen = mut t.screen

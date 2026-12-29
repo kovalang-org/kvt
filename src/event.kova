@@ -103,3 +103,40 @@ pub fn (t: mut Terminal)->take_splice() List<i32> {
     t.splice_rows = [0, 0, 0]
     return List<i32>.from(rows)
 }
+
+// xterm.js calls scroll listeners inside some actions, before they finish.
+enum AfterEvent {
+    Done,
+    Print {
+        content: u32,
+        columns: usize,
+        count: usize,
+    },
+    Erase {
+        rows: usize,
+    },
+}
+
+fn (t: mut Terminal)->finish_event() {
+    let next: AfterEvent = t.after_event
+    t.after_event = AfterEvent.Done
+    match next {
+        AfterEvent.Done => {}
+        AfterEvent.Print => t->put_repeated(next.content, next.columns, next.count)
+        AfterEvent.Erase => t->scroll_for_erase(next.rows)
+    }
+}
+
+fn (t: mut Terminal)->scroll_for_erase(rows: usize) {
+    for i in 0..<rows {
+        if !t.on_alternate && t.top == 0 && t.screen.history == t.screen.scrollback {
+            t.pending_events |= t.watched & WATCH_MARKERS
+        }
+        t->scroll_up(t.top, 1)
+        t.pending_events |= t.watched & WATCH_SCROLL
+        if t.pending_events != 0 {
+            t.after_event = AfterEvent.Erase{ rows: rows - i - 1 }
+            return
+        }
+    }
+}
