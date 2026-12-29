@@ -91,3 +91,25 @@ test('only a dispose() in the middle of a screen switch may leave the text on th
     assert.equal(await run({ options: {}, ops: [['dispose'], ...ops.slice(1)] }, { accepted: calm }), undefined)
     assert.deepEqual([...calm], [])
 })
+
+test('only a rewrap past the scrollback may leave old text in the last rows', async () => {
+    const accepted = new Set(), options = { rows: 4, scrollback: 1 }
+    assert.equal(await run({ options, ops: ['\n\n\n156789a0123456789\n\n', ['resize', 4, 4]] }, { accepted }), undefined)
+    assert.deepEqual([...accepted], ['wrapped past the scrollback'])
+    const roomy = new Set()
+    assert.equal(await run({ options: { rows: 4, scrollback: 50 }, ops: ['\n\n\n156789a0123456789\n\n', ['resize', 4, 4]] },
+        { accepted: roomy }), undefined)
+    assert.deepEqual([...roomy], [])
+})
+
+test('markers go in the order in which ED clears the rows', async () => {
+    for (const n of [0, 1, 2]) for (const at of ['2;3H', '4;3H', '6;3H']) {
+        const ops = ['\n\n\n\n\n', ...[-1, -4, 0, -2, -3].map(y => ['registerMarker', y]), `\x1b[${at}\x1b[${n}J`]
+        assert.equal(await run({ options: { cols: 9, rows: 6 }, ops }), undefined, `${n} ${at}`)
+    }
+})
+
+test('a link that goes on after a resize marks the row it is on then', async () => {
+    const ops = ['\x1b]8;;p\x07nABC', ['writeln', 'hi'], 'ABCDa', ['resize', 14, 2], 'y']
+    assert.equal(await run({ options: { cols: 4 }, ops }), undefined)
+})

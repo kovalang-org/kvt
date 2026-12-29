@@ -27,6 +27,20 @@ const events = ['onBell', 'onBinary', 'onCursorMove', 'onData', 'onLineFeed', 'o
 export const screen = [...bufferProps, ...cellMethods, 'getLine', 'getCell', 'isWrapped', 'translateToString']
 const fields = [...screen, ...events, 'cols', 'rows', 'modes', 'options', 'markers', 'events', 'listeners', 'parser', 'unicode', 'throws', 'callback', 'reentry', 'disposed']
 
+// When wrapping a buffer again makes more rows than it can hold, xterm.js can go on past its first row and
+// write old text into the last ones. Then it inserts and trims in the same resize.
+const overflowed = new WeakSet()
+{
+    const proto = Object.getPrototypeOf(new xterm.Terminal()._core.buffers.normal), resize = proto.resize
+    proto.resize = function (...args) {
+        let inserted = false
+        const subscriptions = [this.lines.onInsert(() => { inserted = true }), this.lines.onTrim(() => {
+            if (inserted) overflowed.add(this)
+        })]
+        try { return resize.apply(this, args) } finally { for (const s of subscriptions) s.dispose() }
+    }
+}
+
 function compareBuffer(a, b, check) {
     for (const key of bufferProps) check(key, a[key], b[key])
     const left = a.getNullCell(), right = b.getNullCell()
@@ -97,7 +111,7 @@ function observe(term, listen, snapshotProps, options) {
         else term[name](value => record(name, value))
     }
     const tagged = [], handlers = []
-    let queued = 0
+    let queued = 0, scrolling = 0
     const wait = () => new Promise(resolve => setTimeout(resolve, 0))
     const side = { crash: undefined }
     // Written without waiting: what follows runs before the data is parsed.
@@ -120,7 +134,7 @@ function observe(term, listen, snapshotProps, options) {
             case 'disposeOther': tagged.find(t => t !== self && !t.gone)?.off(); break
             case 'input': term.input('z', false); break
             case 'resize':
-                if (self.event === 'onScroll' && writing.getStore()?.write) side.printing = true
+                if (scrolling && writing.getStore()?.write) side.printing = true
                 term.resize(term.cols === 7 ? 9 : 7, term.rows); break
             case 'scroll': term.scrollLines(-1); break
             case 'write': post('w'); break
@@ -134,7 +148,8 @@ function observe(term, listen, snapshotProps, options) {
         self.disposable = source[event](value => {
             log.push(['reentry', event, id, event === 'onBufferChange' ? value.type : value])
             // Twice, so that a nested event meets the listener again, but ends.
-            if (self.uses++ < 2) act(name, self)
+            if (event === 'onScroll') scrolling++
+            try { if (self.uses++ < 2) act(name, self) } finally { if (event === 'onScroll') scrolling-- }
             log.push(['reentry', event, id, 'end'])
         })
     }
@@ -348,7 +363,12 @@ export async function run({ options, ops }, { reference = ops, only, skip = [], 
             accept('disposed while switching screens')
             return
         }
-        return broken(ref) ? { ...difference, key: 'xterm.js breaks its buffer', field: difference.key } : difference
+        if (broken(ref)) return { ...difference, key: 'xterm.js breaks its buffer', field: difference.key }
+        if (overflowed.has(ref._core.buffers.normal)) {
+            accept('wrapped past the scrollback')
+            return
+        }
+        return difference
     } finally {
         ref.dispose()
         kvt.dispose()
@@ -500,7 +520,7 @@ async function main() {
         const failures = new Map()
         const repros = new Map()
         const intended = { 'fractional scrollback': 0, 'resize while printing': 0,
-            'disposed while switching screens': 0 }
+            'disposed while switching screens': 0, 'wrapped past the scrollback': 0 }
         let total = 0, crashes = 0, lost = 0, breaks = 0
         const inputs = values.files ? files(values.files, seed) : cases(kind)
         const batchSize = values.files || count < 8 ? 1 : 8
@@ -534,7 +554,7 @@ async function main() {
         }
         for (const [label, hits] of repros) console.log(`${hits}×`, label)
         console.log(kind, total, 'cases,', crashes, 'xterm.js crashes, xterm.js loses text:', lost, 'breaks its buffer:', breaks,
-            'kept on purpose:', intended, 'failures:', Object.fromEntries(failures))
+            'kept on purpose:', JSON.stringify(intended), 'failures:', Object.fromEntries(failures))
     }
     if (missing.size) console.log('Not available (skipped):', [...missing].sort().join(', '))
 }
