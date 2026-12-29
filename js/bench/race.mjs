@@ -2,8 +2,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { once } from 'node:events'
+import { execFileSync, fork, spawn, spawnSync } from 'node:child_process'
+import { on, once } from 'node:events'
 import { agentLog } from './log.mjs'
 
 const ours = new URL('../dist/headless.cjs', import.meta.url).href
@@ -94,7 +94,8 @@ async function throughput(t, parts, bytes, measure) {
     let screen, start, parsed
     async function run() {
         start = now()
-        await feed(t, parts)
+        const done = feed(t, parts)
+        if (done) await done
         parsed = now()
         screen = t.screen()
     }
@@ -141,8 +142,9 @@ async function operation(make, row) {
         const start = now()
         if (row === 'resize') t.resize(60)
         else {
-            await feed(t, data)
-            result = t[row]()
+            const done = feed(t, data)
+            if (done) await done
+            result = row === 'screen' && t.redraw ? t.redraw() : t[row]()
         }
         times.push((now() - start) * 1000)
     }
@@ -160,26 +162,62 @@ function summary(values) {
     const f = v => +v.toPrecision(3)
     return `${f(values[values.length >> 1])}[${f(values[0])}-${f(values.at(-1))}]`
 }
-async function race(dir) {
-    const factories = {}
+// The engines must not pay for one another's garbage collections. A child lives
+// for the entire race. Only commands and results cross IPC, never timed work.
+async function worker(load) {
+    let make
+    try { make = await load(child, ours) }
+    catch (error) {
+        if (child !== 'coder') throw error
+        process.send({ unavailable: error.message })
+        return
+    }
+    process.send({ ready: true })
+    let previous, parts, terminal
+    for await (const [{ row, bytes, measuring }] of on(process, 'message', { close: ['disconnect'] })) {
+        if (!bytes) {
+            process.send({ values: [await operation(make, row)] })
+            continue
+        }
+        if (row !== previous) {
+            terminal?.close()
+            parts = chunks(fs.readFileSync(`${directory}/input.bin`))
+            if (sustained) terminal = await make()
+            previous = row
+        }
+        const t = terminal ?? await make()
+        const result = await throughput(t, parts, bytes, measuring)
+        if (!sustained) t.close()
+        process.send(result)
+    }
+    terminal?.close()
+}
+
+async function race(dir, children) {
+    const engines = {}
     if (!NATIVE) {
         fs.copyFileSync(new URL('rivals.mjs', import.meta.url), `${dir}/rivals.mjs`)
         if (!fs.existsSync(`${dir}/node_modules`)) execFileSync('npm', ['install', '--prefix', dir, '--no-audit', '--no-fund', ...packages])
-        const { load } = await import(`${dir}/rivals.mjs`)
         for (const name of js) {
-            try { factories[name] = await load(name, ours) }
-            catch (e) {
-                if (name !== 'coder') throw e
-                console.error('coder unavailable:', e.message)
+            const proc = fork(process.argv[1], [dir, name, 'worker'])
+            children.push(proc)
+            const replies = on(proc, 'message', { close: ['exit'] })
+            async function receive() {
+                const { done, value } = await replies.next()
+                if (done) throw Error(`${name} exited: ${proc.signalCode ?? proc.exitCode}`)
+                return value[0]
             }
+            const hello = await receive()
+            if (hello.unavailable) console.error('coder unavailable:', hello.unavailable)
+            else engines[name] = request => { proc.send(request); return receive() }
         }
     }
-    const order = names.filter(name => NATIVE || factories[name])
+    const order = names.filter(name => NATIVE || engines[name])
     const rows = NATIVE || COUNTS || sustained ? inputs : ['line', 'screen', 'history', 'resize', 'new', 'first', 'idle', 'full', ...inputs]
     console.log(NATIVE ? 'native' : MODE, ...order)
     for (const row of rows.filter(k => new RegExp(ONLY).test(k))) {
-        const values = {}, terminals = {}, warm = {}, differences = new Set()
-        let bytes, parts
+        const values = {}, warm = {}, differences = new Set()
+        let bytes
         const file = `${dir}/input.bin`
         if (inputs.includes(row)) {
             let data = agentLog
@@ -190,11 +228,9 @@ async function race(dir) {
                 fs.closeSync(fd)
             }
             bytes = data.length
-            if (NATIVE) fs.writeFileSync(file, data)
-            else parts = chunks(data)
+            fs.writeFileSync(file, data)
         }
         const separate = ['first', 'idle', 'full'].includes(row)
-        if (sustained) for (const name of order) terminals[name] = await factories[name]()
         const minWarm = separate ? 0 : sustained ? Math.max(+WARM, 6, Math.ceil((12 << 20) / bytes)) : +WARM
         let warmed = 0, measured = 0
         while (measured < RUNS) {
@@ -204,12 +240,9 @@ async function race(dir) {
             for (const name of [...order.slice(turn), ...order.slice(0, turn)]) {
                 let sample
                 if (separate) sample = [Number(execFileSync(process.execPath, ['--expose-gc', process.argv[1], dir, name, row]))]
-                else if (!bytes) sample = [await operation(factories[name], row)]
                 else {
-                    const t = NATIVE ? null : terminals[name] ?? await factories[name]()
-                    const result = NATIVE ? native(name, file, bytes, measuring) : await throughput(t, parts, bytes, measuring)
-                    if (!sustained) t?.close()
-                    screens[name] = clean(result.screen)
+                    const result = NATIVE ? native(name, file, bytes, measuring) : await engines[name]({ row, bytes, measuring })
+                    if (bytes) screens[name] = clean(result.screen)
                     sample = result.values
                 }
                 if (measuring) (values[name] ??= []).push(sample)
@@ -226,7 +259,6 @@ async function race(dir) {
             if (measuring) measured++
             else warmed++
         }
-        for (const t of Object.values(terminals)) t.close()
         if (sustained && !steady(warm)) console.error(row, 'still noisy after', warmed, 'warmups')
         console.log(row, ...order.map(name => values[name][0].map((_, j) => summary(values[name].map(v => v[j]))).join('/')))
     }
@@ -237,9 +269,16 @@ function steady(warm) {
     return Object.values(warm).every(v => Math.abs(median(v.slice(-3)) / median(v.slice(-6, -3)) - 1) < 0.15)
 }
 
-if (child) await isolated((await import(`${directory}/rivals.mjs`)).load)
-else {
+if (child) {
+    const { load } = await import(`${directory}/rivals.mjs`)
+    if (kind === 'worker') await worker(load)
+    else await isolated(load)
+} else {
+    const children = []
     const dir = process.env.RACE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'vt-race-'))
-    try { await race(dir) }
-    finally { if (!process.env.RACE_DIR) fs.rmSync(dir, { recursive: true, force: true }) }
+    try { await race(dir, children) }
+    finally {
+        for (const proc of children) if (proc.connected) proc.disconnect()
+        if (!process.env.RACE_DIR) fs.rmSync(dir, { recursive: true, force: true })
+    }
 }

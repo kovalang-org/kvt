@@ -39,12 +39,14 @@ export async function load(name, ours) {
         }
     }
     if (name === 'coder') {
-        const { createTerminal } = await import('@coder/libghostty-vt-node')
+        const { createTerminal, getNativeInfo } = await import('@coder/libghostty-vt-node')
+        getNativeInfo() // Force lazy addon loading here so an unavailable prebuild can be reported.
         return () => {
             // Bytes, not rows. Enough for 10k rows; the addon has no line limit.
             const t = createTerminal({ cols, rows, scrollbackLimit: 16 << 20 })
             return { write: b => t.feed(b), line: () => t.formatPlain().split('\n', 1)[0], screen: () => t.getVisibleText(),
-                history: () => t.formatPlain(), resize: n => t.resize(n, rows), close: () => t.dispose() }
+                // No history in a redraw. The native formatter can do the whole job here.
+                redraw: () => t.formatPlain(), history: () => t.formatPlain(), resize: n => t.resize(n, rows), close: () => t.dispose() }
         }
     }
     const { WasmBridge } = await import('@wterm/core')
