@@ -122,7 +122,7 @@ For methodology, results per workload and reproduction steps, see [js/bench/READ
 
 ### Native
 
-Compile is a clean release build. Run is the geometric mean of the 12 workloads, each in a new process. `kvt (WASM)` is the npm package in Node.js.
+Compile is a clean release build. Run is the geometric mean of the 12 workloads, each in a new process. `kvt (WASM)` is the npm package in Node.js; most of its compile time is `wasm-opt`.
 
 | Program | Language | Compile | Run |
 | --- | --- | --- | --- |
