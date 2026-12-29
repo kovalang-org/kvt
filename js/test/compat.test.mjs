@@ -275,3 +275,15 @@ test('hyperlinks create markers without prior observation and share named links 
     }
     assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
 })
+
+test('handlers installed after disposal still fall through on an async false', async () => {
+    async function probe(Terminal) {
+        const t = new Terminal({ allowProposedApi: true })
+        t.dispose()
+        const called = []
+        for (const n of [1, 2]) t.parser.registerOscHandler(777, async () => { called.push(n); return false })
+        await write(t, '\x1b]777;a;b\x07')
+        return called
+    }
+    assert.deepEqual(await probe(Local), await probe(xterm.Terminal))
+})

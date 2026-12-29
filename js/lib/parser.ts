@@ -165,7 +165,7 @@ export class Parser implements IParser {
                     : undefined
                 // Disposal clears the active OSC/DCS list. ESC and CSI resume
                 // from a saved reference to their list even after disposal.
-                this.fallback = () => (payload && this.core.isDisposed) || this.call(list, i - 1, header, data, payload, disposed, log)
+                this.fallback = () => (payload && !disposed && this.core.isDisposed) || this.call(list, i - 1, header, data, payload, disposed, log)
                 // Only OSC and DCS release their payload in a promise continuation.
                 const waiting = payload ? result.then(done => done) : result
                 return waiting.then(done => {
