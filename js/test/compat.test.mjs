@@ -55,4 +55,36 @@ for (const [name, Terminal] of Object.entries({ xterm: xterm.Terminal, local: Lo
         await write(t, '\x1b[18t')
         assert.deepEqual(replies, ['\x1b[8;24;80t'])
     })
+
+    test(`${name}: public options are cloneable accessors`, () => {
+        const t = new Terminal()
+        const snapshot = structuredClone(t.options)
+        assert.equal(typeof Object.getOwnPropertyDescriptor(t.options, 'rows').get, 'function')
+        assert.deepEqual(snapshot, { ...t.options })
+    })
+
+    test(`${name}: fractional tab stops leave later changes usable`, async () => {
+        const t = new Terminal({ allowProposedApi: true })
+        t.options.tabStopWidth = 1.5
+        assert.equal(t.options.tabStopWidth, 1.5)
+        t.options.convertEol = true
+        await write(t, '\t')
+        assert.equal(t.buffer.active.cursorX, 3)
+        await write(t, '\n')
+        assert.equal(t.buffer.active.cursorX, 0)
+    })
+
+    test(`${name}: fractional buffer capacities throw RangeError`, () => {
+        for (const options of [{ rows: 2.5 }, { scrollback: 1.5 }]) {
+            assert.throws(() => new Terminal(options), { name: 'RangeError', message: 'Invalid array length' })
+        }
+    })
 }
+
+test('a rejected wasm option cannot poison subsequent configuration', () => {
+    const t = new Local()
+    assert.throws(() => { t.options.scrollback = 1.5 })
+    assert.equal(t.options.scrollback, 1000)
+    t.options.convertEol = true
+    assert.equal(t.options.convertEol, true)
+})

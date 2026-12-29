@@ -59,25 +59,34 @@ export function options(initial: ITerminalOptions & ITerminalInitOnlyOptions, ch
             try { values[key] = validate(key, value) } catch (e) { console.error(e) }
         }
     }
-    const settings = new Proxy(values, {
-        // CSI 20 and DECSET 12 update modes; RIS adopts the current size as the initial
-        // size. Pull these options on access, never at the end of a write.
-        get(target, key: string) {
-            if (key === 'convertEol' || key === 'cursorBlink' || key === 'cols' || key === 'rows') sync(key)
-            return target[key]
-        },
-        set(target, key: string, value) {
-            sync()
-            if (key === 'cols' || key === 'rows') throw new Error(`Option "${key}" can only be set in the constructor`)
-            value = validate(key, value)
-            if (target[key] !== value) {
-                target[key] = value
-                changed(key)
+    let settings: Options | undefined
+    function publicOptions(): Options {
+        if (settings) return settings
+        settings = {} as Options
+        for (const key of Object.keys(values)) Object.defineProperty(settings, key, {
+            configurable: true, enumerable: true,
+            get() {
+                // CSI 20 and DECSET 12 update modes; RIS adopts the current size as the initial size.
+                if (key === 'convertEol' || key === 'cursorBlink' || key === 'cols' || key === 'rows') sync(key)
+                return values[key]
+            },
+            set(value) {
+                if (key === 'cols' || key === 'rows') throw new Error(`Option "${key}" can only be set in the constructor`)
+                value = validate(key, value)
+                sync()
+                const previous = values[key]
+                if (previous === value) return
+                values[key] = value
+                // Configuration reads the whole set again on the next change.
+                try { changed(key) } catch (error) {
+                    values[key] = previous
+                    throw error
+                }
             }
-            return true
-        }
-    }) as Options
-    return { settings, values: values as Options }
+        })
+        return settings
+    }
+    return { publicOptions, values: values as Options }
 }
 
 function validate(key: string, value: any): unknown {

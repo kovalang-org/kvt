@@ -16,6 +16,7 @@ export class Terminal implements ITerminal {
     private internal?: ReturnType<typeof internals>
     get _core() { return this.internal ??= internals(this.core) }
     private settings: Options
+    private publicOptions: () => Options
     private buffers?: { active: Buffer, normal: Buffer, alternate: Buffer, onBufferChange: IBufferNamespace['onBufferChange'] }
     private events = {
         bell: this.watched<void>(1), binary: new Emitter<string>(), data: this.watched<string>(4),
@@ -34,7 +35,7 @@ export class Terminal implements ITerminal {
     get onWriteParsed() { return this.events.writeParsed.event }
 
     constructor(initial: ITerminalOptions & ITerminalInitOnlyOptions = {}) {
-        const { settings: o, values } = options(initial, key => {
+        const { publicOptions, values } = options(initial, key => {
             if (['windowsPty', 'windowsMode', 'convertEol', 'scrollback', 'reflowCursorLine',
                 'scrollOnEraseInDisplay', 'tabStopWidth', 'cursorBlink', 'cursorStyle',
                 'termName'].includes(key)) this.keepViewport(() => this.core.configure(values))
@@ -52,8 +53,9 @@ export class Terminal implements ITerminal {
             values.convertEol = !!(modes & 2)
             values.cursorBlink = !!(modes & 1024)
         })
-        this.settings = o
-        this.core = new Core(Math.max(values.cols, 2), Math.max(values.rows, 1), o.scrollback, () => {
+        this.settings = values
+        this.publicOptions = publicOptions
+        this.core = new Core(Math.max(values.cols, 2), Math.max(values.rows, 1), values.scrollback, () => {
             this.queue.length = this.pending = 0
         })
         this.core.configure(values)
@@ -79,8 +81,8 @@ export class Terminal implements ITerminal {
     }
     get cols(): number { return this.core.cols }
     get rows(): number { return this.core.rows }
-    get options(): Options { return this.settings }
-    set options(value: ITerminalOptions) { Object.assign(this.settings, value) }
+    get options(): Options { return this.publicOptions() }
+    set options(value: ITerminalOptions) { Object.assign(this.publicOptions(), value) }
 
     private checkProposedApi(): void {
         if (!this.settings.allowProposedApi) throw new Error('You must set the allowProposedApi option to true to use proposed API')

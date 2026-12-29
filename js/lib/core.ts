@@ -25,6 +25,14 @@ function checkSize(cols: number, rows: number): void {
     if (cols > 32767 || rows > 32767) throw new Error('Maximum terminal dimension is 32767')
 }
 
+// xterm.js adds the width repeatedly; only integer stop positions are reachable.
+function tabInterval(width: number): number {
+    width = Math.max(1, width)
+    let stop = width
+    while (stop < 32768 && !Number.isInteger(stop)) stop += width
+    return stop <= 32767 ? stop : 32768
+}
+
 interface State {
     version: number
     oldest: number
@@ -62,6 +70,7 @@ export class Core {
 
     constructor(cols: number, rows: number, scrollback: number, cancel: () => void) {
         checkSize(cols, rows)
+        if (!Number.isInteger(rows) || !Number.isInteger(scrollback)) throw new RangeError('Invalid array length')
         this.lib = instantiate((code, preceding) => this.unicode.charProperties(code, preceding), error => {
             this.failure = error
             this.version++ // invalidate held BufferLines as well as state
@@ -120,7 +129,7 @@ export class Core {
             buildNumber !== undefined ? conpty && buildNumber < 21376 : !!o.windowsMode,
             !!o.windowsMode || backend !== undefined || buildNumber !== undefined,
             buildNumber ? conpty && buildNumber >= 21376 : !o.windowsMode,
-            o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, o.tabStopWidth,
+            o.reflowCursorLine, o.scrollOnEraseInDisplay, o.convertEol, o.scrollback, tabInterval(o.tabStopWidth),
             o.cursorBlink, o.cursorStyle === 'bar' ? 6 : o.cursorStyle === 'underline' ? 4 : 2,
             ['xterm', 'rxvt-unicode', 'linux', 'screen'].findIndex(name => o.termName?.startsWith(name)) + 1)
         this.changed()
