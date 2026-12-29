@@ -113,7 +113,9 @@ export class Core {
 
     // A promise holds the write queue at this input until all its handlers have finished.
     feed(data: string | Uint8Array): void | Promise<boolean> {
-        if (data.length <= SHORT && !this.handlers?.active && !this.watchEvents && this.decoder.isIdle && this.putShort(data)) {
+        // DECCOLM needs a host stop even without listeners. windowOptions is mutable.
+        const observe = this.handlers?.active || this.watchEvents || this.options?.windowOptions?.setWinLines
+        if (data.length <= SHORT && !observe && this.decoder.isIdle && this.putShort(data)) {
             this.lib.feed_short(this.term, data.length)
             this.changed()
             return
@@ -121,7 +123,7 @@ export class Core {
         // Only ill-formed strings become bytes that may encode lone surrogates.
         const fromString = typeof data === 'string'
         data = this.decoder.decode(data)
-        if (this.handlers?.active || this.watchEvents) {
+        if (observe) {
             const kind = typeof data === 'string' ? this.lib.watched_text(this.term, this.input, data)
                 : this.lib.watched(this.term, this.input, data, fromString)
             return this.finishInput(kind)

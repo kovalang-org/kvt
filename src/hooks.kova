@@ -280,7 +280,7 @@ pub fn (t: mut Terminal)->feed_to_hook(bytes: []u8, h: mut Hooks) usize {
                     h.link_line = usize.MAX
                 }
                 if !h.all && !linked {
-                    i = t->feed_ground(bytes[..<end], i, h.short != 0, t.watched != 0)
+                    i = t->feed_ground(bytes[..<end], i, h.short != 0, true)
                 }
             } else if t.parser.is_in_text() {
                 i = t->feed_text(bytes[..<end], i)

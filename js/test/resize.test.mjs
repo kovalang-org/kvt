@@ -47,3 +47,46 @@ test('Windows infers wrap at the visible edge, not the retained end', async () =
     const ops = ['12345678\r\n1234567            X', ['resize', 8, 3], '\x1b[H\n\n']
     assert.equal(await run({ options: { cols: 20, rows: 3, windowsMode: true }, ops }), undefined)
 })
+
+test('DECCOLM resizes before reset, even at the requested width, then continues parsing', async () => {
+    for (const setWinLines of [true, false]) {
+        const options = { cols: 80, rows: 4, windowOptions: { setWinLines } }
+        const ops = ['abc\x1b[?3$p\x1b[?1049hALT\x1b[?3;7lxyz\x1b[?3$p\x1b[?3lT',
+            '\x1b[?1;3hafter\x1b[?3$p\x1b[?3hB\x1b[?3lC\x1b[?3$p']
+        assert.equal(await run({ options, ops }, { listeners: true }), undefined)
+    }
+})
+
+test('DECCOLM needs no event listener and reads mutable permissions', async () => {
+    const t = new Terminal({ cols: 10, rows: 3, allowProposedApi: true, windowOptions: {} })
+    await write(t, 'A\x1b[?3hB')
+    assert.equal(t.cols, 10)
+    t.options.windowOptions.setWinLines = true
+    await write(t, '\x1b[?3hC')
+    assert.equal(t.cols, 132)
+    assert.equal(t.buffer.active.getLine(0).translateToString(true), 'C')
+    t.dispose()
+})
+
+test('DECCOLM respects consuming and falling-through parser handlers across a pause', async () => {
+    async function parse(Type) {
+        const t = new Type({ cols: 12, rows: 3, allowProposedApi: true, windowOptions: {} })
+        const log = []
+        const capture = name => log.push([name, t.cols, t.buffer.active.getLine(0).translateToString(true)])
+        const id = { prefix: '?', final: 'h' }
+        t.parser.registerCsiHandler(id, () => { capture('fallback'); return false })
+        t.parser.registerCsiHandler(id, async () => {
+            capture('start')
+            await Promise.resolve()
+            t.options.windowOptions.setWinLines = true
+            return t.cols === 132
+        })
+        t.parser.registerCsiHandler({ final: 'm' }, () => { capture('sgr'); return false })
+        await write(t, 'abc\x1b[?3')
+        await write(t, 'hX\x1b[mY\x1b[?3hZ\x1b[?3lQ')
+        capture('end')
+        t.dispose()
+        return log
+    }
+    assert.deepEqual(await parse(Terminal), await parse(xterm.Terminal))
+})

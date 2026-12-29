@@ -115,6 +115,10 @@ export class Terminal implements ITerminal {
     #flush(mask: number): void {
         if (mask & 1024) this.#readLinks()
         if (mask & 2048) this.#links?.mark(this.#core.top - this.#core.oldest + this.#core.cursorY, () => this.#addMarker(0))
+        if (mask & (256 | 512)) {
+            this.#resize(mask & 256 ? 132 : 80, this.rows)
+            this.reset()
+        }
         if (mask & 1) this.#events.bell.fire()
         if (mask & 2) this.#events.title.fire(this.#core.notification())
         if (mask & 4) this.#input(this.#core.notification(), false)
@@ -257,8 +261,9 @@ export class Terminal implements ITerminal {
     resize(cols: number, rows: number): void {
         integers(cols, rows)
         if (cols === this.#core.cols && rows === this.#core.rows) return
-        cols = Math.max(cols, 2)
-        rows = Math.max(rows, 1)
+        this.#resize(Math.max(cols, 2), Math.max(rows, 1))
+    }
+    #resize(cols: number, rows: number): void {
         const event = { cols, rows, colsChanged: cols !== this.#core.cols, rowsChanged: rows !== this.#core.rows }
         if (!(this.#mask & 1024)) this.#readLinks()
         // The alternate buffer never reflows. Shrinking it pops rows below the cursor
@@ -269,9 +274,10 @@ export class Terminal implements ITerminal {
         if (trim > 0) this.#altMarks?.change(-1, trim)
         this.#events.resize.fire(event)
     }
+    #resetModes?: number
     get modes(): IModes {
         // Bits of Terminal.modes in mode.kova.
-        const m = this.#core.modes
+        const m = this.#resetModes ?? this.#core.modes
         const on = (n: number) => !!(m & 1 << n)
         return {
             applicationCursorKeysMode: on(8), applicationKeypadMode: on(6), bracketedPasteMode: on(19),
@@ -367,10 +373,17 @@ export class Terminal implements ITerminal {
         this.#buffers?.alternate.unpin()
     }
     reset(): void {
-        this.#core.reset()
-        this.#forgetBuffer()
-        this.#events.scroll.fire(0)
-        if (this.#buffers) this.#events.buffer.fire(this.#buffers.normal)
+        // Buffer activation fires synchronously before xterm.js resets its mode service.
+        const previous = this.#resetModes
+        this.#resetModes = previous ?? this.#core.modes
+        try {
+            this.#core.reset()
+            this.#forgetBuffer()
+            this.#events.scroll.fire(0)
+            if (this.#buffers) this.#events.buffer.fire(this.#buffers.normal)
+        } finally {
+            this.#resetModes = previous
+        }
     }
     #addons: ITerminalAddon[] = []
     loadAddon(addon: ITerminalAddon): void {

@@ -19,7 +19,7 @@ const odd = [{ scrollback: 1.5 }, { scrollback: -1 }, { scrollback: 3 }, { tabSt
     { wordSeparator: null }, { windowsPty: null }, { theme: null }, { convertEol: 1 }, { scrollback: '4' }]
 const reports = [11, 13, 14, '14;2', 15, 16, 18, 19, 20, 21, 22, '22;1', 23, '23;2']
 const windowOption = ['getWinSizeChars', 'getWinSizePixels', 'getCellSizePixels', 'getWinPosition', 'getWinState',
-    'getScreenSizeChars', 'getScreenSizePixels', 'getIconTitle', 'getWinTitle', 'pushTitle', 'popTitle']
+    'getScreenSizeChars', 'getScreenSizePixels', 'getIconTitle', 'getWinTitle', 'pushTitle', 'popTitle', 'setWinLines']
 const listened = ['onBell', 'onData', 'onLineFeed', 'onScroll', 'onResize', 'onTitleChange', 'onCursorMove', 'onWriteParsed', 'onBufferChange']
 const acts = ['none', 'none', 'add', 'disposeSelf', 'disposeOther', 'input', 'resize', 'scroll', 'write']
 const answers = ['true', 'false', 'async true', 'async false', 'timer true', 'timer false']
@@ -108,7 +108,7 @@ export function generate(kind, seed) {
             case 'viewport': return pick(['\n\n\n', '\n', '\x1bc', '\x1b[!p', '\x1b[?1049h', '\x1b[?1049l', '\x1b[3J', ['scrollLines', -1],
                 ['scrollToTop'], ['scrollToBottom'], ['scrollToLine', rand(4)], ['clear'], ['reset'], ['input', 'a'], ['resize', ...size()]])
             case 'reentry': return pick([on(acts), on(acts), ['off', rand(4)], fire(), fire(), fire(), ['input', 'a'], ['resize', ...size()]])
-            case 'windowops': return pick([`\x1b[${pick(reports)}t`, `\x1b[${pick(reports)}t`, '\x1b]2;t\x07',
+            case 'windowops': return pick(['\x1b[?3h', '\x1b[?3l', '\x1b[?3$p', `\x1b[${pick(reports)}t`, `\x1b[${pick(reports)}t`, '\x1b]2;t\x07',
                 ['windowOption', pick(windowOption), !!rand(3)],
                 ['options', { windowOptions: { [pick(windowOption)]: true, [pick(windowOption)]: true } }]])
             case 'badoptions': return pick([['options', pick(odd)], ['options', pick(odd)], ['resize', pick([5, 5.5, 0, -1]), pick([3, 3.5, 0])],
@@ -128,7 +128,7 @@ export function generate(kind, seed) {
     if (kind === 'viewport' && rand(2)) ops.push(['quiet'])
     if (kind === 'viewport') options.scrollback = 1 + rand(8)
     // The default object belongs to all terminals of xterm.js.
-    if (kind === 'windowops') options.windowOptions = {}
+    if (kind === 'windowops') options.windowOptions = { setWinLines: !!rand(2) }
     if (kind === 'widths11') ops.push(['unicode', '11'])
     if (kind === 'parser') ops.push(['parser', !!rand(2), !!rand(2)])
     let pending = ''

@@ -374,6 +374,18 @@ fn (t: mut Terminal)->change_as_xterm_js(number: usize, is_on: bool, is_private:
             }
             return true
         }
+        3 => {
+            // DECCOLM goes through the host: resize listeners see the old contents before reset,
+            // even when the terminal already has the requested width.
+            if t.js.allows_window(24) {
+                if is_on {
+                    t.pending_events |= REQUEST_132
+                } else {
+                    t.pending_events |= REQUEST_80
+                }
+            }
+            return true
+        }
         5, 67, 69, 1001, 1005, 1007, 1015, 1035, 2031 => return true
         47, 1047 => {
             t->show_screen(is_on)

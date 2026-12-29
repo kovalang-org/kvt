@@ -91,6 +91,10 @@ const WATCH_MARKERS: u32 = 128
 const LINK_OPEN: u32 = 1024
 const LINK_LINE: u32 = 2048
 
+// Host requests stop the parser even without listeners.
+const REQUEST_132: u32 = 256
+const REQUEST_80: u32 = 512
+
 // A splice of the active buffer: the range and how far its lines move. Zero clears markers
 // throughout the range. The range ends before `end`, and its indices include scrollback.
 fn (t: mut Terminal)->splice(from: usize, end: usize, shift: i32) {
