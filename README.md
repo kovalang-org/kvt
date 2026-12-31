@@ -45,8 +45,8 @@ The [JavaScript guide](https://github.com/kovalang-org/kvt/blob/main/docs/js.md)
 Download a [release](https://github.com/kovalang-org/kvt/releases), which has the header, static and shared libraries and a `pkg-config` file:
 
 ```sh
-d=kvt-0.2.2-linux-x86_64   # or linux-arm64, macos-arm64
-curl -fL https://github.com/kovalang-org/kvt/releases/download/v0.2.2/$d.tar.gz | tar xz
+d=kvt-0.2.3-linux-x86_64   # or linux-arm64, macos-arm64
+curl -fL https://github.com/kovalang-org/kvt/releases/download/v0.2.3/$d.tar.gz | tar xz
 ```
 
 Save this as `main.c`:
@@ -85,7 +85,7 @@ The [C guide](https://github.com/kovalang-org/kvt/blob/main/docs/c.md) covers ce
 Install:
 
 ```sh
-kova add https://github.com/kovalang-org/kvt@0.2.2
+kova add https://github.com/kovalang-org/kvt@0.2.3
 ```
 
 Use:
@@ -170,10 +170,10 @@ Run is the geometric mean of the 12 workloads, each 4 MiB fed to a warmed-up ter
 
 ## Build from Source
 
-You need a C compiler and [Kova](https://github.com/kovalang-org/kova) 0.3.3:
+You need a C compiler and [Kova](https://github.com/kovalang-org/kova) 0.4.0:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/v0.3.3/install.sh | KOVA_VERSION=0.3.3 sh
+curl -fsSL https://raw.githubusercontent.com/kovalang-org/kova/v0.4.0/install.sh | KOVA_VERSION=0.4.0 sh
 tools/kova build --release   # the C library and the command, in kova-out/release/
 tools/kova test --release
 ```

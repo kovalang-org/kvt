@@ -1,3 +1,9 @@
+## kvt 0.2.3
+
+- `Deferred.feed_to_hook` can skip text that scrolls away unseen while still delivering events to listeners at once. `Deferred.settled` gives access to the terminal after it reads any waiting input.
+- Kova programs can read saved screen state, tab stops, link addresses and parser state with `raw_screen`, `raw_tabs`, `raw_link` and `raw_parser_state`.
+- Build from source with Kova 0.4.0.
+
 ## @kovalang/kvt-headless 6.0.1
 
 - `_core` has much more of the private state that programs read of xterm.js: every mode, both buffers with their lines, tab stops and saved cursors, the mouse protocol and its reports, the parser's state, the addresses of links and colour requests. Before, a program found `undefined` there. See [what is there](js/test/hosts/README.md#private-state).
